@@ -128,6 +128,12 @@ export interface UiMessageView {
   readonly revision: number
   readonly author: UiActorView | null
   readonly blocks: readonly UiBlockView[]
+  /** Artifact versions this message carries, pinned as sent. */
+  readonly artifacts?: readonly UiArtifactRef[]
+  /** Present when this message asks named recipients for something. */
+  readonly ask?: UiAsk
+  /** Present when this message delivered answers, annotations or a verdict. */
+  readonly response?: UiResponse
 }
 
 export interface UiThreadPinBadge {
@@ -312,6 +318,8 @@ export type ActiveWorkspace =
   | { readonly kind: 'inbox' }
   | { readonly kind: 'pinned' }
   | { readonly kind: 'decisions' }
+  | { readonly kind: 'drafts' }
+  | { readonly kind: 'mentions' }
   | { readonly kind: 'channel'; readonly channel: string; readonly mode: 'forum' | 'chat' }
   | { readonly kind: 'thread'; readonly channel: string; readonly threadId: string }
 
@@ -330,6 +338,7 @@ export type ModalState =
   | { readonly kind: 'feedback' }
   | { readonly kind: 'new-task'; readonly channel: string }
   | { readonly kind: 'block-task'; readonly taskId: string }
+  | { readonly kind: 'connect' }
 
 export interface UiToast {
   readonly id: number
@@ -354,4 +363,341 @@ export interface UiSpaceItem {
   readonly kind: 'global' | 'repo' | 'swarm'
   readonly prefix: string | null
   readonly unread: number
+}
+
+// ---------------------------------------------------------------------------------------------
+// Collaboration: artifacts, asks, annotations, drafts and inbox rows.
+// These mirror the server views one to one (src/core/schemas.ts); keep the two in step.
+// ---------------------------------------------------------------------------------------------
+
+export type ArtifactKind =
+  | 'markdown'
+  | 'html'
+  | 'mermaid'
+  | 'graphviz'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'code'
+  | 'text'
+  | 'diff'
+  | 'review'
+  | 'pdf'
+  | 'file'
+export type AskKind = 'question' | 'review' | 'approval' | 'brainstorm' | 'fyi'
+export type AskState = 'open' | 'answered' | 'withdrawn' | 'superseded'
+export type Verdict = 'approve' | 'changes' | 'comment'
+export type InboxSection = 'stopped' | 'holding' | 'waiting' | 'sent' | 'new' | 'between' | 'quiet'
+
+export interface UiAuthor {
+  readonly actor: string
+  readonly principal: string
+  readonly profile: string | null
+}
+
+export interface UiReviewStats {
+  readonly sections: number
+  readonly files: number
+  readonly additions: number
+  readonly deletions: number
+  readonly unplaced: readonly string[]
+}
+
+/** An artifact as carried by a message: `version` is the version that was sent. */
+export interface UiArtifactRef {
+  readonly id: string
+  readonly name: string
+  readonly title: string | null
+  readonly kind: ArtifactKind
+  readonly version: number
+  readonly headVersion: number
+  readonly editedSinceSent: boolean
+  readonly size: number
+  readonly mediaType: string
+  readonly annotations: number
+  readonly review?: UiReviewStats
+  /** True when the viewer cannot read the artifact's home channel: only `id` is meaningful then. */
+  readonly unavailable?: boolean
+}
+
+export interface UiArtifactVersion {
+  readonly version: number
+  readonly size: number
+  readonly mediaType: string
+  readonly sha256: string
+  readonly by: UiAuthor
+  readonly note: string | null
+  readonly createdAt: string
+  readonly attachment: string
+  readonly rendition: string | null
+  readonly review?: UiReviewStats
+}
+
+export interface UiArtifact {
+  readonly id: string
+  readonly name: string
+  readonly title: string | null
+  readonly kind: ArtifactKind
+  readonly channel: string
+  readonly by: UiAuthor
+  readonly headVersion: number
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly versions: number
+  readonly annotations: number
+}
+
+export type UiAnchor =
+  | { readonly type: 'global' }
+  | {
+      readonly type: 'lines'
+      readonly start: number
+      readonly end?: number
+      readonly quote?: string
+      readonly file?: string
+      readonly side?: 'old' | 'new'
+    }
+  | { readonly type: 'text'; readonly quote: string; readonly occurrence?: number }
+  | {
+      readonly type: 'element'
+      readonly selector: string
+      readonly text?: string
+      readonly tag?: string
+      readonly point?: { readonly x: number; readonly y: number }
+    }
+  | { readonly type: 'point'; readonly x: number; readonly y: number }
+  | { readonly type: 'region'; readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  | {
+      readonly type: 'drawing'
+      readonly strokes: readonly { readonly points: readonly (readonly [number, number])[] }[]
+      readonly color?: string
+    }
+  | { readonly type: 'time'; readonly at: number; readonly end?: number }
+  | { readonly type: 'node'; readonly id: string; readonly label?: string }
+  | { readonly type: 'section'; readonly index: number; readonly title?: string }
+
+/** A sent annotation. Draft annotations are `UiAnnotationInput` values inside a draft. */
+export interface UiAnnotation {
+  readonly id: string
+  readonly artifact: string
+  readonly version: number
+  readonly by: UiAuthor
+  readonly author: UiActorView | null
+  readonly anchor: UiAnchor
+  readonly body: string
+  readonly suggestion?: string
+  readonly message: string
+  readonly state: 'open' | 'resolved'
+  readonly resolvedBy?: UiAuthor
+  readonly createdAt: string
+}
+
+export interface UiQuestionOption {
+  readonly label: string
+  readonly detail?: string
+  readonly recommended?: boolean
+  readonly why?: string
+  readonly image?: { readonly artifact: string; readonly version?: number }
+}
+
+export interface UiQuestionAnswer {
+  readonly by: UiAuthor
+  readonly selected: readonly string[]
+  readonly other?: string
+  readonly text?: string
+  readonly note?: string
+  readonly skipped?: boolean
+  /** A person's answer given after the ask was already answered: it is the deciding one. */
+  readonly overrides?: boolean
+  readonly at: string
+}
+
+export interface UiQuestion {
+  readonly key: string
+  readonly prompt: string
+  readonly detail?: string
+  readonly kind: 'single' | 'multi' | 'text'
+  readonly options?: readonly UiQuestionOption[]
+  readonly allowOther?: boolean
+  readonly answers: readonly UiQuestionAnswer[]
+}
+
+export interface UiAsk {
+  readonly id: string
+  readonly kind: AskKind
+  readonly by: UiAuthor
+  readonly to: readonly string[]
+  readonly state: AskState
+  /** Open but older than its fallback time or 24 h: no longer waiting on anyone. */
+  readonly stale: boolean
+  readonly stopped: string | null
+  readonly holds: readonly string[]
+  readonly decision: boolean
+  readonly quorum: number
+  readonly fallback?: { readonly after: number; readonly option?: string; readonly note?: string }
+  readonly questions: readonly UiQuestion[]
+  readonly sourceText?: string
+  readonly responders: number
+  readonly declined: number
+  readonly closedAt: string | null
+  readonly waitingOnViewer: boolean
+  readonly viewerAnswered: boolean
+  /** The viewer is a recipient, or the person who owns the asking agent: their answer decides. */
+  readonly viewerMayDecide: boolean
+}
+
+/** An ask as listed by `GET /api/v2/asks`. */
+export interface UiAskListItem extends UiAsk {
+  readonly channel: string
+  readonly root: string
+  readonly text: string
+  readonly artifacts: readonly UiArtifactRef[]
+  readonly createdAt: string
+  readonly responses?: readonly (UiResponse & { readonly by?: UiAuthor })[]
+}
+
+export interface UiResponse {
+  readonly ask: string | null
+  readonly verdict: Verdict | null
+  readonly counted: boolean
+  readonly overrides: boolean
+  readonly byKind: string
+  readonly assurance: string | null
+  readonly answers: readonly {
+    readonly question: string
+    readonly selected: readonly string[]
+    readonly other?: string
+    readonly text?: string
+    readonly note?: string
+    readonly skipped?: boolean
+  }[]
+  readonly annotations: number
+}
+
+export interface UiAnswerInput {
+  readonly question: string
+  readonly selected?: readonly string[]
+  readonly other?: string
+  readonly text?: string
+  readonly note?: string
+  readonly skipped?: boolean
+}
+
+export interface UiAnnotationInput {
+  readonly artifact: string
+  readonly version?: number
+  readonly anchor: UiAnchor
+  readonly body: string
+  readonly suggestion?: string
+}
+
+export interface UiDraftBody {
+  readonly text?: string
+  readonly answers?: readonly UiAnswerInput[]
+  readonly annotations?: readonly UiAnnotationInput[]
+  /** Artifacts attached to the response. */
+  readonly artifacts?: readonly { readonly artifact: string; readonly version?: number }[]
+  readonly verdict?: Verdict
+}
+
+/** The viewer's private, unsent response to one message (`re`). */
+export interface UiDraft {
+  readonly re: string
+  readonly root: string
+  readonly channel: string
+  readonly body: UiDraftBody
+  readonly updatedAt: string
+  readonly counts: { readonly picks: number; readonly annotations: number; readonly words: boolean }
+}
+
+/** Names the message a draft answers and the thread it lives in. */
+export interface UiDraftTarget {
+  readonly re: string
+  readonly root: string
+  readonly channel: string
+}
+
+export interface UiInboxRow {
+  readonly root: string
+  readonly channel: string
+  readonly project: string | null
+  readonly title: string
+  readonly preview: string
+  readonly lastAt: string
+  readonly lastBy: UiAuthor
+  readonly authors: readonly UiAuthor[]
+  readonly messages: number
+  readonly unread: number
+  readonly section: InboxSection
+  readonly ask?: {
+    readonly id: string
+    readonly kind: AskKind
+    readonly by: UiAuthor
+    readonly questions: number
+    readonly holds: number
+    readonly stopped: boolean
+    readonly to: readonly string[]
+  }
+  readonly artifacts: readonly { readonly id: string; readonly name: string; readonly kind: ArtifactKind }[]
+  readonly artifactCount: number
+  readonly review?: UiReviewStats
+  readonly draft?: {
+    readonly picks: number
+    readonly annotations: number
+    readonly words: boolean
+    readonly updatedAt: string
+  }
+  readonly sent?: {
+    readonly message: string
+    readonly at: string
+    readonly to: readonly string[]
+    readonly delivery: 'queued' | 'read'
+    readonly readAt?: string
+  }
+}
+
+export interface UiInboxProject {
+  readonly slug: string
+  readonly name: string
+  readonly waiting: number
+  readonly unread: number
+}
+
+export interface UiInboxRowsPage {
+  readonly rows: readonly UiInboxRow[]
+  readonly counts: Readonly<Record<InboxSection, number>>
+  readonly projects: readonly UiInboxProject[]
+}
+
+/** Result of `GET /api/v2/artifacts/:id`. */
+export interface UiArtifactDetail {
+  readonly artifact: UiArtifact
+  readonly version: UiArtifactVersion
+  readonly versions: readonly UiArtifactVersion[]
+  /** `rendered` is true for review and diff artifacts: the text is the rendered guide or patch, not the raw file. */
+  readonly content?: { readonly text: string; readonly lines: number; readonly truncated: boolean; readonly rendered?: boolean }
+  readonly annotations: readonly UiAnnotation[]
+  readonly sentIn: readonly string[]
+}
+
+/** The artifact open in the review surface, or null when it is closed. */
+export interface UiReviewState {
+  readonly artifactId: string
+  /** null opens the version sent in the thread, else the head version. */
+  readonly version: number | null
+  readonly mode: 'beside' | 'full'
+  readonly view: 'rendered' | 'source'
+  readonly commentMode: boolean
+  /** The draft that receives comments made here; null opens the artifact read-only. */
+  readonly target: UiDraftTarget | null
+  /** A sent annotation id to scroll to and flash once. */
+  readonly focusAnnotation: string | null
+}
+
+/** A file the viewer attached to the message being composed. */
+export interface UiPendingArtifact {
+  readonly id: string
+  readonly name: string
+  readonly kind: ArtifactKind
+  readonly version: number
 }

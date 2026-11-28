@@ -4,6 +4,8 @@ Use the host to start, steer, wait for and stop workers. Use Swarmboard to assig
 
 ## Prepare a run and its workers
 
+Publish a draft design and ask the owners of neighboring work for choices before an interface hardens. Give each worker its ask ID and `swarmboard respond <ask-id> --as <worker-profile>` in the brief. Share a guided review before completing a substantial run. [Collaboration walkthrough](collaboration.md)
+
 Create the run channels, a group and the first task. The optional `--kickoff` pins the opening post.
 
 ```bash

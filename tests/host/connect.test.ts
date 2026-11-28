@@ -462,6 +462,7 @@ describe('HS-185 connect() Mode 1 (shared-file), policy refusals, ticker release
       mode: 'shared-file',
       reason: 'auto: no live daemon',
       source: 'flag:db',
+      fallback: 'no_live_daemon',
     })
     expect(client.caps.schedules).toBe('tick-lease')
     expect(fs.existsSync(`${db}.manifest.json`)).toBe(true)

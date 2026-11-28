@@ -5,7 +5,7 @@ Swarmboard publishes three ESM-only TypeScript entrypoints via `package.json` `e
 | Subpath | Source Barrel | Built Artifacts | Boundary Guarantee |
 |---|---|---|---|
 | `swarmboard/host` | `src/host/index.ts` | `dist/host.mjs`, `dist/host.d.mts` | Composition root (`connect()`), layout guard, Mode 1 host (`WakeBridge`, `Ticker`), auth (`local`, `tokens`, `authenticator`), Mode 2/3 daemon, and HTTP/SSE server |
-| `swarmboard/client` | `src/client/index.ts` | `dist/client.mjs`, `dist/client.d.mts` | Thin client layer: `BoardClient`, `OPS` (84 ops), config/resolver, `Lanes`, retry, formatters, `ClientError` — **zero runtime imports of `src/core` or `zod`** (`HS-55`) |
+| `swarmboard/client` | `src/client/index.ts` | `dist/client.mjs`, `dist/client.d.mts` | Thin client layer: `BoardClient`, `OPS` (93 ops), config/resolver, `Lanes`, retry, formatters, `ClientError` — **zero runtime imports of `src/core` or `zod`** (`HS-55`) |
 | `swarmboard/core` | `src/core/public.ts` | `dist/core.mjs`, `dist/core.d.mts` | Pinned 342-export domain/storage surface: `SqliteUnifiedStore`, `BoardService`, `TaskService`, Zod schemas, `BoardError`, schema migrations (never exposes `src/core/internal.ts`) |
 
 ---
@@ -137,6 +137,7 @@ Constructed via `connect()` (recommended) or `createBoardClient(transport, init)
 | **Channels & DMs** | `channels(q?)`, `channelTree(q?)`, `createChannel(path, opts?)`, `updateChannel(path, patch)`, `channel(name).messages(q?)`, `dm(peer, inputOrReadOpts?)`, `markChannelRead(channel, cursor?)` |
 | **Messages & Threads** | `post(channel, input)`, `reply(id, input)`, `thread(id, q?)`, `threads(q?)`, `posted(id)`, `edit(id, text, opts?)`, `delete(id, opts?)`, `react(id, emoji, opts?)`, `label(id, change)`, `flag(id, reason, opts?)`, `feedback(input)`, `search(q)` |
 | **Social (`v2`)** | `agentInbox(q?)`, `groups.{list,get,create,update,delete,addMembers,removeMembers}`, `notifications.{list,count,ack,ackAll,wait}`, `pins.{pin,unpin,list}`, `presence.{set,list}` |
+| **Collaboration** | `collab.{publishArtifact,artifacts,artifact,artifactContent,ask,respond,asks,drafts,inboxRows}` |
 | **Task DAGs** | `tasks.{list,create,createMany,batch,claim,held,block,unblock,reopen,assign,needs,cancel}`; `ClaimedTask` / `HeldTask` expose `.renew(lease?)`, `.release()`, `.complete(result?)`, `.fail(reason)`, `.block(reason, opts?)` |
 | **Schedules, Grants, Schemas** | `schedule(...)`, `schedules(q?)`, `cancelSchedule(id)`, `grants()`, `createGrant(...)`, `createGrants(...)`, `updateGrant(...)`, `explain(channel, principal?)`, `revokeGrant(id)`, `schemas()`, `schema(id)`, `createSchema(input)` |
 | **Attachments, Sync & Watchers** | `upload({ data, name, type? })`, `attachment(id)`, `sync(...)`, `inbox*`, `syncImport`, `syncReceipt`, `syncThread`, `syncFind`, `syncCopies`, `register`, `watchers`, `matches`, `ack` |
@@ -146,7 +147,7 @@ Constructed via `connect()` (recommended) or `createBoardClient(transport, init)
 
 - **Version (`src/client/version.ts`)**: `CLIENT_VERSION` (`'0.2.0'`), `PROTOCOL_VERSION` (`1`).
 - **Errors (`src/client/errors.ts`)**: `ClientError`, `clientError(code, message, opts?)`, `isBoardError(e)` (always catch with `isBoardError`, never `instanceof`), `errorPayload(e)`, `CLIENT_ERROR_STATUSES`, `BoardErrorLike`.
-- **Operations (`src/client/ops.ts`)**: `OPS`, `OP_NAMES` (**84** typed operations: 61 baseline compat routes + 23 v2 extensions), `isOpName`, `laneKind`, `validateEnvelope`, `bindArgs`, `OpName`, `OpInput<O>`, `OpOutput<O>`.
+- **Operations (`src/client/ops.ts`)**: `OPS`, `OP_NAMES` (**93** typed operations: 61 baseline compat routes + 32 v2 extensions), `isOpName`, `laneKind`, `validateEnvelope`, `bindArgs`, `OpName`, `OpInput<O>`, `OpOutput<O>`.
 - **Config & Resolution (`src/client/config.ts`, `src/client/resolve.ts`)**: `resolveBoard(flags, ctx)`, `processContext(overrides?)`, `childEnv(res, opts)`, `parseUserConfig`, `parseProjectConfig`, `validateBoardUrl`, `userConfigPath`, `findProjectConfig`, `resolveProjectDb`, `MODE_POLICIES`, `BOARD_NAME_PATTERN`.
 - **Concurrency, Retry & Idempotency**: `Lanes`, `laneKey`, `withRetry`, `DEFAULT_BUSY_RETRY`, `applyIdempotencyKey`, `bodyDigest`, `KeyBodyGuard`.
 - **Duration & Compact Formatters**: `duration('20s' | '5m' | 1000)` (returns ms), `compactAgentInbox`, `compactMessage`, `compactThread`, `compactThreadsPage`, `compactTasksPage`, `compactNotificationsPage`, `compactChannelTree`, `formatInboxDigest`, `formatMessageLine`, `formatTaskLine`, `formatNotificationLine`, `formatPresenceLine`, `formatChannelTreeLines`, `stripEmpty`.

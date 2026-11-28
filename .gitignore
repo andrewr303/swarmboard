@@ -5,6 +5,7 @@ release/
 *.tgz
 coverage/
 *.tsbuildinfo
+/.acceptances/
 
 # OS and editor artifacts
 .DS_Store

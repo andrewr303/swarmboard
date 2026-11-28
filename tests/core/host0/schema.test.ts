@@ -91,8 +91,8 @@ const fixtureNames = (sql: string): string[] =>
   [...sql.matchAll(/CREATE\s+(?:VIRTUAL\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\s+(\w+)/g)].map((m) => m[1]!)
 
 const V5_META = {
-  'core.schema_version': '5',
-  'core.schema_write_min': '5',
+  'core.schema_version': '6',
+  'core.schema_write_min': '6',
   'core.schema_read_min': '1',
   tasks_schema: '1',
 }
@@ -145,20 +145,20 @@ function bestOf(tries: number, boundMs: number, attempt: () => void): number {
 }
 
 describe('HOST-0 stage 2: C3, the ladder', () => {
-  it('HT-30 a fresh file runs [1,2,3,4,5] and lands at v5 (also on :memory:)', () => {
+  it('HT-30 a fresh file runs [1,2,3,4,5,6] and lands at v6 (also on :memory:)', () => {
     for (const path of [freshPath(), ':memory:']) {
       const store = open(path)
-      expect(store.counters.steps).toEqual([1, 2, 3, 4, 5])
+      expect(store.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
       expect(metaOf(store.db)).toMatchObject(V5_META)
       expect(store.db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 })
       const names = new Set((store.db.prepare('SELECT name FROM sqlite_master').all() as Array<{ name: string }>).map((r) => r.name))
       for (const name of [...fixtureNames(M1_FIXTURE_SQL), ...fixtureNames(TASKS_FIXTURE_SQL)]) expect(names.has(name), name).toBe(true)
-      expect(store.schemaInfo()).toEqual({ version: 5, writeMin: 5, readMin: 1, build: 5, refused: null })
+      expect(store.schemaInfo()).toEqual({ version: 6, writeMin: 6, readMin: 1, build: 6, refused: null })
       expect(store.writeRefusal()).toBeNull()
     }
   })
 
-  it('HT-31 an M1 file runs [1,2,3,4,5]: every M1 table as it was, bar seven new board_meta keys', () => {
+  it('HT-31 an M1 file runs [1,2,3,4,5,6]: every M1 table as it was, bar seven new board_meta keys', () => {
     const path = freshPath()
     makeLegacyFile(path, 'm1', 50)
     const tables = raw(path, (db) =>
@@ -169,7 +169,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     const dump = (db: DatabaseSync): Record<string, unknown[]> => Object.fromEntries(tables.map((t) => [t, db.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()]))
     const before = raw(path, dump)
     const store = open(path)
-    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5])
+    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
     const after = dump(store.db)
     for (const t of tables) if (t !== 'board_meta') expect(after[t], t).toEqual(before[t])
     const added = Object.keys(metaOf(store.db)).filter((k) => !(before.board_meta as Array<{ key: string }>).some((r) => r.key === k))
@@ -179,7 +179,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     expect(store.db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 1 })
   })
 
-  it('HT-32 a slice A file runs [1,2,3,4,5] and keeps its task index and tasks_schema', () => {
+  it('HT-32 a slice A file runs [1,2,3,4,5,6] and keeps its task index and tasks_schema', () => {
     const path = freshPath()
     makeLegacyFile(path, 'sliceA', 50)
     const live = raw(path, (db) => {
@@ -203,7 +203,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     const before = raw(path, (db) => Object.fromEntries(otherTables.map((t) => [t, db.prepare(`SELECT * FROM ${t}`).all()])))
     const metaBefore = raw(path, metaOf)
     const store = open(path)
-    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5])
+    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
     expect(loadAllRows(store.db)).toEqual(live)
     expect(metaOf(store.db).tasks_schema).toBe('1')
     for (const t of otherTables) expect(store.db.prepare(`SELECT * FROM ${t}`).all(), t).toEqual(before[t])
@@ -257,13 +257,13 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     const store = open(path)
     expect(store.counters).toEqual({ steps: [], begins: 0 })
     expect(masterOf(store.db)).toEqual(master)
-    expect(store.schemaInfo()).toEqual({ version: 9, writeMin: 9, readMin: 1, build: 5, refused: 'writes' })
+    expect(store.schemaInfo()).toEqual({ version: 9, writeMin: 9, readMin: 1, build: 6, refused: 'writes' })
     const refusal = store.writeRefusal()!
     expect(refusal).toBeInstanceOf(BoardError)
     expect(refusal.status).toBe(503)
     expect(refusal.code).toBe('schema_too_new')
-    expect(refusal.message).toBe('this board needs a newer Swarmboard to write it (schema 9, writable from 9; this build knows 5)')
-    expect(refusal.details).toEqual({ schema: '9', writeMin: '9', readMin: '1', build: 5 })
+    expect(refusal.message).toBe('this board needs a newer Swarmboard to write it (schema 9, writable from 9; this build knows 6)')
+    expect(refusal.details).toEqual({ schema: '9', writeMin: '9', readMin: '1', build: 6 })
     expect(refusal.retryAfter).toBeUndefined()
     const board = new BoardService(store)
     expect(store.counters.begins).toBe(0)
@@ -292,7 +292,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
       () => open(path),
       503,
       'schema_too_new',
-      'this board needs a newer Swarmboard to open it (schema 5, readable from 9; this build knows 5)',
+      'this board needs a newer Swarmboard to open it (schema 6, readable from 9; this build knows 6)',
     )
     raw(path, (db) => {
       db.exec('BEGIN EXCLUSIVE')
@@ -356,7 +356,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     expect(refusal.status).toBe(503)
     expect(refusal.code).toBe('unavailable')
     expect(refusal.message).toBe('this board was written by a newer Swarmboard (tasks_schema 2)')
-    expect(store.schemaInfo()).toEqual({ version: 2, writeMin: 2, readMin: 1, build: 5, refused: 'writes' })
+    expect(store.schemaInfo()).toEqual({ version: 2, writeMin: 2, readMin: 1, build: 6, refused: 'writes' })
   })
 
   it('HT-40 a floor raised under an open store stops its next write, under the lock, and every one after', () => {
@@ -364,9 +364,9 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     const a = open(path)
     const board = new BoardService(a)
     post(board, 'one')
-    raw(path, (db) => db.exec("UPDATE board_meta SET value = '6' WHERE key = 'core.schema_write_min'"))
+    raw(path, (db) => db.exec("UPDATE board_meta SET value = '7' WHERE key = 'core.schema_write_min'"))
     const before = eventCount(a.db)
-    const e = expectBoardError(() => post(board, 'two'), 503, 'schema_too_new', /writable from 6/)
+    const e = expectBoardError(() => post(board, 'two'), 503, 'schema_too_new', /writable from 7/)
     expect(eventCount(a.db)).toBe(before)
     const begins = a.counters.begins
     expect(() => post(board, 'three')).toThrow(e)
@@ -392,7 +392,7 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     }
     const store = open(path)
     expect((store.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal')
-    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5])
+    expect(store.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
   })
 
   it('HT-45 schema_too_new is a registered 503', () => {
@@ -414,8 +414,8 @@ describe('HOST-0 stage 2: C3, the ladder', () => {
     const fromFixtures = [...fixtureNames(M1_FIXTURE_SQL), ...fixtureNames(TASKS_FIXTURE_SQL)].sort()
     const fromSteps = [...SCHEMA_STEPS[0]!.objects, ...SCHEMA_STEPS[1]!.objects].sort()
     expect(fromSteps).toEqual(fromFixtures)
-    expect(SCHEMA_STEPS.map((s) => s.version)).toEqual([1, 2, 3, 4, 5])
-    expect(SCHEMA_VERSION).toBe(5)
+    expect(SCHEMA_STEPS.map((s) => s.version)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(SCHEMA_VERSION).toBe(6)
   })
 })
 
@@ -426,7 +426,7 @@ describe('HOST-0 stage 2: C5, identity', () => {
     const info = new BoardService(first).boardInfo()
     expect(info.boardId).toMatch(BOARD_ID_PATTERN)
     expect(info.instanceId).toMatch(INSTANCE_ID_PATTERN)
-    expect(info.schema).toEqual({ version: 5, writeMin: 5, readMin: 1, build: 5, refused: null })
+    expect(info.schema).toEqual({ version: 6, writeMin: 6, readMin: 1, build: 6, refused: null })
     expect(first.identity()).toEqual({ boardId: info.boardId, instanceId: info.instanceId })
     expect(first.openedIdentity).toEqual(first.identity())
     expect(metaOf(first.db)['core.instance_file']).toBe(inodeOf(path))
@@ -552,7 +552,7 @@ describe('HOST-0 stage 2: C5, identity', () => {
     first.close()
     for (const suffix of ['', '-wal', '-shm', '.jsonl']) fs.rmSync(`${s1}${suffix}`, { force: true })
     const fresh = open(s1)
-    expect(fresh.counters.steps).toEqual([1, 2, 3, 4, 5])
+    expect(fresh.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
     expect(dbWakeupOf(fresh.db)).toBe(5)
     expect(wakeupOf(`${s1}.wakeup`)).toBe(5)
     const minted = fresh.identity()
@@ -791,7 +791,7 @@ describe('HOST-0 stage 2: cross-seam', () => {
     fs.writeFileSync(`${path}.jsonl`, '{"index":1}\n')
     const head = raw(path, headOf)
     const migrated = open(path)
-    expect(migrated.counters.steps).toEqual([1, 2, 3, 4, 5])
+    expect(migrated.counters.steps).toEqual([1, 2, 3, 4, 5, 6])
     expect(migrated.getHeadIndex()).toBe(head)
     expect(fs.readFileSync(`${path}.jsonl`, 'utf8')).toBe('{"index":1}\n')
     expect(fs.existsSync(`${path}.wakeup`)).toBe(false)

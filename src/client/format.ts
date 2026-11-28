@@ -4,6 +4,9 @@
 import type {
   AgentInboxView,
   Attachment,
+  AnnotationView,
+  ArtifactView,
+  AskView,
   BlockView,
   BoardEventView,
   ChannelKind,
@@ -12,6 +15,7 @@ import type {
   ChannelView,
   CompactTaskDigest,
   GroupView,
+  InboxRow,
   LinkView,
   MessagesPage,
   MessageView,
@@ -27,6 +31,7 @@ import type {
   ThreadView,
   TasksPage,
 } from '../core/public.ts'
+import type { OpOutput } from './ops.ts'
 
 /** Default body truncation ceiling for list views (threads, channel messages, search, pins). */
 export const DEFAULT_LIST_MAX_CHARS = 400
@@ -100,6 +105,9 @@ export interface CompactMessage {
   readonly quote?: CompactQuoteView
   readonly schedule?: { readonly id: string; readonly n: number }
   readonly task?: CompactTaskView
+  readonly artifacts?: MessageView['artifacts']
+  readonly ask?: ReturnType<typeof compactAsk>
+  readonly response?: MessageView['response']
 }
 
 export interface CompactThreadSummary {
@@ -239,6 +247,8 @@ export interface CompactAgentInbox {
   }
   readonly unreadChannels?: AgentInboxView['unreadChannels']
   readonly unreadDms?: AgentInboxView['unreadDms']
+  readonly asks?: AgentInboxView['asks']
+  readonly nudges?: AgentInboxView['nudges']
 }
 
 // ---- Core primitives
@@ -385,7 +395,39 @@ export function compactMessage(msg: MessageView, opts?: CompactOptions): Compact
     ...(msg.quote !== undefined ? { quote: compactQuoteView(msg.quote) } : {}),
     ...(msg.schedule !== undefined ? { schedule: msg.schedule } : {}),
     ...(msg.task !== undefined ? { task: compactTaskView(msg.task) } : {}),
+    ...(msg.artifacts?.length ? { artifacts: msg.artifacts } : {}),
+    ...(msg.ask ? { ask: compactAsk(msg.ask) } : {}),
+    ...(msg.response ? { response: msg.response } : {}),
   }
+}
+
+export function compactArtifact(artifact: ArtifactView) {
+  const { by, title, ...rest } = artifact
+  return { ...rest, by: by.actor, ...(title !== null ? { title } : {}) }
+}
+
+export function compactAsk<T extends AskView>(ask: T) {
+  const { by, stopped, holds, sourceText, ...rest } = ask
+  return { ...rest, by: by.actor, ...(stopped ? { stopped } : {}), ...(holds.length ? { holds } : {}) }
+}
+
+export function compactAnnotation(annotation: AnnotationView) {
+  const { id, version, by, author, anchor, body, suggestion, message, state } = annotation
+  return { id, version, by: author?.handle ?? by.actor, anchor, body, suggestion, message, state }
+}
+
+export function compactInboxRow(row: InboxRow) {
+  const { lastBy, authors, ...rest } = row
+  return { ...rest, lastBy: lastBy.actor, authors: authors.map((author) => author.actor) }
+}
+
+export function artifactReadText(detail: OpOutput<'artifact'>, from?: number, to?: number): string | undefined {
+  if (!detail.content) return undefined
+  if (detail.content.rendered && from === undefined && to === undefined) return detail.content.text
+  const start = from ?? 1
+  return detail.content.text.split(/\r?\n/).slice(start - 1, to).map((line, index) =>
+    String(start + index).padStart(5) + '| ' + line,
+  ).join('\n')
 }
 
 /** Projects a `MessageView | null` into the compact `latestReply` digest shape (§1.5). */
@@ -557,6 +599,8 @@ export function compactAgentInbox(inbox: AgentInboxView): CompactAgentInbox {
       : {}),
     ...(inbox.unreadChannels.length > 0 ? { unreadChannels: inbox.unreadChannels } : {}),
     ...(inbox.unreadDms.length > 0 ? { unreadDms: inbox.unreadDms } : {}),
+    ...(inbox.asks && (inbox.asks.waiting.length || inbox.asks.mine.length) ? { asks: inbox.asks } : {}),
+    ...(inbox.nudges?.length ? { nudges: inbox.nudges } : {}),
   }
 }
 
@@ -734,6 +778,10 @@ export function formatInboxDigest(inbox: AgentInboxView): string {
     `inbox ${actorTag(inbox.actor, inbox.profile)} cursor=${inbox.cursor} unread=${inbox.unreadNotifications} urgent=${inbox.urgentCount} online=${inbox.onlinePeers}`,
   ]
   if (inbox.peers?.length) lines.push(`peers: ${formatInboxPeers(inbox.peers)}`)
+  for (const ask of inbox.asks?.waiting ?? []) {
+    lines.push('ask #' + ask.id + ' ' + ask.kind + (ask.stopped ? ' stopped' : '') + ' #' + ask.channel + ' from ' + ask.by)
+  }
+  for (const nudge of inbox.nudges ?? []) lines.push(nudge.text)
   if (inbox.notifications.length > 0) {
     lines.push('notifications:')
     for (const n of inbox.notifications) lines.push(`  ${formatNotificationLine(n, 120)}`)

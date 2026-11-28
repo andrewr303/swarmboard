@@ -61,7 +61,7 @@ describe('HS-71 error codes', () => {
     }
     // Every op was refused at least once (its `as: 'zz'` call), so every op's list was checked.
     expect(new Set(SEEN_ERRORS.map((p) => p.op)).size).toBe(OP_NAMES.length)
-    expect(OP_NAMES.length).toBe(84)
+    expect(OP_NAMES.length).toBe(93)
     const codes = new Set(SEEN_ERRORS.map((p) => p.code))
     expect(codes.size).toBeGreaterThan(15)
     for (const code of ['invalid_request', 'forbidden', 'profile_mismatch', 'invalid_profile']) expect(codes.has(code), code).toBe(true)

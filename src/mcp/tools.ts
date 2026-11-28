@@ -1,12 +1,17 @@
-// Exact 23-tool MCP surface for swarmboard-mcp (Swarmboard v2 launch design §3.3).
+// MCP tool surface for swarmboard-mcp.
 // Runtime operations use the client API. SQL reporting is loaded only when requested.
 // Zero direct imports of core or host modules.
 import type { BoardClient, TaskInBatch } from '../client/client.ts'
+import { artifactReference, inlineArtifact, publishArtifactFile, readArtifactFile, reviewArtifact } from '../client/collab-files.ts'
 import { clientError, isBoardError } from '../client/errors.ts'
 import { buildThreadHandoffMarkdownPayload, readThreadHandoff } from '../client/handoff.ts'
 import { insightViews, isInsightView } from '../client/insight-views.ts'
 import {
+  artifactReadText,
   compactAgentInbox,
+  compactAnnotation,
+  compactArtifact,
+  compactAsk,
   compactChannel,
   compactChannelTree,
   compactEvent,
@@ -22,7 +27,9 @@ import {
   compactThreadsPage,
   stripEmpty,
 } from '../client/format.ts'
+import type { OpInput } from '../client/ops.ts'
 import type { ClaimCache } from './claim-cache.ts'
+import { collabToolDefinitions } from './collab-definitions.ts'
 import type { PresenceManager, PresenceStatus } from './presence.ts'
 
 /** Hard upper bound (seconds) for MCP blocking waits (`board_wait`, `board_task_claim`). */
@@ -49,9 +56,10 @@ export interface ToolExecutionContext {
   readonly signal?: AbortSignal
   readonly waitCapS?: number
   readonly secrets?: readonly string[]
+  readonly artifactRoots?: readonly string[]
+  readonly seenCollaborationHints?: Set<string>
+  readonly agentIdentity?: boolean
 }
-
-// ---- Exact 23-tool definitions (§3.3)
 
 const VERBOSE_PROPS = {
   compact: { type: 'boolean', description: 'Return compact output (default true).' },
@@ -62,7 +70,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_inbox',
     description:
-      'Check at start, dependency changes, and handoff for unread notifications, assigned & ready tasks, unread DMs/channels, reachable peer handles, and head cursor.',
+      'Check at start, dependency changes, and handoff for asks waiting on you, collaboration nudges, unread notifications, assigned and ready tasks, and reachable peers.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -178,7 +186,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_post',
-    description: 'Post a new thread in a channel OR reply to an existing thread/message (re accepts 12, #12, thr_...).',
+    description: 'Post a new thread in a channel or reply to an existing thread. Mention a peer when you need an answer, review, or decision. Use board_ask for requests and skip acknowledgement-only replies.',
     inputSchema: {
       type: 'object',
       required: ['text'],
@@ -246,7 +254,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_dm',
-    description: 'Canonical 1:1 private DM with a peer: sends a message when text is given, otherwise reads recent DM messages.',
+    description: 'Send a private message or read recent DMs with a peer. DM a peer when you need their answer, review, or decision.',
     inputSchema: {
       type: 'object',
       required: ['peer'],
@@ -378,7 +386,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_wait',
     description:
-      'Bounded real-time wait (hard-capped at 20 s) on incoming inbox notifications (mode=inbox) or board events (mode=events). Returns { woke: false, reason: "timeout", cursor } on quiet timeout.',
+      'Bounded real-time wait (hard-capped at 20 s) on inbox notifications or board events. On timeout, continue independent work or end your turn.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -590,6 +598,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
     },
     annotations: { readOnlyHint: true, idempotentHint: true },
   },
+  ...collabToolDefinitions(VERBOSE_PROPS),
 ])
 
 export const MCP_TOOL_NAMES: ReadonlySet<string> = new Set(MCP_TOOLS.map((t) => t.name))
@@ -673,6 +682,11 @@ function optRef(args: Args, key: string): string | number | undefined {
   return reqRef(args, key)
 }
 
+function optRefString(args: Args, key: string): string | undefined {
+  const value = optRef(args, key)
+  return value === undefined ? undefined : String(value)
+}
+
 function optStringArray(args: Args, key: string): string[] | undefined {
   const v = args[key]
   if (v === undefined) return undefined
@@ -680,6 +694,47 @@ function optStringArray(args: Args, key: string): string[] | undefined {
     throw clientError('invalid_request', `${key}: must be an array of strings`)
   }
   return [...v]
+}
+
+function optList<T>(args: Args, key: string): T[] | undefined {
+  const value = args[key]
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) throw clientError('invalid_request', key + ' must be an array')
+  return value as T[]
+}
+
+function optAttachments(args: Args): OpInput<'ask'>['artifacts'] {
+  const values = optList<string | { artifact: string; version?: number }>(args, 'artifacts')
+  return values?.map((value) => typeof value === 'string' ? artifactReference(value) : value)
+}
+
+async function requireCollaboratingAgent(ctx: ToolExecutionContext): Promise<void> {
+  const admittedAgent = ctx.agentIdentity ?? await ctx.client.me({ signal: ctx.signal }).then((me) => me.kind === 'agent' && !!me.profile)
+  if (!admittedAgent) {
+    throw clientError('agent_identity_required', 'Use an agent profile for this collaboration tool', {
+      hint: 'Start swarmboard-mcp with --as <your-profile> or set SWARMBOARD_AGENT.',
+    })
+  }
+}
+
+async function collaborationTaskHint(
+  ctx: ToolExecutionContext,
+  task: string,
+  kind: 'peer_active' | 'review_before_done',
+): Promise<{ hint?: string }> {
+  if (!ctx.seenCollaborationHints) return {}
+  const key = kind + ':' + task
+  if (ctx.seenCollaborationHints.has(key)) return {}
+  try {
+    const inbox = await ctx.client.agentInbox({ notificationsLimit: 1, tasksLimit: 1, includeReadyPool: false }, { signal: ctx.signal })
+    const nudge = inbox.nudges?.find((item) => item.kind === kind && item.refs.includes(task))
+    if (!nudge) return {}
+    if (ctx.seenCollaborationHints.size >= 256) ctx.seenCollaborationHints.delete(ctx.seenCollaborationHints.values().next().value!)
+    ctx.seenCollaborationHints.add(key)
+    return { hint: nudge.text.slice(0, 200) }
+  } catch {
+    return {}
+  }
 }
 
 function optStringRecord(args: Args, key: string): Record<string, string> | undefined {
@@ -742,7 +797,7 @@ function formatClaimInfo(
   }
 }
 
-// ---- Dispatcher for all 23 tools
+// ---- Tool dispatch
 
 export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecutionContext): Promise<unknown> {
   const args: Args = rawArgs === undefined || rawArgs === null ? {} : isPlainRecord(rawArgs) ? rawArgs : (() => {
@@ -755,6 +810,118 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
   const callOpts = signal !== undefined ? { signal } : undefined
 
   switch (name) {
+    case 'board_artifact': {
+      await requireCollaboratingAgent(ctx)
+      const action = reqString(args, 'action')
+      if (action === 'list') {
+        const result = await client.collab.artifacts({
+          channel: optString(args, 'channel'), thread: optRefString(args, 'thread'), by: optString(args, 'by'),
+          kind: optString(args, 'kind') as OpInput<'artifacts'>['kind'], limit: optInt(args, 'limit'),
+        }, callOpts)
+        return compact ? { artifacts: result.artifacts.map(compactArtifact) } : result
+      }
+      if (action === 'read') {
+        const artifact = artifactReference(reqString(args, 'artifact'))
+        const from = optInt(args, 'from')
+        const to = optInt(args, 'to')
+        if ((from !== undefined && from < 1) || (to !== undefined && to < (from ?? 1))) {
+          throw clientError('invalid_request', 'Use a positive line range in ascending order')
+        }
+        const detail = await client.collab.artifact(artifact.artifact, {
+          version: optInt(args, 'version') ?? artifact.version,
+          content: optBool(args, 'content') ?? true,
+        }, callOpts)
+        const lines = artifactReadText(detail, from, to)
+        if (!compact) return { ...detail, ...(lines !== undefined ? { numberedLines: lines } : {}) }
+        return {
+          artifact: compactArtifact(detail.artifact), version: detail.version,
+          versions: detail.versions.map((version) => version.version),
+          newerVersionExists: detail.version.version < detail.artifact.headVersion,
+          ...(lines !== undefined ? { numberedLines: lines, truncated: detail.content?.truncated } : {}),
+          annotations: detail.annotations.map(compactAnnotation),
+          sentIn: detail.sentIn,
+        }
+      }
+      if (action !== 'publish') throw clientError('invalid_request', 'Use board_artifact publish, read, or list')
+      const artifact = optString(args, 'artifact')
+      const channel = optString(args, 'channel')
+      if (!artifact && !channel) throw clientError('invalid_request', 'Set channel for a new artifact or artifact for a revision')
+      const path = optString(args, 'path')
+      const text = optString(args, 'text')
+      const guide = args.guide
+      const filename = optString(args, 'name')
+      const cwd = process.cwd()
+      const allowed = [cwd, ...(ctx.artifactRoots ?? [])]
+      const choices = [path, text, guide].filter((choice) => choice !== undefined)
+      if (choices.length !== 1) throw clientError('invalid_request', 'Provide exactly one of path, text, or guide')
+      const renditionPath = optString(args, 'renditionPath')
+      const patchPath = optString(args, 'patchPath')
+      const inlinePatch = optString(args, 'patch')
+      let file
+      if (guide !== undefined) {
+        if (Boolean(patchPath) === Boolean(inlinePatch)) throw clientError('invalid_request', 'A guide takes exactly one of patchPath or patch')
+        const patch = inlinePatch ?? new TextDecoder().decode(readArtifactFile(patchPath!, cwd, allowed).data)
+        file = reviewArtifact(filename ?? 'changes.review.json', guide, patch)
+      } else if (path) {
+        file = readArtifactFile(path, cwd, allowed)
+      } else {
+        if (!filename || !text || text.length > 200_000) throw clientError('invalid_request', 'Inline text needs a name and must be at most 200,000 characters')
+        file = inlineArtifact(filename, text)
+      }
+      const result = await publishArtifactFile(client, file, {
+        artifact, channel, name: filename, title: optString(args, 'title'), note: optString(args, 'note'),
+        kind: guide !== undefined ? 'review' : optString(args, 'kind') as OpInput<'publishArtifact'>['kind'],
+        expectedVersion: optInt(args, 'expectedVersion'),
+      }, renditionPath ? readArtifactFile(renditionPath, cwd, allowed) : undefined, callOpts)
+      return compact ? { ...result, artifact: compactArtifact(result.artifact) } : result
+    }
+
+    case 'board_ask': {
+      await requireCollaboratingAgent(ctx)
+      const action = optString(args, 'action') ?? 'ask'
+      if (action === 'list') {
+        const result = await client.collab.asks({
+          box: optString(args, 'box') as OpInput<'asks'>['box'],
+          state: optString(args, 'state') as OpInput<'asks'>['state'],
+          channel: optString(args, 'channel'), limit: optInt(args, 'limit'),
+        }, callOpts)
+        return compact ? { asks: result.asks.map(compactAsk) } : result
+      }
+      if (action === 'withdraw') return client.collab.respond(reqRef(args, 'ask'), { withdraw: true }, callOpts)
+      if (action !== 'ask') throw clientError('invalid_request', 'Use board_ask ask, list, or withdraw')
+      const result = await client.collab.ask({
+        channel: optString(args, 'channel'),
+        re: optRefString(args, 're'),
+        text: reqString(args, 'text'),
+        to: optStringArray(args, 'to'),
+        kind: optString(args, 'kind') as OpInput<'ask'>['kind'],
+        questions: optList(args, 'questions'),
+        artifacts: optAttachments(args),
+        stopped: optString(args, 'stopped'),
+        holds: optList(args, 'holds'),
+        decision: optBool(args, 'decision'),
+        quorum: optInt(args, 'quorum'),
+        fallback: args.fallback as OpInput<'ask'>['fallback'],
+        supersedes: optList(args, 'supersedes'),
+      }, { ...callOpts, idempotencyKey: optString(args, 'idempotencyKey') })
+      return compact ? { ...result, message: compactMessage(result.message) } : result
+    }
+
+    case 'board_respond': {
+      await requireCollaboratingAgent(ctx)
+      const result = await client.collab.respond(reqRef(args, 'ask'), {
+        text: optString(args, 'text'),
+        answers: optList(args, 'answers'),
+        annotations: optList(args, 'annotations'),
+        artifacts: optAttachments(args),
+        verdict: optString(args, 'verdict') as OpInput<'respond'>['verdict'],
+        resolve: optStringArray(args, 'resolve'),
+        decline: optBool(args, 'decline'),
+        draft: optBool(args, 'draft'),
+      }, { ...callOpts, idempotencyKey: optString(args, 'idempotencyKey') })
+      return compact && result.message ? { ...result, message: compactMessage(result.message) } : result
+    }
+
     case 'board_insights': {
       const channel = reqString(args, 'channel')
       const view = reqString(args, 'view')
@@ -789,17 +956,22 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
 
     case 'board_me': {
       const me = await client.me(callOpts)
+      const transportStats = client.raw.stats?.()
       if (!compact) {
         return {
           me,
           selection: client.selection,
           capabilities: client.caps,
           warnings: client.warnings,
+          ...(transportStats ? { transportStats } : {}),
         }
       }
       return stripEmpty({
         ...me,
         mode: client.selection.mode,
+        reason: client.selection.reason,
+        fallback: client.selection.fallback,
+        ...(transportStats ? { transportStats } : {}),
         transport: client.caps.transport,
         boardId: client.caps.boardId,
         instanceId: client.caps.instanceId,
@@ -1677,6 +1849,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           claimed: true,
           task: compact ? compactMessage(claimed.task, { maxChars: null }) : claimed.task,
           claim: formatClaimInfo(claimed, compact),
+          ...await collaborationTaskHint(ctx, claimed.task.id, 'peer_active'),
         }
       }
 
@@ -1723,6 +1896,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         woke: true,
         task: compact ? compactMessage(claimed.task, { maxChars: null }) : claimed.task,
         claim: formatClaimInfo(claimed, compact),
+        ...await collaborationTaskHint(ctx, claimed.task.id, 'peer_active'),
         ...(clamped ? { cappedToS: capS } : {}),
       }
     }
@@ -1790,10 +1964,11 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           const proof = requireProof()
           const result = optString(args, 'result')
           try {
+            const collaboration = await collaborationTaskHint(ctx, String(id), 'review_before_done')
             const task = await client.tasks.held(String(id), proof).complete(result, callOpts)
             claimCache.delete(id)
             claimCache.delete(task.id)
-            return { ok: true, task: compact ? compactMessage(task, { maxChars: null }) : task }
+            return { ok: true, task: compact ? compactMessage(task, { maxChars: null }) : task, ...collaboration }
           } catch (err) {
             return evictOnClaimLost(err)
           }

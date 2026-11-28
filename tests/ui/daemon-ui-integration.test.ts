@@ -12,6 +12,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createLocalCaller } from '../../src/core/public.ts'
 import { runDaemonServer, type DaemonHandle } from '../../src/host/daemon/index.ts'
 import { UI_CSP_HEADER } from '../../src/server/ui.ts'
 import { excerptText, firstLineTitle, tokenizeInlineRichText } from '../../src/ui/dom.ts'
@@ -110,7 +111,10 @@ describe('V2-21 Command Center Web UI live daemon HTTP & SSE integration', () =>
     const cssRes = await fetch(`${baseUrl}/assets/app.css`)
     expect(cssRes.status).toBe(200)
     expect(cssRes.headers.get('content-type')).toContain('text/css')
-    expect(await cssRes.text()).toContain('.cb-space-rail')
+    // The old stylesheet (and its .cb-space-rail rail) is gone: the CSS bundle now carries the views' modules.
+    const css = await cssRes.text()
+    expect(css).toContain('.cb-forum-band')
+    expect(css).toContain('.sb-msg')
 
     // Unknown asset returns 404
     const missing = await fetch(`${baseUrl}/assets/does-not-exist.js`)
@@ -182,6 +186,46 @@ describe('V2-21 Command Center Web UI live daemon HTTP & SSE integration', () =>
     expect(redir.status).toBe(302)
     expect(redir.headers.get('location')).toBe('/')
     expect(redir.headers.get('set-cookie')).toContain('HttpOnly')
+  })
+
+  it('serves sandboxed artifact previews, byte ranges, and protected legacy downloads', async () => {
+    const { daemon, baseUrl } = await startLiveDaemon()
+    const caller = createLocalCaller({ userId: 'alice', owner: true })
+    const publish = (name: string, type: string, data: Uint8Array) => {
+      const attachment = daemon.board.uploadAttachment(caller, { name, type, data })
+      return { attachment, ...daemon.board.publishArtifact(caller, { channel: 'general', attachment: attachment.id }) }
+    }
+    const html = '<!doctype html><html><head><title>Review</title></head><body>Fixture</body></html>'
+    const prototype = publish('prototype.html', 'text/html', Buffer.from(html))
+    const path = baseUrl + '/api/v2/artifacts/' + prototype.artifact.id + '/raw?v=1&bridge=1'
+    const direct = await fetch(path)
+    expect(direct.status).toBe(200)
+    expect(direct.headers.get('content-disposition')).toMatch(/^attachment/)
+    expect(await direct.text()).toBe(html)
+    const frame = await fetch(path, { headers: { 'Sec-Fetch-Dest': 'iframe' } })
+    expect(frame.status).toBe(200)
+    expect(frame.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(frame.headers.get('referrer-policy')).toBe('no-referrer')
+    expect(frame.headers.get('content-security-policy')).toContain("sandbox allow-scripts; default-src 'none'")
+    expect(frame.headers.get('content-security-policy')).toContain("connect-src 'none'")
+    expect(frame.headers.get('content-security-policy')).toContain("frame-ancestors 'self'")
+    expect(frame.headers.get('x-frame-options')).toBeNull()
+    expect(await frame.text()).toMatch(/<head><script>[\s\S]*postMessage/)
+
+    const audio = publish('audio.wav', 'audio/wav', new Uint8Array([1, 2, 3, 4]))
+    const audioPath = baseUrl + '/api/v2/artifacts/' + audio.artifact.id + '/raw'
+    const partial = await fetch(audioPath, { headers: { range: 'bytes=1-2' } })
+    expect(partial.status).toBe(206)
+    expect(partial.headers.get('content-range')).toBe('bytes 1-2/4')
+    expect(new Uint8Array(await partial.arrayBuffer())).toEqual(new Uint8Array([2, 3]))
+    const outOfRange = await fetch(audioPath, { headers: { range: 'bytes=20-' } })
+    expect(outOfRange.status).toBe(416)
+    expect(outOfRange.headers.get('content-range')).toBe('bytes */4')
+
+    const legacy = await fetch(baseUrl + '/api/board/attachments/' + prototype.attachment.id)
+    expect(legacy.status).toBe(200)
+    expect(legacy.headers.get('content-security-policy')).toContain("sandbox; default-src 'none'")
+    expect(await legacy.text()).toBe(html)
   })
 
   it('V2-21 drives all Command Center data paths: tree, forum tiers, quotes/flags/pins, @groups, DMs, Decisions/Tasks, Presence, Feedback & Search', async () => {

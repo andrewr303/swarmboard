@@ -2,6 +2,8 @@
 // Thin boundary: uses only `../client/errors.ts` and `../client/format.ts` (NEVER core normalizers!).
 import { errorPayload, isBoardError } from '../client/errors.ts'
 import {
+  artifactReadText,
+  compactAnnotation,
   compactAgentInbox,
   compactChannel,
   compactChannelTree,
@@ -25,6 +27,7 @@ import {
   formatThreadLine,
   type CompactLatestReply,
 } from '../client/format.ts'
+import type { OpOutput } from '../client/ops.ts'
 import {
   buildThreadHandoffMarkdownPayload,
   formatThreadHandoffMarkdown,
@@ -34,6 +37,7 @@ import { collectEnvSecrets, redactSecrets } from '../client/redact.ts'
 import type { Env } from '../client/resolve.ts'
 import type {
   AgentInboxView,
+  AskListItem,
   BoardEventView,
   ChannelTreePage,
   ChannelView,
@@ -361,6 +365,10 @@ export function renderInbox(fmt: Formatter, inbox: AgentInboxView): void {
     `${s.bold(`Inbox ${who}`)}  ${s.yellow(`unread=${inbox.unreadNotifications}`)} ${inbox.urgentCount > 0 ? s.red(`urgent=${inbox.urgentCount}`) : s.dim('urgent=0')} ${s.green(`online=${inbox.onlinePeers}`)} ${s.dim(`cursor=${inbox.cursor}`)}`,
   )
   if (inbox.peers?.length) fmt.line(`Peers: ${formatInboxPeers(inbox.peers)}`)
+  for (const ask of inbox.asks?.waiting ?? []) {
+    fmt.line('Ask #' + ask.id + ' ' + ask.kind + (ask.stopped ? ' · stopped' : '') + ' in #' + ask.channel)
+  }
+  for (const nudge of inbox.nudges ?? []) fmt.line(nudge.text)
   if (inbox.notifications.length > 0) {
     fmt.line(s.bold('Notifications:'))
     for (const n of inbox.notifications) fmt.line(`  ${formatNotificationLine(n, 140)}`)
@@ -389,10 +397,38 @@ export function renderInbox(fmt: Formatter, inbox: AgentInboxView): void {
     inbox.notifications.length === 0 &&
     inbox.tasks.assigned.length === 0 &&
     inbox.tasks.ready.length === 0 &&
+    !inbox.asks?.waiting.length &&
     inbox.unreadDms.length === 0 &&
     inbox.unreadChannels.length === 0
   ) {
     fmt.line(s.dim('All caught up.'))
+  }
+}
+
+export function renderArtifactRead(fmt: Formatter, detail: OpOutput<'artifact'>, from?: number, to?: number): void {
+  const text = artifactReadText(detail, from, to)
+  if (fmt.mode === 'json') {
+    fmt.json({ ...detail, ...(from === undefined ? {} : { numberedLines: text }) })
+    return
+  }
+  const { artifact, version, annotations } = detail
+  fmt.line(artifact.id + ' v' + version.version + ' ' + artifact.name + ' #' + artifact.channel)
+  if (version.version !== artifact.headVersion) fmt.line('Latest version is v' + artifact.headVersion)
+  if (text) fmt.line(text)
+  if (detail.content?.truncated) fmt.line('Content was truncated at the read limit.')
+  for (const annotation of annotations) fmt.line(JSON.stringify(compactAnnotation(annotation)))
+}
+
+export function renderAskList(fmt: Formatter, asks: readonly AskListItem[]): void {
+  if (!asks.length) fmt.line('No asks in this view.')
+  for (const ask of asks) {
+    fmt.line('#' + ask.id + ' ' + ask.kind + ' ' + ask.state + ' #' + ask.channel + ' · ' + excerptLine(ask.text, 120))
+    for (const question of ask.questions) {
+      fmt.line('  ' + question.key + ': ' + question.prompt)
+      for (const option of question.options ?? []) {
+        fmt.line('    ' + option.label + (option.recommended ? ' (recommended)' : '') + (option.why ? ' · ' + option.why : ''))
+      }
+    }
   }
 }
 
@@ -555,6 +591,7 @@ export function renderDoctor(fmt: Formatter, report: DoctorReport): void {
         : 'memory::memory:'
   fmt.line(`target: ${targetStr} (${report.source})`)
   fmt.line(`mode: policy=${report.modePolicy} authEnforce=${report.authEnforce} fallbacks=${report.fallbacks}`)
+  if (report.selection) fmt.line('Transport ' + report.selection.mode + ' · ' + report.selection.reason)
   fmt.line(
     `identity: profile=${report.identity.profile ?? '(none)'} token=${report.identity.token}${report.identity.tokenSource ? ` (${report.identity.tokenSource})` : ''}`,
   )

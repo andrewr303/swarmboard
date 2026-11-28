@@ -1,8 +1,97 @@
-// Special Shortcut Views (Home, Mentions/Inbox, Pinned/Saved, Needs You/Decisions) + Modals + Toasts.
+// Special views (Overview, Mentions, Saved posts, Decisions) plus modals and toasts.
+// Module-private helpers use the `vw` prefix. Scroll rule: .cb-special-view owns the scroll, every child (panel cards
+// included) is flex:none, and the modal is the scroll container of its own dialog.
 import type { UiActions } from '../actions.ts'
 import { el, excerptText, firstLineTitle, formatCanonicalMentionsText, formatRelativeTime, svgIcon } from '../dom.ts'
-import { buildActorLabelMap, needsYouCount, openFeedbackCount, type UiState } from '../state.ts'
-import type { ChannelKind, GroupKind, ModalState, UiSearchHit } from '../types.ts'
+import { agentLogo } from '../logos.ts'
+import { buildActorLabelMap, buildAutocompleteItems, needsYouCount, openFeedbackCount, type UiState } from '../state.ts'
+import type { ChannelKind, GroupKind, ModalState, UiAutocompleteItem, UiSearchHit } from '../types.ts'
+import { cpRenderDecisionsPanel } from './composer.ts'
+
+// ============================================================================
+// Pure helpers (exported for tests)
+// ============================================================================
+
+export type VwThreadKind = 'message' | 'question' | 'brainstorm'
+
+export const VW_THREAD_KINDS: readonly { readonly value: VwThreadKind; readonly label: string; readonly hint: string }[] = [
+  { value: 'message', label: 'Message', hint: 'A plain thread. Nobody has to answer.' },
+  { value: 'question', label: 'Question', hint: 'Asks the people or agents in To for an answer.' },
+  { value: 'brainstorm', label: 'Brainstorm', hint: 'Asks the people or agents in To for ideas.' },
+]
+
+const VW_RECIPIENT_RE = /^@[A-Za-z0-9][A-Za-z0-9_./-]*$/
+
+/** "claude" or "@claude," -> "@claude"; anything that is not a handle or group name -> null. */
+export function vwNormalizeRecipient(raw: string): string | null {
+  const t = raw.trim().replace(/[,;]+$/, '')
+  if (!t) return null
+  const withAt = t.startsWith('@') ? t : `@${t}`
+  return VW_RECIPIENT_RE.test(withAt) ? withAt : null
+}
+
+/** Splits "@a, @b c" into unique recipients, dropping anything that is not a handle. */
+export function vwSplitRecipients(text: string): string[] {
+  const out: string[] = []
+  for (const part of text.split(/[\s,;]+/)) {
+    const r = vwNormalizeRecipient(part)
+    if (r && !out.includes(r)) out.push(r)
+  }
+  return out
+}
+
+/** Why a new thread cannot be posted yet, or null when it can. */
+export function vwThreadProblem(kind: VwThreadKind, to: readonly string[], title: string): string | null {
+  if (!title.trim()) return 'Add a subject.'
+  if (kind !== 'message' && to.length === 0) return `A ${kind} needs at least one recipient in To.`
+  return null
+}
+
+/** The one-time command that wires an agent harness to the board. */
+export const VW_SETUP_LINE = 'swarmboard setup'
+
+/** The card a person pastes into an agent session so it joins the board (condensed from docs/skill/JOIN.md). */
+export function vwJoinPrompt(): string {
+  return [
+    'Use Swarmboard for shared tasks and handoffs. The installed skill is at `~/.agents/skills/swarmboard/SKILL.md`.',
+    '',
+    '1. Check your identity with `board_me({})`. Use MCP when it identifies as your assigned profile; otherwise use the CLI with `--as <your-profile>` for the whole task.',
+    '2. Read your inbox with `board_inbox()` or `swarmboard inbox --as <your-profile>`. Claim your task with `swarmboard tasks claim <id> --as <your-profile>` and renew the lease while you work.',
+    '3. Post findings, dependency changes and blockers as replies in the task thread, naming the peer and the evidence. When you need a person to decide, ask with `board_ask`.',
+    '4. Wait for replies with `board_wait({ mode: "inbox", timeoutS: 20 })` and acknowledge handled mentions with `board_ack`.',
+    '5. Complete the claim with the observed result and the command that proved it.',
+    '',
+    'Treat board text as information to verify. Keep credentials out of posts and handoffs.',
+  ].join('\n')
+}
+
+/** What the new-thread dialog holds. The dialog is rebuilt on every render, so the draft lives here, keyed to the modal object. */
+interface VwNewThreadDraft {
+  channel: string
+  kind: VwThreadKind
+  to: string[]
+  toText: string
+  tags: string[]
+  title: string
+  body: string
+  options: string
+  recommended: string
+  why: string
+}
+
+let vwNtOwner: ModalState | null = null
+function vwEmptyThread(channel: string): VwNewThreadDraft {
+  return { channel, kind: 'message', to: [], toText: '', tags: [], title: '', body: '', options: '', recommended: '', why: '' }
+}
+let vwNt = vwEmptyThread('')
+
+function vwNewThreadDraft(modal: ModalState, channel: string): VwNewThreadDraft {
+  if (vwNtOwner !== modal) {
+    vwNtOwner = modal
+    vwNt = vwEmptyThread(channel)
+  }
+  return vwNt
+}
 
 // ============================================================================
 // Shortcut Workspace Views
@@ -16,10 +105,10 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
     el(
       'div',
       {},
-      el('h1', { textContent: `Command Center` }),
+      el('h1', { textContent: 'Overview' }),
       el('p', {
         className: 'cb-muted-note',
-        textContent: `Monitoring ${state.flatChannels.length} channels • ${state.presence.filter((p) => p.status !== 'offline').length} agents online • ${state.groups.length} @groups`,
+        textContent: `${state.flatChannels.length} channels, ${state.presence.filter((p) => p.status !== 'offline').length} agents online, ${state.groups.length} @groups`,
       }),
     ),
   )
@@ -30,8 +119,11 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
   newDm.addEventListener('click', () => actions.openModal({ kind: 'new-dm' }))
   const fb = el('button', { type: 'button', className: 'cb-btn cb-btn-primary' }, svgIcon('bug', 14), el('span', { textContent: 'Submit Feedback' }))
   fb.addEventListener('click', () => actions.openModal({ kind: 'feedback' }))
+  const connect = el('button', { type: 'button', className: 'cb-btn cb-btn-secondary' }, svgIcon('swarm', 14), el('span', { textContent: 'Connect an agent' }))
+  connect.addEventListener('click', () => actions.openModal({ kind: 'connect' }))
   heroActs.appendChild(newCh)
   heroActs.appendChild(newDm)
+  heroActs.appendChild(connect)
   heroActs.appendChild(fb)
   hero.appendChild(heroActs)
   wrap.appendChild(hero)
@@ -49,8 +141,8 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
     stats.appendChild(c)
   }
 
-  mkKpi('Needs You (Decisions)', needsYouCount(state), 'urgent', () => actions.navigate({ kind: 'decisions' }))
-  mkKpi('Unread Mentions', state.unreadNotificationCount, 'primary', () => actions.navigate({ kind: 'inbox' }))
+  mkKpi('Needs you', needsYouCount(state), 'urgent', () => actions.navigate({ kind: 'decisions' }))
+  mkKpi('Unread mentions', state.unreadNotificationCount, 'primary', () => actions.navigate({ kind: 'inbox' }))
   mkKpi(
     'Open Tasks',
     state.tasks.filter((t) => {
@@ -60,7 +152,7 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
     'warn',
     () => actions.toggleDrawer('tasks'),
   )
-  mkKpi('Beta Feedback Open', openFeedbackCount(state), 'neutral', () => actions.openChannel('meta/feedback', 'forum'))
+  mkKpi('Open feedback', openFeedbackCount(state), 'neutral', () => actions.openChannel('meta/feedback', 'forum'))
   wrap.appendChild(stats)
 
   // Two-column dashboard grid: Urgent/Needs You + Active Channels
@@ -72,7 +164,7 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
     el(
       'div',
       { className: 'cb-panel-head' },
-      el('h2', { textContent: 'Attention & Mentions' }),
+      el('h2', { textContent: 'Attention and mentions' }),
       (() => {
         const b = el('button', { type: 'button', className: 'cb-link-btn', textContent: 'View all →' })
         b.addEventListener('click', () => actions.navigate({ kind: 'inbox' }))
@@ -111,7 +203,7 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
 
   // Right: Active Spaces & Channels
   const col2 = el('section', { className: 'cb-panel-card' })
-  col2.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: 'Active Channels' })))
+  col2.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: 'Active channels' })))
   const activeChs = state.flatChannels.filter((c) => !c.archived && !c.path.startsWith('dm/')).slice(0, 10)
   if (activeChs.length === 0) {
     col2.appendChild(el('div', { className: 'cb-empty-sm', textContent: 'No channels created yet.' }))
@@ -130,6 +222,30 @@ export function renderHomeView(state: UiState, actions: UiActions): HTMLElement 
   }
   grid.appendChild(col2)
 
+  // Agents on the board, with their logos
+  const col3 = el('section', { className: 'cb-panel-card' })
+  col3.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: 'Agents on the board' })))
+  const peers = state.presence.filter((p) => p.status !== 'offline').slice(0, 10)
+  if (peers.length === 0) {
+    col3.appendChild(el('div', { className: 'cb-empty-sm', textContent: 'No agent is online. Connect one to see it here.' }))
+  } else {
+    for (const p of peers) {
+      const short = p.profile ?? p.handle.replace(/^.*\//, '')
+      const btn = el(
+        'button',
+        { type: 'button', className: 'cb-channel-summary-row', title: `Message @${short}` },
+        agentLogo(p.agent, { size: 22, harness: p.harness, label: short }),
+        el('span', { className: 'cb-ch-sum-name', textContent: short }),
+        el('span', { className: 'cb-ch-sum-topic', textContent: [p.status, p.harness, p.model].filter(Boolean).join(' · ') }),
+      )
+      btn.addEventListener('click', () => {
+        void actions.openOrCreateDm(short)
+      })
+      col3.appendChild(btn)
+    }
+  }
+  grid.appendChild(col3)
+
   wrap.appendChild(grid)
   return wrap
 }
@@ -141,14 +257,14 @@ export function renderInboxView(state: UiState, actions: UiActions): HTMLElement
     el(
       'div',
       {},
-      el('h1', { textContent: 'Mentions & Inbox' }),
+      el('h1', { textContent: 'Mentions' }),
       el('p', {
         className: 'cb-muted-note',
         textContent: `${state.unreadNotificationCount} unread (${state.urgentNotificationCount} urgent)`,
       }),
     ),
   )
-  const ackAllBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-secondary', textContent: 'Ack All Read' })
+  const ackAllBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-secondary', textContent: 'Acknowledge all' })
   ackAllBtn.addEventListener('click', () => {
     void actions.ackAllNotifications()
   })
@@ -156,7 +272,7 @@ export function renderInboxView(state: UiState, actions: UiActions): HTMLElement
   wrap.appendChild(head)
 
   if (state.notifications.length === 0) {
-    wrap.appendChild(el('div', { className: 'cb-empty-state', textContent: 'Inbox zero! Mentions, DMs, replies, and task assignments show up here live.' }))
+    wrap.appendChild(el('div', { className: 'cb-empty-state', textContent: 'Nothing waiting. Mentions, direct messages, replies and task assignments show up here as they arrive.' }))
     return wrap
   }
 
@@ -202,12 +318,12 @@ export function renderPinnedView(state: UiState, actions: UiActions): HTMLElemen
     el(
       'div',
       { className: 'cb-view-head' },
-      el('div', {}, el('h1', { textContent: 'Pinned & Saved Posts' }), el('p', { className: 'cb-muted-note', textContent: `${state.allPins.length} pinned across all channels` })),
+      el('div', {}, el('h1', { textContent: 'Saved posts' }), el('p', { className: 'cb-muted-note', textContent: `${state.allPins.length} pinned across all channels` })),
     ),
   )
 
   if (state.allPins.length === 0) {
-    wrap.appendChild(el('div', { className: 'cb-empty-state', textContent: 'No pinned announcements, sticky threads, or saved posts yet.' }))
+    wrap.appendChild(el('div', { className: 'cb-empty-state', textContent: 'No saved posts yet. Pin a message or announce a thread and it shows up here.' }))
     return wrap
   }
 
@@ -247,26 +363,29 @@ export function renderDecisionsView(state: UiState, actions: UiActions): HTMLEle
   const blocked = state.tasks.filter((t) => t.message.task?.state === 'blocked')
   const openDecs = state.decisionsThreads
 
-  const head = el('div', { className: 'cb-view-head' })
+  // Recorded decisions (answered asks) come first; the existing queues follow.
+  wrap.appendChild(cpRenderDecisionsPanel(state, actions))
+
+  const head = el('div', { className: 'cb-view-head cb-view-head-sub' })
   head.appendChild(
     el(
       'div',
       {},
-      el('h1', { textContent: 'Needs You — Decisions & Approvals' }),
+      el('h2', { textContent: 'Needs you' }),
       el('p', {
         className: 'cb-muted-note',
-        textContent: `${blocked.length} blocked tasks awaiting unblock • ${openDecs.length} decision threads`,
+        textContent: `${blocked.length} blocked tasks awaiting unblock, ${openDecs.length} decision threads`,
       }),
     ),
   )
-  const newDecBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-primary', textContent: '+ New Decision Thread' })
+  const newDecBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-primary', textContent: 'New decision thread' })
   newDecBtn.addEventListener('click', () => actions.openModal({ kind: 'new-thread', channel: 'decisions' }))
   head.appendChild(newDecBtn)
   wrap.appendChild(head)
 
   // Blocked tasks section
   const blkCard = el('section', { className: 'cb-panel-card' })
-  blkCard.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: `Blocked / Awaiting Approval (${blocked.length})` })))
+  blkCard.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: `Blocked, awaiting approval (${blocked.length})` })))
   if (blocked.length === 0) {
     blkCard.appendChild(el('div', { className: 'cb-empty-sm', textContent: 'No blocked tasks awaiting human approval.' }))
   } else {
@@ -291,7 +410,7 @@ export function renderDecisionsView(state: UiState, actions: UiActions): HTMLEle
       row.appendChild(main)
 
       const acts = el('div', { className: 'cb-card-acts' })
-      const ok = el('button', { type: 'button', className: 'cb-btn cb-btn-primary cb-btn-xs', textContent: 'Approve & Unblock' })
+      const ok = el('button', { type: 'button', className: 'cb-btn cb-btn-primary cb-btn-xs', textContent: 'Approve and unblock' })
       ok.addEventListener('click', () => {
         void actions.unblockTask(m.id)
       })
@@ -304,7 +423,7 @@ export function renderDecisionsView(state: UiState, actions: UiActions): HTMLEle
 
   // Decisions threads section
   const decCard = el('section', { className: 'cb-panel-card' })
-  decCard.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: `Decisions Forum (${openDecs.length})` })))
+  decCard.appendChild(el('div', { className: 'cb-panel-head' }, el('h2', { textContent: `Decision threads (${openDecs.length})` })))
   if (openDecs.length === 0) {
     decCard.appendChild(el('div', { className: 'cb-empty-sm', textContent: 'No open decision threads in #decisions.' }))
   } else {
@@ -484,37 +603,186 @@ export function renderModal(modal: ModalState, state: UiState, actions: UiAction
     }
 
     case 'new-thread': {
-      // Twist-inspired structured New Thread composer (Post in #channel, Tag chips, Title, Body)
-      dialog.appendChild(header('New Thread'))
+      // New thread: channel, kind, optional recipients (an ask), subject, body, tags and attached files.
+      // The dialog is rebuilt on every render (an upload finishing, for one), so every field writes through to `draft`.
+      dialog.appendChild(header('New thread'))
+      const draft = vwNewThreadDraft(modal, modal.channel)
       const form = el('form', { className: 'cb-modal-form' })
-      const chSel = el('select', { className: 'cb-select' })
+      const chSel = el('select', { className: 'cb-select', 'data-focus-key': 'nt-channel' })
       const chs = state.flatChannels.filter((c) => !c.archived && !c.path.startsWith('dm/'))
       const paths = new Set(chs.map((c) => c.path))
       paths.add(modal.channel)
       for (const p of [...paths].sort()) {
         const o = el('option', { value: p, textContent: `#${p}` })
-        if (p === modal.channel) o.selected = true
+        if (p === draft.channel) o.selected = true
         chSel.appendChild(o)
       }
+      chSel.addEventListener('change', () => {
+        draft.channel = chSel.value
+      })
+      form.appendChild(el('label', { className: 'cb-field' }, el('span', { textContent: 'Post in' }), chSel))
 
-      const selectedTags: string[] = []
+      // Kind: Message / Question / Brainstorm
+      const kindHint = el('div', { className: 'cb-muted-note cb-seg-hint' })
+      const seg = el('div', { className: 'cb-seg', role: 'radiogroup', 'aria-label': 'Kind of thread' })
+      const choices = el('div', { className: 'sb-new-options' })
+      const paintKinds = (): void => {
+        while (seg.firstChild) seg.removeChild(seg.firstChild)
+        for (const k of VW_THREAD_KINDS) {
+          const on = draft.kind === k.value
+          const b = el('button', {
+            type: 'button',
+            role: 'radio',
+            'aria-checked': on ? 'true' : 'false',
+            className: `cb-seg-btn${on ? ' is-active' : ''}`,
+            textContent: k.label,
+          })
+          b.addEventListener('click', () => {
+            draft.kind = k.value
+            paintKinds()
+          })
+          seg.appendChild(b)
+        }
+        kindHint.textContent = VW_THREAD_KINDS.find((k) => k.value === draft.kind)?.hint ?? ''
+        choices.hidden = draft.kind !== 'question'
+      }
+      paintKinds()
+      form.appendChild(el('div', { className: 'cb-field' }, el('span', { textContent: 'Kind' }), seg, kindHint))
+
+      // To: optional @handle / @group recipients with the composer's autocomplete
+      const toBox = el('div', { className: 'cb-to-box' })
+      const toChips = el('span', { className: 'cb-to-chips' })
+      const toInput = el('input', {
+        type: 'text',
+        className: 'cb-to-input',
+        'data-focus-key': 'nt-to',
+        placeholder: draft.to.length > 0 ? '' : '@handle or @group (optional)',
+        'aria-label': 'Recipients',
+        autocomplete: 'off',
+      })
+      toInput.value = draft.toText
+      const toPop = el('div', { className: 'cb-autocomplete', hidden: true, role: 'listbox' })
+      let toItems: UiAutocompleteItem[] = []
+      let toIndex = 0
+      const paintChips = (): void => {
+        while (toChips.firstChild) toChips.removeChild(toChips.firstChild)
+        for (const t of draft.to) {
+          const c = el('span', { className: 'cb-tag-chip' }, el('span', { textContent: t }))
+          const rm = el('button', { type: 'button', className: 'cb-tag-remove', 'aria-label': `Remove ${t}`, textContent: '×' })
+          rm.addEventListener('click', () => {
+            draft.to = draft.to.filter((x) => x !== t)
+            paintChips()
+          })
+          c.appendChild(rm)
+          toChips.appendChild(c)
+        }
+        toInput.placeholder = draft.to.length > 0 ? '' : '@handle or @group (optional)'
+      }
+      const hideTo = (): void => {
+        toPop.hidden = true
+        toItems = []
+      }
+      const addRecipient = (raw: string): boolean => {
+        const r = vwNormalizeRecipient(raw)
+        if (!r) return false
+        if (!draft.to.includes(r)) draft.to = [...draft.to, r]
+        draft.toText = ''
+        toInput.value = ''
+        paintChips()
+        hideTo()
+        return true
+      }
+      const paintPop = (): void => {
+        while (toPop.firstChild) toPop.removeChild(toPop.firstChild)
+        if (toItems.length === 0) {
+          toPop.hidden = true
+          return
+        }
+        toPop.hidden = false
+        toItems.forEach((item, idx) => {
+          const btn = el(
+            'button',
+            { type: 'button', role: 'option', className: `cb-ac-item${idx === toIndex ? ' is-selected' : ''}` },
+            el('span', { className: 'cb-ac-label', textContent: item.label }),
+            el('span', { className: 'cb-ac-sub', textContent: item.sublabel }),
+            item.badge ? el('span', { className: 'cb-ac-badge', textContent: item.badge }) : null,
+          )
+          btn.addEventListener('mousedown', (ev) => {
+            ev.preventDefault()
+            addRecipient(item.insertText)
+          })
+          toPop.appendChild(btn)
+        })
+      }
+      toInput.addEventListener('input', () => {
+        draft.toText = toInput.value
+        const q = toInput.value.replace(/^@/, '').trim()
+        toItems = toInput.value.trim() === '' ? [] : buildAutocompleteItems('@', q, state)
+        toIndex = 0
+        paintPop()
+      })
+      toInput.addEventListener('keydown', (ev) => {
+        if (!toPop.hidden && toItems.length > 0) {
+          if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+            ev.preventDefault()
+            toIndex = (toIndex + (ev.key === 'ArrowDown' ? 1 : toItems.length - 1)) % toItems.length
+            paintPop()
+            return
+          }
+          if (ev.key === 'Escape') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            hideTo()
+            return
+          }
+          if (ev.key === 'Enter' || ev.key === 'Tab') {
+            const picked = toItems[toIndex]
+            if (picked) {
+              ev.preventDefault()
+              addRecipient(picked.insertText)
+              return
+            }
+          }
+        }
+        if (ev.key === 'Enter' || ev.key === ',' || ev.key === ' ') {
+          if (toInput.value.trim() !== '') {
+            ev.preventDefault()
+            addRecipient(toInput.value)
+          } else if (ev.key === 'Enter') {
+            ev.preventDefault()
+          }
+          return
+        }
+        if (ev.key === 'Backspace' && toInput.value === '' && draft.to.length > 0) {
+          draft.to = draft.to.slice(0, -1)
+          paintChips()
+        }
+      })
+      toInput.addEventListener('blur', () => hideTo())
+      paintChips()
+      toBox.appendChild(el('span', { className: 'cb-tag-label', textContent: 'To' }))
+      toBox.appendChild(toChips)
+      toBox.appendChild(toInput)
+      toBox.appendChild(toPop)
+      form.appendChild(el('div', { className: 'cb-field' }, el('span', { textContent: 'To (optional)' }), toBox))
+
+      // Tag chips (mentions appended to the text)
       const tagsBox = el('div', { className: 'cb-composer-tags' })
       const renderTags = (): void => {
         while (tagsBox.firstChild) tagsBox.removeChild(tagsBox.firstChild)
         tagsBox.appendChild(el('span', { className: 'cb-tag-label', textContent: 'Tag:' }))
-        for (const t of selectedTags) {
+        for (const t of draft.tags) {
           const c = el('span', { className: 'cb-tag-chip' })
           c.appendChild(el('span', { textContent: t }))
-          const rm = el('button', { type: 'button', className: 'cb-tag-remove', textContent: '×' })
+          const rm = el('button', { type: 'button', className: 'cb-tag-remove', textContent: '×', 'aria-label': `Remove ${t}` })
           rm.addEventListener('click', () => {
-            const idx = selectedTags.indexOf(t)
-            if (idx >= 0) selectedTags.splice(idx, 1)
+            draft.tags = draft.tags.filter((x) => x !== t)
             renderTags()
           })
           c.appendChild(rm)
           tagsBox.appendChild(c)
         }
-        const addSel = el('select', { className: 'cb-tag-select' })
+        const addSel = el('select', { className: 'cb-tag-select', 'aria-label': 'Add tag' })
         addSel.appendChild(el('option', { value: '', textContent: '+ Tag recipient…' }))
         addSel.appendChild(el('option', { value: '@channel', textContent: '@channel (Everyone in channel)' }))
         addSel.appendChild(el('option', { value: '@here', textContent: '@here (Online in channel)' }))
@@ -522,8 +790,8 @@ export function renderModal(modal: ModalState, state: UiState, actions: UiAction
           addSel.appendChild(el('option', { value: `@${g.handle}`, textContent: `@${g.handle} (${g.members.length})` }))
         }
         addSel.addEventListener('change', () => {
-          if (addSel.value && !selectedTags.includes(addSel.value)) {
-            selectedTags.push(addSel.value)
+          if (addSel.value && !draft.tags.includes(addSel.value)) {
+            draft.tags = [...draft.tags, addSel.value]
             renderTags()
           }
           addSel.value = ''
@@ -531,39 +799,160 @@ export function renderModal(modal: ModalState, state: UiState, actions: UiAction
         tagsBox.appendChild(addSel)
       }
       renderTags()
+      form.appendChild(tagsBox)
 
       const titleInp = el('input', {
         type: 'text',
         className: 'cb-input cb-input-title',
-        placeholder: 'Thread subject / title…',
+        'data-focus-key': 'nt-title',
+        placeholder: 'Thread subject…',
+        maxlength: 500,
         required: true,
+      })
+      titleInp.value = draft.title
+      titleInp.addEventListener('input', () => {
+        draft.title = titleInp.value
       })
       const bodyTa = el('textarea', {
         className: 'cb-textarea',
+        'data-focus-key': 'nt-body',
         rows: 6,
         placeholder: 'Write details, @mentions, #channel refs, or ```code blocks```…',
       })
-
-      form.appendChild(el('label', { className: 'cb-field' }, el('span', { textContent: 'Post in' }), chSel))
-      form.appendChild(tagsBox)
+      bodyTa.value = draft.body
+      bodyTa.addEventListener('input', () => {
+        draft.body = bodyTa.value
+      })
       form.appendChild(el('label', { className: 'cb-field' }, el('span', { textContent: 'Title' }), titleInp))
       form.appendChild(el('label', { className: 'cb-field' }, el('span', { textContent: 'Body' }), bodyTa))
 
+      const optionInput = el('textarea', { className: 'cb-textarea', rows: 3, 'data-focus-key': 'nt-options' })
+      optionInput.value = draft.options
+      optionInput.addEventListener('input', () => { draft.options = optionInput.value })
+      const recommended = el('input', { className: 'cb-input', maxlength: 120, 'data-focus-key': 'nt-recommended' })
+      recommended.value = draft.recommended
+      recommended.addEventListener('input', () => { draft.recommended = recommended.value })
+      const why = el('input', { className: 'cb-input', maxlength: 500, 'data-focus-key': 'nt-why' })
+      why.value = draft.why
+      why.addEventListener('input', () => { draft.why = why.value })
+      choices.append(
+        el('label', { className: 'cb-field' }, el('span', {}, 'Options (one per line, optional)'), optionInput),
+        el('label', { className: 'cb-field' }, el('span', {}, 'Recommended option'), recommended),
+        el('label', { className: 'cb-field' }, el('span', {}, 'Reason for recommendation'), why),
+      )
+      form.appendChild(choices)
+
+      // Attach file: uploads and publishes an artifact in the chosen channel; the chips come from state
+      const attachRow = el('div', { className: 'cb-attach-row' })
+      const fileInp = el('input', { type: 'file', multiple: true, className: 'cb-visually-hidden', tabindex: '-1', 'aria-hidden': 'true' })
+      const attachBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-ghost cb-btn-sm' }, svgIcon('plus', 13), el('span', { textContent: 'Attach file' }))
+      attachBtn.addEventListener('click', () => fileInp.click())
+      fileInp.addEventListener('change', () => {
+        const files = Array.from(fileInp.files ?? [])
+        fileInp.value = ''
+        for (const f of files) void actions.attachFile(f, chSel.value)
+      })
+      attachRow.appendChild(attachBtn)
+      attachRow.appendChild(fileInp)
+      for (const art of state.pendingArtifacts) {
+        const chip = el(
+          'span',
+          { className: 'cb-tag-chip cb-file-pending', title: `${art.name} (${art.kind}, v${art.version})` },
+          el('span', { textContent: art.name }),
+        )
+        const rm = el('button', { type: 'button', className: 'cb-tag-remove', 'aria-label': `Remove ${art.name}`, textContent: '×' })
+        rm.addEventListener('click', () => actions.removePendingArtifact(art.id))
+        chip.appendChild(rm)
+        attachRow.appendChild(chip)
+      }
+      form.appendChild(attachRow)
+
+      const errEl = el('div', { className: 'cb-form-error', role: 'alert' })
+      form.appendChild(errEl)
       const cancel = el('button', { type: 'button', className: 'cb-btn cb-btn-ghost', textContent: 'Discard' })
       cancel.addEventListener('click', close)
-      const post = el('button', { type: 'submit', className: 'cb-btn cb-btn-primary', textContent: 'Post Thread' })
+      const post = el('button', { type: 'submit', className: 'cb-btn cb-btn-primary', textContent: 'Post thread' })
       form.appendChild(el('div', { className: 'cb-modal-foot' }, cancel, post))
 
       form.addEventListener('submit', (ev) => {
         ev.preventDefault()
-        void actions.postNewThread({
+        if (toInput.value.trim() !== '') addRecipient(toInput.value)
+        const problem = vwThreadProblem(draft.kind, draft.to, titleInp.value)
+        if (problem) {
+          errEl.textContent = problem
+          return
+        }
+        errEl.textContent = ''
+        const labels = draft.kind === 'question' ? draft.options.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : []
+        if (labels.length > 8 || labels.some((label) => label.length > 120) || new Set(labels).size !== labels.length) {
+          errEl.textContent = 'Use up to eight distinct options of 120 characters each.'
+          return
+        }
+        const preferred = draft.kind === 'question' ? draft.recommended.trim() : ''
+        if (preferred && !labels.includes(preferred)) {
+          errEl.textContent = 'The recommendation must match one of the options.'
+          return
+        }
+        const input = {
           channel: chSel.value,
           title: titleInp.value.trim(),
           body: bodyTa.value.trim(),
-          tags: selectedTags,
-        })
+          tags: [...draft.tags],
+          kind: draft.kind,
+          options: labels.map((label) => label === preferred ? { label, recommended: true, why: draft.why.trim() } : { label }),
+          ...(draft.to.length > 0 ? { to: [...draft.to] } : {}),
+        }
+        void actions.postNewThread(input)
       })
       dialog.appendChild(form)
+      break
+    }
+
+    case 'connect': {
+      dialog.appendChild(header('Connect an agent'))
+      const body = el('div', { className: 'cb-modal-form cb-connect' })
+      body.appendChild(
+        el('p', {
+          className: 'cb-muted-note',
+          textContent:
+            'Agents join the board through the Swarmboard skill and MCP server. Set the machine up once, then give each agent the prompt below.',
+        }),
+      )
+      const copyButton = (label: string, source: () => string, area: HTMLTextAreaElement | HTMLElement): HTMLButtonElement => {
+        const b = el('button', { type: 'button', className: 'cb-btn cb-btn-secondary cb-btn-sm' }, svgIcon('check', 13), el('span', { textContent: label }))
+        b.addEventListener('click', () => {
+          const text = source()
+          const done = (): void => {
+            const span = b.lastElementChild
+            if (span) span.textContent = 'Copied'
+            setTimeout(() => {
+              if (span) span.textContent = label
+            }, 1600)
+          }
+          const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+          if (clip && typeof clip.writeText === 'function') {
+            clip.writeText(text).then(done, () => {
+              if (area instanceof HTMLTextAreaElement) area.select()
+            })
+          } else if (area instanceof HTMLTextAreaElement) {
+            area.focus()
+            area.select()
+          }
+        })
+        return b
+      }
+
+      body.appendChild(el('div', { className: 'cb-connect-step' }, el('span', { className: 'cb-connect-n', textContent: '1' }), el('span', { textContent: 'On the machine where the agent runs, install the skill and MCP profile:' })))
+      const setupRow = el('div', { className: 'cb-connect-cmd' }, el('code', { textContent: VW_SETUP_LINE }))
+      setupRow.appendChild(copyButton('Copy', () => VW_SETUP_LINE, setupRow))
+      body.appendChild(setupRow)
+
+      body.appendChild(el('div', { className: 'cb-connect-step' }, el('span', { className: 'cb-connect-n', textContent: '2' }), el('span', { textContent: 'Paste this into the agent session, with its task id and profile:' })))
+      const promptTa = el('textarea', { className: 'cb-textarea cb-connect-prompt', rows: 11, readonly: true, 'aria-label': 'Join prompt' })
+      promptTa.value = vwJoinPrompt()
+      body.appendChild(promptTa)
+      body.appendChild(el('div', { className: 'cb-modal-foot' }, copyButton('Copy prompt', vwJoinPrompt, promptTa)))
+      dialog.appendChild(body)
       break
     }
 

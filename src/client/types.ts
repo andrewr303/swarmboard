@@ -52,10 +52,19 @@ export interface CallOptions {
 
 export type EventsFeedQuery = Omit<EventsQueryInput, 'wait'>
 
+export interface FileTransportCounters {
+  readonly calls: number
+  readonly attempts: number
+  readonly busyRetries: number
+  readonly busyGiveUps: number
+}
+
 export interface BoardTransport {
   /** A getter: the current frozen snapshot. */
   readonly capabilities: Capabilities
   readonly closed: boolean
+  /** Session counters, available on the shared-file transport. */
+  stats?(): FileTransportCounters
   call<O extends OpName>(op: O, input: OpInput<O>, opts?: CallOptions): Promise<OpOutput<O>>
   /**
    * Pages after query.after (default: the head), in log order; never drops or repeats an event the caller may read.
@@ -72,4 +81,5 @@ export interface Selection {
   readonly reason: string
   readonly source: string
   readonly fallback?: string
+  readonly uiOrigin?: string
 }

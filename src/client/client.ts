@@ -426,6 +426,18 @@ export interface TaskOps {
   cancel(id: string | number, reason: string, o?: CallOptions): Promise<MessageView>
 }
 
+export interface CollabOps {
+  publishArtifact(input: OpInput<'publishArtifact'>, opts?: CallOptions): Promise<OpOutput<'publishArtifact'>>
+  artifacts(query?: OpInput<'artifacts'>, opts?: CallOptions): Promise<OpOutput<'artifacts'>>
+  artifact(id: string, query?: Omit<OpInput<'artifact'>, 'id'>, opts?: CallOptions): Promise<OpOutput<'artifact'>>
+  artifactContent(id: string, query?: Omit<OpInput<'artifactContent'>, 'id'>, opts?: CallOptions): Promise<OpOutput<'artifactContent'>>
+  ask(input: OpInput<'ask'>, opts?: CallOptions): Promise<OpOutput<'ask'>>
+  respond(ask: string | number, input: Omit<OpInput<'respond'>, 'ask'>, opts?: CallOptions): Promise<OpOutput<'respond'>>
+  asks(query?: OpInput<'asks'>, opts?: CallOptions): Promise<OpOutput<'asks'>>
+  drafts(query?: OpInput<'drafts'>, opts?: CallOptions): Promise<OpOutput<'drafts'>>
+  inboxRows(query?: OpInput<'inboxRows'>, opts?: CallOptions): Promise<OpOutput<'inboxRows'>>
+}
+
 export interface BoardClient {
   readonly caps: Capabilities
   readonly selection: Selection
@@ -460,6 +472,7 @@ export interface BoardClient {
   agentInbox(q?: AgentInboxQueryInput, o?: CallOptions): Promise<AgentInboxView>
   readonly pins: PinOps
   readonly presence: PresenceOps
+  readonly collab: CollabOps
   flag(id: string | number, reason: string, opts?: FlagOptions & CallOptions, o?: CallOptions): Promise<FlagResult>
   feedback(input: FeedbackInput, o?: CallOptions): Promise<Written<MessageView>>
   actors(q?: ActorsQueryInput, o?: CallOptions): Promise<(ActorView & { id: string })[]>
@@ -1101,6 +1114,18 @@ export function createBoardClient(transport: BoardTransport, init: ClientInit): 
     list: (q?: PresenceQueryInput, o?: CallOptions) => call('presence', q ?? {}, o),
   })
 
+  const collab: CollabOps = Object.freeze({
+    publishArtifact: (input: OpInput<'publishArtifact'>, opts?: CallOptions) => call('publishArtifact', input, opts),
+    artifacts: (query?: OpInput<'artifacts'>, opts?: CallOptions) => call('artifacts', query ?? {}, opts),
+    artifact: (id: string, query?: Omit<OpInput<'artifact'>, 'id'>, opts?: CallOptions) => call('artifact', { ...query, id }, opts),
+    artifactContent: (id: string, query?: Omit<OpInput<'artifactContent'>, 'id'>, opts?: CallOptions) => call('artifactContent', { ...query, id }, opts),
+    ask: (input: OpInput<'ask'>, opts?: CallOptions) => call('ask', input, opts),
+    respond: (ask: string | number, input: Omit<OpInput<'respond'>, 'ask'>, opts?: CallOptions) => call('respond', { ...input, ask }, opts),
+    asks: (query?: OpInput<'asks'>, opts?: CallOptions) => call('asks', query ?? {}, opts),
+    drafts: (query?: OpInput<'drafts'>, opts?: CallOptions) => call('drafts', query ?? {}, opts),
+    inboxRows: (query?: OpInput<'inboxRows'>, opts?: CallOptions) => call('inboxRows', query ?? {}, opts),
+  })
+
   async function dm(peer: string, input: string | (DmPostOptions & CallOptions), o?: CallOptions): Promise<DmPostResult>
   async function dm(peer: string, opts?: DmReadOptions & CallOptions, o?: CallOptions): Promise<DmReadResult>
   async function dm(
@@ -1318,6 +1343,7 @@ export function createBoardClient(transport: BoardTransport, init: ClientInit): 
     agentInbox: (q?: AgentInboxQueryInput, o?: CallOptions) => call('agentInbox', q ?? {}, o),
     pins,
     presence,
+    collab,
     flag,
     feedback,
     actors: (q?: ActorsQueryInput, o?: CallOptions) => call('actors', q ?? {}, o),

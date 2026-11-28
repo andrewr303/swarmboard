@@ -5,13 +5,22 @@ import type {
   GroupKind,
   PinScope,
   PresenceStatus,
+  ArtifactKind,
   UiActorView,
   UiAgentInboxView,
+  UiArtifact,
+  UiArtifactDetail,
+  UiArtifactVersion,
+  UiAsk,
+  UiAskListItem,
   UiBoardEventView,
   UiChannelTreePage,
   UiChannelView,
+  UiDraft,
+  UiDraftBody,
   UiGroupView,
   UiHealthView,
+  UiInboxRowsPage,
   UiMessageView,
   UiMessagesPage,
   UiMeView,
@@ -186,6 +195,7 @@ export class SwarmboardApi {
     readonly channel?: string
     readonly re?: string
     readonly text: string
+    readonly id?: string
     readonly quoteMessageId?: string
     readonly labels?: Readonly<Record<string, string>>
   }): Promise<{ readonly message: UiMessageView }> {
@@ -262,6 +272,10 @@ export class SwarmboardApi {
       ...(channel ? { channel } : {}),
       markChannelRead: true,
     })
+  }
+
+  ackThreadNotifications(channel: string, thread: string): Promise<unknown> {
+    return this.#request('POST', '/api/v2/notifications/ack-all', { channel, thread })
   }
 
   // ---- Groups
@@ -393,6 +407,132 @@ export class SwarmboardApi {
   }): Promise<{ readonly message: UiMessageView }> {
     return this.#request('POST', '/api/v2/feedback', input)
   }
+
+  // ---- Collaboration: inbox rows, asks, drafts, responses, artifacts
+  inboxRows(opts: { readonly project?: string | null; readonly channel?: string; readonly limit?: number } = {}): Promise<UiInboxRowsPage> {
+    const p = new URLSearchParams()
+    if (opts.project) p.set('project', opts.project)
+    if (opts.channel) p.set('channel', opts.channel)
+    if (opts.limit !== undefined) p.set('limit', String(opts.limit))
+    const qs = p.toString()
+    return this.#request<UiInboxRowsPage>('GET', `/api/v2/inbox/rows${qs ? `?${qs}` : ''}`)
+  }
+
+  asks(
+    box: 'waiting' | 'mine' | 'decisions' | 'between' | 'all' = 'waiting',
+    opts: { readonly channel?: string; readonly limit?: number } = {},
+  ): Promise<{ readonly asks: readonly UiAskListItem[] }> {
+    const p = new URLSearchParams({ box })
+    if (opts.channel) p.set('channel', opts.channel)
+    if (opts.limit !== undefined) p.set('limit', String(opts.limit))
+    return this.#request('GET', `/api/v2/asks?${p.toString()}`)
+  }
+
+  drafts(thread?: string): Promise<{ readonly drafts: readonly UiDraft[] }> {
+    const qs = thread ? `?thread=${encodeURIComponent(thread)}` : ''
+    return this.#request('GET', `/api/v2/drafts${qs}`)
+  }
+
+  /** Saves the viewer's private draft for `re`; an empty body deletes it. Nothing is delivered. */
+  saveDraft(re: string, body: UiDraftBody): Promise<{ readonly sent: false; readonly draft: UiDraft | null }> {
+    return this.#request('POST', `/api/v2/asks/${encodeURIComponent(re)}/respond`, { ...body, draft: true })
+  }
+
+  /** Sends a response: answers, annotations, a verdict, resolved annotation ids and/or words. */
+  respond(
+    re: string,
+    body: UiDraftBody & { readonly resolve?: readonly string[]; readonly withdraw?: boolean; readonly decline?: boolean; readonly id?: string },
+  ): Promise<{
+    readonly sent: boolean
+    readonly message?: UiMessageView
+    readonly ask?: UiAsk
+    readonly counted?: boolean
+    readonly warning?: string
+    readonly resolved?: number
+  }> {
+    return this.#request('POST', `/api/v2/asks/${encodeURIComponent(re)}/respond`, body)
+  }
+
+  postAsk(input: Readonly<Record<string, unknown>>): Promise<{ readonly message: UiMessageView }> {
+    return this.#request('POST', '/api/v2/asks', input)
+  }
+
+  artifacts(opts: { readonly channel?: string; readonly thread?: string; readonly limit?: number } = {}): Promise<{ readonly artifacts: readonly UiArtifact[] }> {
+    const p = new URLSearchParams()
+    if (opts.channel) p.set('channel', opts.channel)
+    if (opts.thread) p.set('thread', opts.thread)
+    if (opts.limit !== undefined) p.set('limit', String(opts.limit))
+    const qs = p.toString()
+    return this.#request('GET', `/api/v2/artifacts${qs ? `?${qs}` : ''}`)
+  }
+
+  artifact(id: string, opts: { readonly version?: number | null; readonly content?: boolean } = {}): Promise<UiArtifactDetail> {
+    const p = new URLSearchParams()
+    if (opts.version !== undefined && opts.version !== null) p.set('version', String(opts.version))
+    if (opts.content) p.set('content', 'true')
+    const qs = p.toString()
+    return this.#request<UiArtifactDetail>('GET', `/api/v2/artifacts/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`)
+  }
+
+  /**
+   * URL of an artifact version's bytes. The response is sandboxed by its own CSP, so it is safe as an
+   * `<img>`, `<video>` or sandboxed `<iframe>` source. `bridge` adds the annotation bridge to HTML.
+   */
+  artifactRawUrl(id: string, version: number, opts: { readonly bridge?: boolean; readonly rendition?: boolean } = {}): string {
+    const p = new URLSearchParams({ v: String(version) })
+    if (opts.bridge) p.set('bridge', '1')
+    if (opts.rendition) p.set('rendition', '1')
+    return `/api/v2/artifacts/${encodeURIComponent(id)}/raw?${p.toString()}`
+  }
+
+  /** Uploads raw bytes as an attachment (octet-stream, the only non-JSON write the loopback guard admits). */
+  async uploadAttachment(file: Blob, name: string, type: string): Promise<{ readonly id: string; readonly name: string; readonly type: string; readonly size: number }> {
+    // The name travels in the query string: a header cannot carry a non-ASCII file name.
+    const res = await fetch(`/api/board/attachments?name=${encodeURIComponent(name)}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/octet-stream',
+        'x-attachment-type': type || 'application/octet-stream',
+      },
+      body: file,
+    })
+    const text = await res.text()
+    let data: unknown = null
+    try {
+      data = text.length > 0 ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+    if (!res.ok) {
+      const errObj =
+        data !== null && typeof data === 'object' && 'error' in data
+          ? (data as { error?: { code?: string; message?: string; hint?: string } }).error
+          : undefined
+      if (res.status === 401) this.#hooks.onUnauthorized?.()
+      throw new ApiError(
+        res.status,
+        typeof errObj?.code === 'string' ? errObj.code : `http_${res.status}`,
+        typeof errObj?.message === 'string' ? errObj.message : `Upload failed (${res.status})`,
+        typeof errObj?.hint === 'string' ? errObj.hint : undefined,
+      )
+    }
+    return data as { readonly id: string; readonly name: string; readonly type: string; readonly size: number }
+  }
+
+  publishArtifact(input: {
+    readonly attachment: string
+    readonly channel?: string
+    readonly artifact?: string
+    readonly expectedVersion?: number
+    readonly name?: string
+    readonly title?: string
+    readonly kind?: ArtifactKind
+    readonly note?: string
+  }): Promise<{ readonly artifact: UiArtifact; readonly version: UiArtifactVersion; readonly created: boolean }> {
+    return this.#request('POST', '/api/v2/artifacts', input)
+  }
 }
 
 export interface StreamHandlers {
@@ -457,7 +597,7 @@ export class SwarmboardStream {
       })
     }
 
-    for (const cat of ['message', 'presence', 'pin', 'task', 'channel']) {
+    for (const cat of ['message', 'presence', 'pin', 'task', 'channel', 'collab']) {
       bindCategory(cat)
     }
 

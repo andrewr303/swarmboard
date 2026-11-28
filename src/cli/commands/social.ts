@@ -45,6 +45,7 @@ export interface CommandEnv {
   readonly fmt: Formatter
   readonly io: CliIo
   readonly env: Env
+  readonly cwd?: string
 }
 
 function guessMimeType(filePath: string): string {
@@ -137,6 +138,7 @@ function emitWarnings(fmt: Formatter, warnings: readonly string[]): void {
 export async function cmdMe(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   parseCommandArgs(args, {})
   const me = await ctx.client.me()
+  const transportStats = ctx.client.raw.stats?.()
   const view = {
     ...me,
     mode: ctx.client.selection.mode,
@@ -144,6 +146,7 @@ export async function cmdMe(ctx: CommandEnv, args: readonly string[]): Promise<n
     reason: ctx.client.selection.reason,
     ...(ctx.client.selection.fallback !== undefined ? { fallback: ctx.client.selection.fallback } : {}),
     transport: ctx.client.caps.transport,
+    ...(transportStats ? { transportStats } : {}),
     boardId: ctx.client.caps.boardId,
     instanceId: ctx.client.caps.instanceId,
     schemaVersion: ctx.client.caps.schemaVersion,
@@ -158,6 +161,9 @@ export async function cmdMe(ctx: CommandEnv, args: readonly string[]): Promise<n
   ctx.fmt.line(
     `actor=${me.actor} handle=@${me.handle} kind=${me.kind}${profile}${assurance} mode=${view.mode} boardId=${view.boardId ?? 'n/a'}`,
   )
+  ctx.fmt.line('Transport ' + view.transport + ' · ' + view.reason + (view.fallback ? ' · fallback=' + view.fallback : ''))
+  if (transportStats) ctx.fmt.line('SQLite calls=' + transportStats.calls + ' attempts=' + transportStats.attempts +
+    ' busyRetries=' + transportStats.busyRetries + ' busyGiveUps=' + transportStats.busyGiveUps)
   return EXIT_OK
 }
 

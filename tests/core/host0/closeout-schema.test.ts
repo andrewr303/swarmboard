@@ -110,10 +110,10 @@ describe('HOST-0 closeout: the ladder floors', () => {
         expect(meta['core.schema_read_min'], kind).toBe('1')
         expect(meta.tasks_schema, kind).toBe(kind === 'sliceA' ? '1' : undefined)
       })
-      // A reopen finishes the ladder and lands on the v5 floors either way.
+      // A reopen finishes the ladder and lands on the v6 floors either way.
       const store = open(path)
-      expect(store.steps, kind).toEqual([2, 3, 4, 5])
-      expect(metaOf(store.db), kind).toMatchObject({ 'core.schema_version': '5', 'core.schema_write_min': '5', 'core.schema_read_min': '1' })
+      expect(store.steps, kind).toEqual([2, 3, 4, 5, 6])
+      expect(metaOf(store.db), kind).toMatchObject({ 'core.schema_version': '6', 'core.schema_write_min': '6', 'core.schema_read_min': '1' })
     }
   })
 
@@ -121,7 +121,7 @@ describe('HOST-0 closeout: the ladder floors', () => {
     const path = freshPath()
     new SqliteUnifiedStore({ path }).close()
     raw(path, (db) => {
-      db.prepare("UPDATE board_meta SET value = '5' WHERE key = 'core.schema_write_min'").run()
+      db.prepare("UPDATE board_meta SET value = '6' WHERE key = 'core.schema_write_min'").run()
       db.prepare("UPDATE board_meta SET value = '2' WHERE key = 'core.schema_read_min'").run()
       // A deleted step 3 object makes `effective` 2, so step 3 (writeMin 2, readMin 1) runs again.
       db.exec('DROP TRIGGER board_meta_board_id_delete')
@@ -129,8 +129,8 @@ describe('HOST-0 closeout: the ladder floors', () => {
     const store = open(path)
     expect(store.steps).toEqual([3])
     expect(store.writeRefusal()).toBeNull()
-    expect(metaOf(store.db)).toMatchObject({ 'core.schema_version': '5', 'core.schema_write_min': '5', 'core.schema_read_min': '2' })
-    expect(store.schemaInfo()).toEqual({ version: 5, writeMin: 5, readMin: 2, build: 5, refused: null })
+    expect(metaOf(store.db)).toMatchObject({ 'core.schema_version': '6', 'core.schema_write_min': '6', 'core.schema_read_min': '2' })
+    expect(store.schemaInfo()).toEqual({ version: 6, writeMin: 6, readMin: 2, build: 6, refused: null })
     expect(store.db.prepare("SELECT name FROM sqlite_master WHERE name = 'board_meta_board_id_delete'").get()).toBeDefined()
   })
 })
@@ -139,7 +139,7 @@ describe('HOST-0 closeout: schemaInfo on a malformed version (F2)', () => {
   it('closeout F2 a malformed core.schema_version reports the inferred version and malformed: true', () => {
     // Normal: no `malformed` key at all.
     const normal = open(freshPath())
-    expect(normal.schemaInfo()).toEqual({ version: 5, writeMin: 5, readMin: 1, build: 5, refused: null })
+    expect(normal.schemaInfo()).toEqual({ version: 6, writeMin: 6, readMin: 1, build: 6, refused: null })
     expect('malformed' in normal.schemaInfo()).toBe(false)
     expect(new BoardService(normal).boardInfo().schema).toEqual(normal.schemaInfo())
 
@@ -148,7 +148,7 @@ describe('HOST-0 closeout: schemaInfo on a malformed version (F2)', () => {
     makeLegacyFile(legacy, 'sliceA')
     raw(legacy, (db) => db.exec("UPDATE board_meta SET value = '2' WHERE key = 'tasks_schema'"))
     const absent = open(legacy)
-    expect(absent.schemaInfo()).toEqual({ version: 2, writeMin: 2, readMin: 1, build: 5, refused: 'writes' })
+    expect(absent.schemaInfo()).toEqual({ version: 2, writeMin: 2, readMin: 1, build: 6, refused: 'writes' })
     expect('malformed' in absent.schemaInfo()).toBe(false)
 
     // Malformed version: 2 on a file with tasks_schema, 1 without; JSON keeps a number.
@@ -164,7 +164,7 @@ describe('HOST-0 closeout: schemaInfo on a malformed version (F2)', () => {
       })
       const store = open(path)
       const info = store.schemaInfo()
-      expect(info).toEqual({ version: inferred, writeMin: 5, readMin: 1, build: 5, refused: 'writes', malformed: true })
+      expect(info).toEqual({ version: inferred, writeMin: 6, readMin: 1, build: 6, refused: 'writes', malformed: true })
       expect(JSON.parse(JSON.stringify(info)).version).toBe(inferred)
       expect(new BoardService(store).boardInfo().schema).toEqual(info)
     }
@@ -174,7 +174,7 @@ describe('HOST-0 closeout: schemaInfo on a malformed version (F2)', () => {
     new SqliteUnifiedStore({ path: floor }).close()
     raw(floor, (db) => db.prepare("UPDATE board_meta SET value = '1234567890' WHERE key = 'core.schema_read_min'").run())
     const info = open(floor, { schemaGate: 'off' }).schemaInfo()
-    expect(info).toEqual({ version: 5, writeMin: 5, readMin: 1, build: 5, refused: null, malformed: true })
+    expect(info).toEqual({ version: 6, writeMin: 6, readMin: 1, build: 6, refused: null, malformed: true })
 
     // The same for a malformed WRITE floor (verifier finding F-2: only the read floor was covered, so putting
     // `writeMin: s.writeMin` back, which reports NaN, survived): the inferred default, never NaN, malformed: true.
@@ -184,7 +184,7 @@ describe('HOST-0 closeout: schemaInfo on a malformed version (F2)', () => {
       raw(writeFloor, (db) => db.prepare("UPDATE board_meta SET value = ? WHERE key = 'core.schema_write_min'").run(bad))
       const got = open(writeFloor, { schemaGate: 'off' }).schemaInfo()
       expect(Number.isNaN(got.writeMin), `write floor ${JSON.stringify(bad)} must never report NaN`).toBe(false)
-      expect(got).toEqual({ version: 5, writeMin: 2, readMin: 1, build: 5, refused: null, malformed: true })
+      expect(got).toEqual({ version: 6, writeMin: 2, readMin: 1, build: 6, refused: null, malformed: true })
       expect(JSON.parse(JSON.stringify(got)).writeMin).toBe(2)
     }
   })

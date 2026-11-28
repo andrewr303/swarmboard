@@ -291,6 +291,15 @@ const fxGrant = async (t: BoardTransport): Promise<Rec> =>
   call(t, 'createGrant', { principals: [{ kind: 'user', userId: 'bob' }], can: { fx: ['read'] } })
 const TARGET = 'slack:C1:1700.1'
 
+const fxArtifactInput = async (t: BoardTransport): Promise<Rec> => ({
+  attachment: (await call(t, 'upload', {
+    name: 'plan.md', type: 'text/markdown', data: new TextEncoder().encode('# Plan'),
+  }))['id'],
+  channel: 'dev',
+})
+const fxArtifactId = async (t: BoardTransport): Promise<unknown> =>
+  any((await call(t, 'publishArtifact', await fxArtifactInput(t)))['artifact'])['id']
+
 /** The minimal valid input of every op, with what it needs set up first through the same transport (as ada). */
 export const FIXTURES: Readonly<Record<OpName, Fixture>> = {
   ack: async (t) => {
@@ -312,6 +321,11 @@ export const FIXTURES: Readonly<Record<OpName, Fixture>> = {
     return { handle: 'fx-team', members: ['bob'] }
   },
   agentInbox: async () => ({}),
+  artifact: async (t) => ({ id: await fxArtifactId(t), content: true }),
+  artifactContent: async (t) => ({ id: await fxArtifactId(t) }),
+  artifacts: async () => ({ channel: 'dev' }),
+  ask: async () => ({ channel: 'dev', text: 'Share the plan', kind: 'fyi' }),
+  asks: async () => ({ box: 'all' }),
   assignTask: async (t) => ({ id: (await fxTask(t))['id'], for: null }),
   attachment: async (t) => ({ id: (await call(t, 'upload', { name: 'a.txt', type: 'text/plain', data: new Uint8Array([104, 105]) }))['id'] }),
   blockTask: async (t) => ({ id: (await fxTask(t))['id'], reason: 'waiting' }),
@@ -398,6 +412,7 @@ export const FIXTURES: Readonly<Record<OpName, Fixture>> = {
     return { id: 'fx-client-1' }
   },
   presence: async () => ({}),
+  publishArtifact: fxArtifactInput,
   react: async (t) => ({ id: (await fxPost(t))['id'], emoji: 'eyes' }),
   register: async () => ({ watch: { w: { tail: 'dev' } } }),
   releaseTask: async (t) => {
@@ -417,6 +432,7 @@ export const FIXTURES: Readonly<Record<OpName, Fixture>> = {
     await call(t, 'failTask', { id, epoch, token, reason: 'for reopen' })
     return { id }
   },
+  respond: async (t) => ({ ask: (await fxPost(t))['id'], text: 'One trade-off to consider' }),
   revokeGrant: async (t) => ({ id: any((await fxGrant(t)))['id'] }),
   schedule: async () => ({ channel: 'dev', text: 'later', in: '1h' }),
   schedules: async () => ({}),
@@ -479,6 +495,8 @@ export const FIXTURES: Readonly<Record<OpName, Fixture>> = {
   uploadStart: async () => ({ name: 'b.bin', size: 2 }),
   waitNotifications: async () => ({ wait: 0 }),
   watchers: async () => ({}),
+  drafts: async () => ({}),
+  inboxRows: async () => ({}),
 }
 
 // ---- the bad-input table (CF-03, HS-62)

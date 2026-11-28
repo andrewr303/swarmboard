@@ -37,9 +37,9 @@ describe('the operation registry', () => {
     expect(Object.isFrozen(OPS)).toBe(true)
     deepFrozen(OPS, 'OPS')
     expect(Object.isFrozen(OP_NAMES)).toBe(true)
-    expect(OP_NAMES).toHaveLength(84)
+    expect(OP_NAMES).toHaveLength(93)
     expect([...OP_NAMES]).toEqual([...OP_NAMES].sort())
-    expect(new Set(OP_NAMES).size).toBe(84)
+    expect(new Set(OP_NAMES).size).toBe(93)
     for (const name of OP_NAMES) expect(name).toMatch(/^[a-z][A-Za-z]*$/)
     for (const op of OP_NAMES) {
       const spec = OPS[op]
@@ -81,7 +81,7 @@ describe('the operation registry', () => {
       const routed = Object.hasOwn(NOT_ROUTED, member)
       expect(ops.length === 1 ? !routed : ops.length === 0 && routed, `${member}: bound ${JSON.stringify(ops)}, not routed ${routed}`).toBe(true)
     }
-    expect(members.size).toBe(85)
+    expect(members.size).toBe(94)
   })
 
   it('HS-48 the op names and compat routes equal the canonical compat routes table', () => {
@@ -173,19 +173,28 @@ describe('the operation registry', () => {
       'ackNotification',
       'addGroupMembers',
       'agentInbox',
+      'artifact',
+      'artifactContent',
+      'artifacts',
+      'ask',
+      'asks',
       'channelTree',
       'createGroup',
       'deleteGroup',
+      'drafts',
       'ensureDm',
       'group',
       'groups',
+      'inboxRows',
       'markChannelRead',
       'notificationCount',
       'notifications',
       'pinMessage',
       'pins',
       'presence',
+      'publishArtifact',
       'removeGroupMembers',
+      'respond',
       'search',
       'setPresence',
       'unpinMessage',
@@ -347,6 +356,15 @@ describe('the operation registry', () => {
       pins: { schema: 'PinsQuerySchema', body: 'rest', params: [] },
       setPresence: { schema: 'SetPresenceBodySchema', body: 'rest', params: [] },
       presence: { schema: 'PresenceQuerySchema', body: 'rest', params: [] },
+      publishArtifact: { schema: 'PublishArtifactBodySchema', body: 'rest', params: [] },
+      artifacts: { schema: 'ArtifactsQuerySchema', body: 'rest', params: [] },
+      artifact: { schema: 'ArtifactQuerySchema', body: 'rest', params: idStr },
+      artifactContent: { schema: 'ArtifactContentQuerySchema', body: 'rest', params: idStr },
+      ask: { schema: 'AskBodySchema', body: 'rest', params: [] },
+      respond: { schema: 'RespondBodySchema', body: 'rest', params: [{ name: 'ask', kind: 'ref' }] },
+      asks: { schema: 'AsksQuerySchema', body: 'rest', params: [] },
+      drafts: { schema: 'DraftsQuerySchema', body: 'rest', params: [] },
+      inboxRows: { schema: 'InboxRowsQuerySchema', body: 'rest', params: [] },
     }
     expect(Object.keys(EXPECTED_CONTRACT).sort()).toEqual([...OP_NAMES])
     const seenSchemas = new Set<string>()
@@ -368,13 +386,13 @@ describe('the operation registry', () => {
       expect(typeof schema.safeParse, expected.schema).toBe('function')
       expect(OP_SCHEMAS[op], op).toBe(schema)
     }
-    expect(seenSchemas.size).toBe(65)
+    expect(seenSchemas.size).toBe(74)
     expect(Object.isFrozen(OP_SCHEMAS)).toBe(true)
     expect(Object.keys(OP_SCHEMAS).sort()).toEqual([...OP_NAMES])
   })
 
   it('HS-51 idempotency classes, access, retry and lane kinds', () => {
-    expect(OP_NAMES.filter((o) => OPS[o].idem === 'client-id')).toEqual(['createTask', 'createTasks', 'post'])
+    expect(OP_NAMES.filter((o) => OPS[o].idem === 'client-id')).toEqual(['ask', 'createTask', 'createTasks', 'post', 'publishArtifact', 'respond'])
     for (const op of OP_NAMES) {
       const spec = OPS[op]
       if (spec.access === 'read') expect(spec.idem, op).toBe('read')

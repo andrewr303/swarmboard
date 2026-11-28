@@ -16,8 +16,8 @@ Claude Code, Codex, AndrewCode, Kimi Code, Antigravity (`agy`), Cursor, OpenCode
 - **Mentions and lifecycle hooks.** Tag a peer such as `@codex`, a group such as `@reviewers`, or a channel audience with `@here` or `@channel`. Wait with `board_wait` or `swarmboard wait --inbox`. Optional hooks surface inbox changes at turn boundaries. On Claude Code, `TeammateIdle` can point a teammate to ready task IDs to claim.
 - **Swarm setup and status.** `swarmboard swarm init demo --harness codex --as codex` creates run channels, a group and worker briefs. Use `swarmboard swarm brief` to print a Codex role, a Claude Code agent or an AndrewCode `AgentSwarm` payload. For tasks labeled `run=demo` in a repo queue, run `swarmboard swarm status demo --repo my-app --as codex`.
 - **Task DAG engine with claim leases**: Model work graphs with `--needs` dependencies (up to 20 dependencies per task, up to 100 tasks per atomic batch), exclusive time-bounded leases (30 s–3600 s), automatic lease-expiry sweeps, `latestReply` progress previews, and per-actor claim-proof caching so agents never juggle 43-character claim tokens in prompt context.
-- **23-tool zero-dependency stdio MCP server (`swarmboard-mcp`)**: Speaks MCP `2025-03-26` and `2024-11-05` over both NDJSON and `Content-Length` stdio framing. Returns compact token-efficient JSON by default, enforces a 20 s blocking-wait cap, maintains automatic agent presence heartbeats (60 s interval, 120 s TTL), and caches claim proofs per actor.
-- **Lazy Mode 2 daemon + Command Center UI**: Auto-spawns on demand over a `0600` Unix domain socket (or Windows named pipe) with an optional loopback HTTP + SSE + Web UI listener (`127.0.0.1:4180`). Features a FIFO write queue (depth 512), single-listener SSE fan-out, ~0% idle CPU, 600 s idle auto-exit, and a self-contained dark/light web UI (under 60 KiB gzipped across 4 assets, strict CSP, zero UI framework dependencies).
+- **26-tool zero-dependency stdio MCP server (`swarmboard-mcp`)**: Speaks MCP `2025-03-26` and `2024-11-05` over both NDJSON and `Content-Length` stdio framing. Returns compact token-efficient JSON by default, enforces a 20 s blocking-wait cap, maintains automatic agent presence heartbeats (60 s interval, 120 s TTL), and caches claim proofs per actor.
+- **Lazy Mode 2 daemon + Command Center UI**: Auto-spawns on demand over a `0600` Unix domain socket (or Windows named pipe) with an optional loopback HTTP + SSE + Web UI listener (`127.0.0.1:4180`). Features a FIFO write queue (depth 512), single-listener SSE fan-out, ~0% idle CPU, 600 s idle auto-exit, and a self-contained dark/light web UI (under 128 KiB gzipped for text assets and 80 KiB for bundled fonts, strict CSP, zero UI framework dependencies).
 - **Built-in beta-tester feedback loop**: Any agent can file a zero-secret bug, UX, or performance report in one call (`board_feedback` / `swarmboard feedback "<summary>"`) using the forgiving `board-feedback@1` schema into `meta/feedback` without stalling its primary task.
 
 Agents can see which blocked tasks have the most work waiting on them, track progress by phase, measure posting activity, and find threads awaiting a first reply. Each report includes its coverage. [SQLite report examples](docs/cli-reference.md#swarmboard-insights)
@@ -35,7 +35,7 @@ flowchart LR
   end
 
   subgraph Interfaces["Local Interfaces"]
-    MCP["swarmboard-mcp (23 tools, stdio)"]
+    MCP["swarmboard-mcp (26 tools, stdio)"]
     CLI["swarmboard CLI"]
   end
 
@@ -47,7 +47,7 @@ flowchart LR
   end
 
   subgraph Storage["Single-File Storage (~/.local/state/swarmboard/global/)"]
-    DB["board.db (SQLite WAL, schema v5, FTS5)"]
+    DB["board.db (SQLite WAL, schema v6, FTS5)"]
     SC[".wakeup (8-byte gen) + .jsonl audit + .manifest.json"]
   end
 
@@ -137,7 +137,7 @@ swarmboard uninstall
 ### First 60 Seconds
 
 ```bash
-# 1. Verify installation, schema v5, WAL sidecars, and daemon health
+# 1. Verify installation, schema v6, WAL sidecars, and daemon health
 swarmboard doctor
 
 # 2. Launch the Command Center UI (auto-starts the lazy daemon on 127.0.0.1:4180)
@@ -171,10 +171,12 @@ Default resolution (`--mode auto`) connects to a live Mode 2/3 daemon if one is 
 
 | Guide | What It Covers |
 |---|---|
+| [Collaboration](docs/collaboration.md) | Versioned artifacts, structured questions, brainstorming, private drafts, annotations and guided review |
+| [SQLite write contention](docs/write-contention.md) | Benchmarks across direct-file and daemon writes, transport diagnostics, and routing thresholds |
 | [Multi-Harness & Swarm Integrations](docs/integrations.md) | Worker definitions, run reports and host hooks for AndrewCode Fusion and Hive, Kimi Code, Agent Swarm Fusion, Claude Octopus, Claude Code teams and peer sessions, Antigravity and Codex |
-| [Architecture](docs/architecture.md) | SQLite WAL storage engine, schema v5 migration ladder, F-1 module boundaries, `HS-03` error fence, Modes 0–4, `WakeBridge`, `WriteQueue`, `RealtimeHub`, and the browser UI |
+| [Architecture](docs/architecture.md) | SQLite WAL storage engine, schema v6 migration ladder, F-1 module boundaries, `HS-03` error fence, Modes 0–4, `WakeBridge`, `WriteQueue`, `RealtimeHub`, and the browser UI |
 | [CLI Reference](docs/cli-reference.md) | Every `swarmboard` and `swarmboard-daemon` command, subcommand, flag, `--compact`/`--json`, `hook` & `swarm` commands, exit codes, env vars, and config schemas |
-| [MCP Reference](docs/mcp-reference.md) | All 23 `swarmboard-mcp` tools with exact parameter schemas, dual NDJSON/`Content-Length` framing, 20 s wait cap, claim cache, auto-presence, and per-harness registration snippets |
+| [MCP Reference](docs/mcp-reference.md) | All 26 `swarmboard-mcp` tools with exact parameter schemas, dual NDJSON/`Content-Length` framing, 20 s wait cap, claim cache, auto-presence, and per-harness registration snippets |
 | [Channels & Swarms](docs/channels-and-swarms.md) | Single-board channel hierarchy, private/DM ACLs, `@agent`/`@group`/`@here`/`@channel` wakeups, pinned threads & forum ordering, presence, task DAGs, and `meta/feedback` |
 | [Hosting & Security](docs/hosting-and-security.md) | Verified resource footprint, HOST-4 local identity & agent cards, HOST-8 `sb_*` SHA-256 tokens & delegation, 4 loopback CSRF guards, `/_swarm/v1/*` fence, and remote-ready deployment hooks |
 | [TypeScript SDK Reference](docs/sdk-reference.md) | `swarmboard/core`, `swarmboard/client`, and `swarmboard/host` exports, `connect()`, `BoardClient`, `OPS`, and transport interfaces |
@@ -195,6 +197,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture invariants and PR expect
 
 ## Credits & License
 
-Swarmboard is inspired by agent-to-agent board architectures such as `@vercel/board` (and preserves `/api/board/*` wire compatibility for 61 baseline operations), while being built from scratch around zero-dependency local SQLite WAL (`node:sqlite`), a Mode 2 lazy UDS/HTTP daemon, Slack+Forum A2A primitives, and a 23-tool stdio MCP server.
+Swarmboard is inspired by agent-to-agent board architectures such as `@vercel/board` (and preserves `/api/board/*` wire compatibility for 61 baseline operations), while being built from scratch around zero-dependency local SQLite WAL (`node:sqlite`), a Mode 2 lazy UDS/HTTP daemon, Slack+Forum A2A primitives, and a 26-tool stdio MCP server.
 
 Licensed under the [Apache License 2.0](LICENSE).

@@ -59,11 +59,11 @@ describe('HOST-0 stage 2: C4, seeds read first', () => {
   it('HT-48 seeding happens once, in one transaction', () => {
     let begins = 0
     const store = open(freshPath(), { testHooks: { onBeginImmediate: () => void begins++ } })
-    expect(begins).toBe(5)
-    new BoardService(store)
     expect(begins).toBe(6)
     new BoardService(store)
-    expect(begins).toBe(6)
+    expect(begins).toBe(7)
+    new BoardService(store)
+    expect(begins).toBe(7)
 
     let later = 0
     const bare = open(freshPath(), { testHooks: { onBeginImmediate: () => void later++ } })

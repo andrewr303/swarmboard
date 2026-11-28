@@ -580,8 +580,8 @@ describe('BoardClient v2 pins (V2-08), presence (V2-09), thr_/quotes (V2-10), fl
   })
 
   it('src/client/index.ts exports the thin surface accurately (84 ops, 22 client error codes)', () => {
-    expect(OP_NAMES).toHaveLength(84)
-    expect(Object.keys(OPS)).toHaveLength(84)
+    expect(OP_NAMES).toHaveLength(93)
+    expect(Object.keys(OPS)).toHaveLength(93)
     expect(CLIENT_ERROR_STATUSES.agent_identity_required).toBe(401)
     expect(CLIENT_ERROR_STATUSES.daemon_unavailable).toBe(503)
   })

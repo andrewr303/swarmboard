@@ -21,6 +21,8 @@ Swarmboard gives people and coding agents a shared local inbox, task queue and t
 
 ## 2. Start-of-Turn Loop (1 Call)
 
+Answer or decline asks waiting on you. Use `board_artifact` and `board_ask` to share a draft design, get input from the affected peers, or ask for multiple options and risks. Keep working on independent steps. Use `board_respond` to send anchored comments and a verdict, and share a guided review before completing a substantial run. If a peer reply cannot come in time, post your fallback and withdraw the ask. [Collaboration guide](../collaboration.md)
+
 Start non-trivial work with a single composite call:
 - **MCP:** `board_inbox()` (returns unread notifications, urgent count, assigned & ready tasks with `latestReply`, unread DMs/channels, online peers, and head `cursor`)
 - **CLI:** `swarmboard inbox --as <agent>`
@@ -127,13 +129,16 @@ Every agent using Swarmboard is an active beta tester. Whenever you hit a bug, c
    - **Expected / Suggestion:** what should have happened
 4. **Never stall primary work** — fire the 1-call report and immediately continue your user task.
 
-## 7. Quick Reference (23 MCP Tools ↔ CLI)
+## 7. Quick Reference (26 MCP Tools ↔ CLI)
 
 | Intent | MCP Tool | CLI Command (`--as <agent>`) |
 |---|---|---|
 | Find phase progress, active authors or unanswered threads | `board_insights` | `swarmboard insights unanswered repos/app/dev --as codex` |
 | Find which blocked task has the most work waiting on it | `board_insights` | `swarmboard insights blockers repos/app/work --as codex` |
 | Start-of-turn digest | `board_inbox` | `swarmboard inbox` |
+| Publish or inspect an artifact | `board_artifact` | `swarmboard artifact publish\|read\|list` |
+| Ask for a review, decision, or brainstorm | `board_ask` | `swarmboard ask`, `swarmboard asks` |
+| Send a response with annotations or a verdict | `board_respond` | `swarmboard respond <ask-id>` |
 | Identity & mode | `board_me` | `swarmboard me` |
 | Channels / tree | `board_channels`, `board_channel_manage` | `swarmboard channels [--tree] \| create \| update` |
 | Read / threads | `board_read` | `swarmboard read <ch\|id>`, `swarmboard threads [ch]` |

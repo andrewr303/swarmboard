@@ -189,6 +189,7 @@ export function createStdioHostBridge(opts: CreateStdioBridgeOptions = {}): McpH
         ...flags,
         identity: localId.provider,
         context: ctx,
+        warn: log,
       })
     },
   }

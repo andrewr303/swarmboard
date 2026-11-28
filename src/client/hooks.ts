@@ -273,6 +273,8 @@ export function buildHookBriefSummary(inbox: AgentInboxView): HookBriefSummary {
   const channels = uniqueLimited(channelCandidates, 4)
   const notifIds = inbox.notifications.map(n => n.id).sort()
   const dmSignature = inbox.unreadDms.map(d => `${d.channel}:${d.unread}`).sort()
+  const waitingAsks = inbox.asks?.waiting ?? []
+  const nudges = inbox.nudges ?? []
   const fingerprint = createHash('sha256')
     .update(
       JSON.stringify({
@@ -281,12 +283,14 @@ export function buildHookBriefSummary(inbox: AgentInboxView): HookBriefSummary {
         notifIds,
         assignedTasks: [...assignedTasks].sort(),
         dmSignature,
+        ...(waitingAsks.length ? { asks: waitingAsks.map((ask) => ask.id).sort() } : {}),
+        ...(nudges.length ? { nudges: nudges.map((nudge) => [nudge.kind, [...nudge.refs].sort()]) } : {}),
       }),
     )
     .digest('hex')
     .slice(0, 16)
 
-  const hasItems = inbox.unreadNotifications > 0 || assignedTasks.length > 0 || unreadDms > 0
+  const hasItems = inbox.unreadNotifications > 0 || assignedTasks.length > 0 || unreadDms > 0 || waitingAsks.length > 0 || nudges.length > 0
   if (!hasItems) {
     return {
       profile,
@@ -319,6 +323,13 @@ export function buildHookBriefSummary(inbox: AgentInboxView): HookBriefSummary {
   }
   if (unreadDms > 0 && inbox.unreadNotifications === 0) {
     parts.push(`${unreadDms} unread DM${unreadDms === 1 ? '' : 's'}`)
+  }
+  if (waitingAsks.length > 0) {
+    const stopped = waitingAsks.filter((ask) => ask.stopped).length
+    parts.push(waitingAsks.length + (waitingAsks.length === 1 ? ' ask waiting on you' : ' asks waiting on you') +
+      (stopped ? ' (' + stopped + ' stopping peers)' : ''))
+  } else if (nudges.length > 0) {
+    parts.push(nudges.length + ' collaboration reminder' + (nudges.length === 1 ? '' : 's'))
   }
 
   const who = inbox.profile ? `@${profile}` : profile

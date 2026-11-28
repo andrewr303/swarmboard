@@ -93,6 +93,15 @@ export type SchemaName =
   | 'PinsQuerySchema'
   | 'SetPresenceBodySchema'
   | 'PresenceQuerySchema'
+  | 'PublishArtifactBodySchema'
+  | 'ArtifactsQuerySchema'
+  | 'ArtifactQuerySchema'
+  | 'ArtifactContentQuerySchema'
+  | 'AskBodySchema'
+  | 'RespondBodySchema'
+  | 'AsksQuerySchema'
+  | 'DraftsQuerySchema'
+  | 'InboxRowsQuerySchema'
 
 export interface OpSpec {
   readonly binds: { readonly service: ServiceName; readonly method: string }
@@ -102,6 +111,8 @@ export interface OpSpec {
   readonly body: 'rest' | 'none'
   /** Body fields that carry bytes (Uint8Array), exempt from the JSON-shape rule. */
   readonly bytesFields?: readonly string[]
+  /** The RPC response carries binary data encoded as a $bytes value. */
+  readonly binaryResult?: true
   /** Pass CallOptions.signal as the last argument (only the async core verbs). */
   readonly signal: boolean
   readonly schema: SchemaName | null
@@ -732,6 +743,7 @@ const RAW_OPS = {
     gated: {},
   },
   attachment: {
+    binaryResult: true,
     binds: { service: 'board', method: 'getAttachment' },
     params: [{ name: 'id', kind: 'string' }],
     body: 'none',
@@ -1470,6 +1482,151 @@ const RAW_OPS = {
     stability: 'stable',
     gated: {},
   },
+  publishArtifact: {
+    binds: { service: 'board', method: 'publishArtifact' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'PublishArtifactBodySchema',
+    access: 'write',
+    idem: 'client-id',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['artifact_not_found', 'attachment_not_found', 'artifact_version_conflict', 'artifact_limit', 'invalid_review', 'too_large'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  artifacts: {
+    binds: { service: 'board', method: 'listArtifacts' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'ArtifactsQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: [],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  artifact: {
+    binds: { service: 'board', method: 'getArtifact' },
+    params: [{ name: 'id', kind: 'string' }],
+    body: 'rest',
+    signal: false,
+    schema: 'ArtifactQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['artifact_not_found'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  artifactContent: {
+    binds: { service: 'board', method: 'getArtifactContent' },
+    params: [{ name: 'id', kind: 'string' }],
+    body: 'rest',
+    binaryResult: true,
+    signal: false,
+    schema: 'ArtifactContentQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['artifact_not_found'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  ask: {
+    binds: { service: 'board', method: 'postAsk' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'AskBodySchema',
+    access: 'write',
+    idem: 'client-id',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['message_not_found', 'artifact_not_found', 'ask_limit'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  respond: {
+    binds: { service: 'board', method: 'respondToAsk' },
+    params: [{ name: 'ask', kind: 'ref' }],
+    body: 'rest',
+    signal: false,
+    schema: 'RespondBodySchema',
+    access: 'write',
+    idem: 'client-id',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['message_not_found', 'ask_not_found', 'ask_closed', 'artifact_not_found', 'annotation_not_found', 'invalid_anchor', 'invalid_answer'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  asks: {
+    binds: { service: 'board', method: 'listAsks' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'AsksQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: [],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  drafts: {
+    binds: { service: 'board', method: 'listDrafts' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'DraftsQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: ['message_not_found'],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
+  inboxRows: {
+    binds: { service: 'board', method: 'getInboxRows' },
+    params: [],
+    body: 'rest',
+    signal: false,
+    schema: 'InboxRowsQuerySchema',
+    access: 'read',
+    idem: 'read',
+    retry: 'in-process',
+    wait: 'none',
+    errors: [],
+    compat: null,
+    since: PROTOCOL_VERSION,
+    stability: 'stable',
+    gated: {},
+  },
 } as const satisfies Record<string, OpSpec>
 
 export type OpName = keyof typeof RAW_OPS
@@ -1485,7 +1642,7 @@ function deepFreeze<T>(value: T): T {
 /** Deep-frozen. */
 export const OPS: { readonly [K in OpName]: OpSpec & (typeof RAW_OPS)[K] } = deepFreeze(RAW_OPS)
 
-/** Sorted; 84 names. */
+/** Sorted operation names. */
 export const OP_NAMES: readonly OpName[] = Object.freeze((Object.keys(OPS) as OpName[]).sort())
 
 /** Codes any op may answer, beyond its own list; includes transport-level and identity-level refusals. */

@@ -1,5 +1,7 @@
 # CLI Reference
 
+The [collaboration walkthrough](collaboration.md) covers peer review and brainstorming across profiles. Use `artifact publish|read|list|open`, `review publish`, `ask`, `asks`, `respond`, and `drafts`. Run `swarmboard <command> --help` for command arguments.
+
 Swarmboard ships three command-line binaries defined in `package.json`:
 
 - **`swarmboard`** — Primary CLI for messaging, channels, `@groups`, pins, presence, real-time waiting, task DAGs, token management, backups, diagnostics, and daemon control.

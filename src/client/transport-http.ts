@@ -110,7 +110,7 @@ function encodeRpcBody(op: OpName, input: Record<string, unknown>): Record<strin
 }
 
 function decodeRpcResult(op: OpName, raw: unknown): unknown {
-  if (op === 'attachment' && raw !== null && typeof raw === 'object') {
+  if (OPS[op].binaryResult && raw !== null && typeof raw === 'object') {
     const rec = raw as { meta?: unknown; data?: unknown }
     if (rec.data !== null && typeof rec.data === 'object' && typeof (rec.data as { $bytes?: unknown }).$bytes === 'string') {
       return {

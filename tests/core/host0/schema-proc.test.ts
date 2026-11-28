@@ -103,13 +103,13 @@ describe('HOST-0 stage 2 [proc]: concurrent first opens (C3, C5)', () => {
     for (let round = 0; round < 5; round++) {
       const path = join(tempDir(), 'board.db')
       const replies = await wave(path)
-      expect(replies.flatMap((r) => r.steps ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
+      expect(replies.flatMap((r) => r.steps ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6])
       raw(path, (db) => {
         expect((db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal')
         const meta = metaOf(db)
         expect(meta).toMatchObject({
-          'core.schema_version': '5',
-          'core.schema_write_min': '5',
+          'core.schema_version': '6',
+          'core.schema_write_min': '6',
           'core.schema_read_min': '1',
           tasks_schema: '1',
         })
@@ -128,9 +128,9 @@ describe('HOST-0 stage 2 [proc]: concurrent first opens (C3, C5)', () => {
     const legacy = join(tempDir(), 'm1.db')
     makeLegacyFile(legacy, 'm1', 2000)
     const replies = await wave(legacy)
-    expect(replies.flatMap((r) => r.steps ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5])
+    expect(replies.flatMap((r) => r.steps ?? []).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6])
     raw(legacy, (db) => {
-      expect(metaOf(db)).toMatchObject({ tasks_schema: '1', 'core.schema_version': '5' })
+      expect(metaOf(db)).toMatchObject({ tasks_schema: '1', 'core.schema_version': '6' })
       expect(count(db, 'SELECT COUNT(*) AS c FROM board_events')).toBe(2000)
     })
   }, 180_000)
@@ -179,7 +179,7 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
     })
     const steps: number[] = []
     const store = new SqliteUnifiedStore({ path, testHooks: { onSchemaStep: (v) => void steps.push(v) } })
-    expect(steps).toEqual([2, 3, 4, 5])
+    expect(steps).toEqual([2, 3, 4, 5, 6])
     const after = dumpM1(store.db, Object.keys(before))
     const tasks = store.db.prepare('SELECT * FROM board_tasks').all()
     store.close()
@@ -203,10 +203,10 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
     })
     const again: number[] = []
     new SqliteUnifiedStore({ path: fresh, testHooks: { onSchemaStep: (v) => void again.push(v) } }).close()
-    expect(again).toEqual([1, 2, 3, 4, 5])
+    expect(again).toEqual([1, 2, 3, 4, 5, 6])
   }, 60_000)
 
-  it('HT-43 kill -9 between steps (inside step 3) leaves version 2; a reopen runs [3,4,5] only', async () => {
+  it('HT-43 kill -9 between steps (inside step 3) leaves version 2; a reopen runs [3,4,5,6] only', async () => {
     const path = join(tempDir(), 'fresh.db')
     const run = await runChild({ path, killAtStep: 3 })
     expect(run.signal).toBe('SIGKILL')
@@ -219,7 +219,7 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
     })
     const steps: number[] = []
     new SqliteUnifiedStore({ path, testHooks: { onSchemaStep: (v) => void steps.push(v) } }).close()
-    expect(steps).toEqual([3, 4, 5])
+    expect(steps).toEqual([3, 4, 5, 6])
   }, 60_000)
 })
 

@@ -1,0 +1,508 @@
+/* Rendered content of the review surface: Markdown (.sb-md), numbered source (.sb-src) and diff tables (.sb-df).
+   Uses only the design tokens. No fixed-height scroll containers: long lines scroll horizontally inside their own block. */
+
+/* ---- shared: line-number buttons and the comment marker ---- */
+.sb-ln {
+  position: relative;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted-fg);
+  font: inherit;
+  line-height: inherit;
+  text-align: right;
+  cursor: pointer;
+  user-select: none;
+}
+.sb-ln:hover {
+  background: var(--sel);
+  color: var(--primary);
+}
+.sb-ln:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.sb-ln.sb-has-comment {
+  color: var(--primary);
+  font-weight: 600;
+}
+.sb-ln.sb-has-comment::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+
+@keyframes sb-content-flash {
+  from {
+    background-color: color-mix(in oklch, var(--primary) 35%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sb-md .sb-flash,
+  .sb-src .sb-flash,
+  .sb-df .sb-flash {
+    animation: sb-content-flash 1.2s ease-out;
+  }
+}
+
+/* ---- Markdown ---- */
+.sb-md {
+  max-width: 65ch;
+  color: var(--fg);
+  font-size: 14.5px;
+  line-height: 1.65;
+  overflow-wrap: break-word;
+}
+.sb-md > :first-child {
+  margin-top: 0;
+}
+.sb-md > :last-child {
+  margin-bottom: 0;
+}
+.sb-md p {
+  margin: 0.75em 0;
+}
+.sb-md h1,
+.sb-md h2,
+.sb-md h3,
+.sb-md h4,
+.sb-md h5,
+.sb-md h6 {
+  margin: 1.6em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--fg);
+}
+.sb-md h1 {
+  font-size: 24px;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--hair);
+}
+.sb-md h2 {
+  font-size: 20px;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--hair);
+}
+.sb-md h3 {
+  font-size: 16.5px;
+}
+.sb-md h4 {
+  font-size: 14.5px;
+}
+.sb-md h5,
+.sb-md h6 {
+  font-size: 12.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-fg);
+}
+.sb-md strong {
+  font-weight: 600;
+}
+.sb-md del {
+  color: var(--muted-fg);
+}
+.sb-md a.sb-md-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.sb-md a.sb-md-link:hover {
+  text-decoration-thickness: 2px;
+}
+.sb-md a.sb-md-link:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.sb-md hr {
+  margin: 1.6em 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.sb-md blockquote {
+  margin: 0.9em 0;
+  padding: 0.1em 1em;
+  border-left: 3px solid var(--border);
+  color: var(--muted-fg);
+}
+.sb-md blockquote > :first-child {
+  margin-top: 0.4em;
+}
+.sb-md blockquote > :last-child {
+  margin-bottom: 0.4em;
+}
+
+/* lists */
+.sb-md ul,
+.sb-md ol {
+  margin: 0.75em 0;
+  padding-left: 1.6em;
+}
+.sb-md li {
+  margin: 0.25em 0;
+}
+.sb-md li > ul,
+.sb-md li > ol {
+  margin: 0.25em 0;
+}
+.sb-md li > p {
+  margin: 0.4em 0;
+}
+.sb-md .sb-md-tight > li > p {
+  margin: 0;
+}
+.sb-md li.sb-md-task {
+  list-style: none;
+  margin-left: -1.6em;
+}
+.sb-md .sb-md-check {
+  margin: 0 0.5em 0 0;
+  vertical-align: -1px;
+  accent-color: var(--primary);
+}
+
+/* inline code */
+.sb-md code.sb-md-icode {
+  padding: 0.12em 0.4em;
+  border-radius: 5px;
+  background: var(--muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+/* images */
+.sb-md img.sb-md-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.6em 0;
+  border-radius: 8px;
+}
+.sb-md .sb-md-noimg {
+  color: var(--muted-fg);
+  font-style: italic;
+}
+
+/* tables: the wrapper scrolls, the table keeps its natural width */
+.sb-md .sb-md-table {
+  margin: 0.9em 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.sb-md .sb-md-table table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.sb-md .sb-md-table th,
+.sb-md .sb-md-table td {
+  padding: 7px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.sb-md .sb-md-table th {
+  background: var(--band);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.sb-md .sb-md-table td {
+  border-top: 1px solid var(--hair);
+}
+.sb-md .sb-md-table .sb-md-al-right {
+  text-align: right;
+}
+.sb-md .sb-md-table .sb-md-al-center {
+  text-align: center;
+}
+
+/* fenced code: every line is its own element numbered with its real source line */
+.sb-md .sb-md-fence {
+  margin: 0.9em 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raise);
+  overflow: hidden;
+}
+.sb-md .sb-md-lang {
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--hair);
+  color: var(--muted-fg);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.sb-md pre.sb-md-code {
+  margin: 0;
+  padding: 8px 0;
+  overflow-x: auto;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 4;
+}
+.sb-md .sb-md-code-body {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+}
+.sb-md .sb-md-line {
+  display: block;
+  min-height: 1.55em;
+  padding-right: 14px;
+  white-space: pre;
+}
+.sb-md .sb-md-line::before {
+  content: attr(data-line);
+  display: inline-block;
+  min-width: 3em;
+  margin-right: 12px;
+  padding-right: 10px;
+  border-right: 1px solid var(--hair);
+  color: var(--muted-fg);
+  text-align: right;
+  user-select: none;
+}
+.sb-md .sb-md-embed {
+  margin: 0.9em 0;
+  overflow-x: auto;
+}
+
+/* ---- numbered source (code and text artifacts, the Source toggle) ---- */
+.sb-src {
+  display: block;
+  padding: 6px 0;
+  overflow-x: auto;
+  color: var(--fg);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  tab-size: 4;
+}
+.sb-src .sb-src-row {
+  display: flex;
+  min-width: max-content;
+  min-height: 1.55em;
+}
+.sb-src .sb-ln {
+  position: sticky;
+  left: 0;
+  flex: none;
+  min-width: 4.5em;
+  padding-left: 14px;
+  background: var(--card);
+  border-right: 1px solid var(--hair);
+}
+.sb-src .sb-ln:hover {
+  background: color-mix(in oklch, var(--primary) 12%, var(--card));
+}
+.sb-src .sb-ln.sb-has-comment::after {
+  left: 6px;
+}
+.sb-src .sb-src-text {
+  flex: none;
+  padding: 0 16px 0 12px;
+  white-space: pre;
+}
+.sb-src .sb-src-row.sb-marked,
+.sb-src .sb-src-row.sb-sel {
+  background-image: linear-gradient(var(--sel), var(--sel));
+}
+
+/* ---- diff tables ---- */
+.sb-df-file {
+  margin: 0 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+.sb-df-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
+  background: var(--band);
+  border-bottom: 1px solid var(--hair);
+  font-size: 13px;
+}
+.sb-df-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-df-status {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-fg);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.sb-df-status-added {
+  background: color-mix(in oklch, var(--success) 15%, transparent);
+  color: var(--success);
+}
+.sb-df-status-deleted {
+  background: color-mix(in oklch, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+.sb-df-stat {
+  flex: none;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+}
+.sb-df-add {
+  color: var(--success);
+}
+.sb-df-del {
+  color: var(--danger);
+}
+.sb-df-empty {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--muted-fg);
+  font-size: 13px;
+}
+.sb-df-scroll {
+  overflow-x: auto;
+}
+table.sb-df {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  color: var(--fg);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  tab-size: 4;
+}
+.sb-df td {
+  padding: 0;
+  vertical-align: top;
+}
+.sb-df .sb-df-num {
+  width: 1%;
+  min-width: 3.8em;
+  background: var(--raise);
+  border-right: 1px solid var(--hair);
+}
+.sb-df .sb-df-num .sb-ln {
+  display: block;
+  width: 100%;
+  padding-left: 14px;
+}
+.sb-df .sb-df-sign {
+  width: 1.6em;
+  color: var(--muted-fg);
+  text-align: center;
+  user-select: none;
+}
+.sb-df .sb-df-code {
+  padding: 0 14px 0 2px;
+  white-space: pre;
+}
+.sb-df .sb-df-noeol {
+  margin-left: 1em;
+  color: var(--muted-fg);
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 11px;
+  font-style: italic;
+  user-select: none;
+}
+.sb-df .sb-df-add td {
+  background: color-mix(in oklch, var(--success) 12%, transparent);
+}
+.sb-df .sb-df-add td.sb-df-num {
+  background: color-mix(in oklch, var(--success) 20%, var(--card));
+}
+.sb-df .sb-df-add .sb-df-sign {
+  color: var(--success);
+}
+.sb-df .sb-df-del td {
+  background: color-mix(in oklch, var(--danger) 12%, transparent);
+}
+.sb-df .sb-df-del td.sb-df-num {
+  background: color-mix(in oklch, var(--danger) 20%, var(--card));
+}
+.sb-df .sb-df-del .sb-df-sign {
+  color: var(--danger);
+}
+.sb-df .sb-df-row.sb-sel td {
+  background-image: linear-gradient(var(--sel), var(--sel));
+}
+.sb-df .sb-df-commented td.sb-df-code {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.sb-df .sb-df-hunk {
+  padding: 3px 12px;
+  background: var(--band);
+  color: var(--muted-fg);
+  font-size: 12px;
+}
+.sb-df .sb-df-note-row td {
+  padding: 0;
+  background: var(--card);
+}
+.sb-df .sb-df-note {
+  position: sticky;
+  left: 0;
+  max-width: 80ch;
+  margin: 6px 12px 6px 4.5em;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklch, var(--primary) 35%, var(--border));
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: color-mix(in oklch, var(--primary) 8%, var(--card));
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.sb-df .sb-df-note-tag {
+  margin-bottom: 2px;
+  color: var(--primary);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.sb-df .sb-df-note-text code.sb-md-icode {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--muted);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.9em;
+}
+.sb-df .sb-df-note-text a.sb-md-link {
+  color: var(--primary);
+}

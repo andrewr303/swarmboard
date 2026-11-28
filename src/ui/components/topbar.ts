@@ -30,9 +30,25 @@ export function renderTopbar(state: UiState, actions: UiActions): HTMLElement {
     const name = dm ? extractDmPeer(ws.channel, state.me?.handle ?? null) : ws.channel.replace(/^(repos|swarms)\/[^/]+\//, '')
     const icon = svgIcon(dm ? 'dm' : 'hash', 16)
     if (ws.kind === 'thread') {
-      const back = el('button', { type: 'button', className: 'cb-channel-name', title: `Back to ${ws.channel}` }, icon, name)
-      back.addEventListener('click', () => actions.openChannel(ws.channel))
+      const list = state.inboxList
+      const backLabel = list === 'inbox' ? 'Back to inbox' : list === 'drafts' ? 'Back to drafts' : 'Back to ' + ws.channel
+      const back = control(backLabel, 'chevron-right', () => {
+        if (list) actions.navigate({ kind: list })
+        else actions.openChannel(ws.channel)
+      }, 'sb-back')
       context.appendChild(back)
+      context.appendChild(el('span', { className: 'cb-channel-name', title: ws.channel }, icon, name))
+      const thread = state.activeThread
+      const count = thread ? [thread.message, ...thread.replies].reduce((total, msg) => total + (msg.artifacts?.length ?? 0), 0) : 0
+      if (count > 0) {
+        const files = control('Show attached artifacts', 'pin', () => {
+          const tile = bar.parentElement?.querySelector<HTMLElement>('[data-artifact]')
+          tile?.scrollIntoView({ block: 'nearest' })
+          tile?.focus({ preventScroll: true })
+        }, 'sb-artifact-count')
+        files.appendChild(el('span', {}, count))
+        right.appendChild(files)
+      }
     } else {
       context.appendChild(el('h1', { className: 'cb-channel-name', title: ws.channel }, icon, name))
     }
@@ -53,7 +69,7 @@ export function renderTopbar(state: UiState, actions: UiActions): HTMLElement {
       right.appendChild(control('Mark channel read', 'check', () => { void actions.markChannelRead(ws.channel) }))
     }
   } else {
-    const names = { home: 'Workspace', inbox: 'Inbox', pinned: 'Saved posts', decisions: 'Decisions' }
+    const names = { home: 'Workspace', inbox: 'Inbox', pinned: 'Saved posts', decisions: 'Decisions', drafts: 'Drafts', mentions: 'Mentions' }
     context.appendChild(el('div', { className: 'cb-channel-name', textContent: names[ws.kind] }))
   }
 
@@ -61,6 +77,9 @@ export function renderTopbar(state: UiState, actions: UiActions): HTMLElement {
   const pins = control('Pinned posts', 'pin', () => actions.toggleDrawer('pins'))
   pins.setAttribute('aria-pressed', String(state.drawerOpen && state.drawerTab === 'pins'))
   right.appendChild(pins)
+  const tasks = control('Tasks', 'tasks', () => actions.toggleDrawer('tasks'))
+  tasks.setAttribute('aria-expanded', String(state.drawerOpen && state.drawerTab === 'tasks'))
+  right.appendChild(tasks)
   const details = control('People and activity', 'users', () => actions.toggleDrawer('room'))
   details.setAttribute('aria-expanded', String(state.drawerOpen && state.drawerTab === 'room'))
   right.appendChild(details)

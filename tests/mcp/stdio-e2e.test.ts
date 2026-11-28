@@ -176,7 +176,7 @@ describe('HOST-6 live stdio E2E (swarmboard-mcp.ts, V2-20)', () => {
 
     mcp.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
     const listResp = (await mcp.waitForId(2)) as JsonRpcSuccess
-    expect((listResp.result as { tools: unknown[] }).tools).toHaveLength(23)
+    expect((listResp.result as { tools: unknown[] }).tools).toHaveLength(26)
 
     // 2. Verify auto-presence set 'active' with harness & model from a sibling Mode 1 client
     const codexId = resolveLocalIdentity({ as: 'codex', isTTY: false, env: {} })

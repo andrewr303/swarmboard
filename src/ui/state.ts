@@ -2,22 +2,29 @@
 import type {
   ActiveWorkspace,
   DrawerTab,
+  InboxSection,
   ModalState,
   PresenceStatus,
   TaskState,
   UiActorView,
   UiAgentInboxView,
+  UiAskListItem,
   UiAutocompleteItem,
   UiBoardEventView,
   UiChannelTreeNode,
   UiChannelView,
+  UiDraft,
   UiGroupView,
   UiHealthView,
+  UiInboxProject,
+  UiInboxRow,
   UiMessageView,
   UiMeView,
   UiNotificationView,
+  UiPendingArtifact,
   UiPinView,
   UiPresenceView,
+  UiReviewState,
   UiSpaceItem,
   UiThreadSummaryView,
   UiThreadView,
@@ -89,6 +96,28 @@ export interface UiState {
   // Local claim cache for human 1-click Complete
   claimCache: Record<string, ClaimProof>
 
+  // Inbox (thread rows sorted into sections by the server)
+  inboxRows: readonly UiInboxRow[]
+  inboxCounts: Readonly<Record<InboxSection, number>>
+  inboxProjects: readonly UiInboxProject[]
+  inboxError: boolean
+  /** null shows every project. */
+  projectFilter: string | null
+  /** Sections the viewer folded; Quiet and Between agents start folded. */
+  collapsedSections: Record<string, boolean>
+  /** The thread open from the inbox list, or null. */
+  inboxThread: { readonly channel: string; readonly root: string } | null
+  inboxList: 'inbox' | 'drafts' | null
+
+  // Drafts (the viewer's unsent responses, keyed by the message they answer) and decisions
+  drafts: Record<string, UiDraft>
+  decisions: readonly UiAskListItem[]
+  /** Files attached to the message being composed. */
+  pendingArtifacts: readonly UiPendingArtifact[]
+
+  // Review surface (null when closed)
+  review: UiReviewState | null
+
   // Toasts
   toasts: readonly UiToast[]
 }
@@ -111,7 +140,7 @@ export function createInitialState(): UiState {
     authenticated: true,
     loading: true,
     activeSpace: 'global',
-    workspace: { kind: 'home' },
+    workspace: { kind: 'inbox' },
     drawerOpen: false,
     drawerTab: 'tasks',
     mobileSidebarOpen: false,
@@ -147,6 +176,18 @@ export function createInitialState(): UiState {
     editingText: '',
     reactPickerMessageId: null,
     claimCache: {},
+    inboxRows: [],
+    inboxCounts: { stopped: 0, holding: 0, waiting: 0, sent: 0, new: 0, between: 0, quiet: 0 },
+    inboxProjects: [],
+    inboxError: false,
+    projectFilter: null,
+    collapsedSections: { quiet: true, between: true },
+    inboxThread: null,
+    inboxList: 'inbox',
+    drafts: {},
+    decisions: [],
+    pendingArtifacts: [],
+    review: null,
     toasts: [],
   }
 }

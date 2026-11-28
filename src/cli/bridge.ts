@@ -2,7 +2,7 @@
 // Boundary invariant: zero imports from core runtime or host/server layers.
 import type { BoardClient } from '../client/client.ts'
 import type { Env, Resolution, ResolveFlags } from '../client/resolve.ts'
-import type { Assurance, Mode } from '../client/types.ts'
+import type { Assurance, Mode, Selection } from '../client/types.ts'
 import type { Permission } from '../core/public.ts'
 
 /** Verbatim same-uid trust disclosure required in `swarmboard doctor` (HOSTING_PLANS.md:622-624). */
@@ -39,6 +39,7 @@ export interface CliBridgeContext {
   readonly isTTY: boolean
   readonly stdinIsTTY: boolean
   readonly stdoutIsTTY: boolean
+  readonly warn?: (message: string) => void
 }
 
 export interface InitBoardResult {
@@ -62,6 +63,7 @@ export interface DaemonStatusInfo {
   readonly uptimeMs?: number | null
   readonly streams?: number | null
   readonly queueDepth?: number | null
+  readonly queueStats?: Readonly<Record<string, number>>
   readonly logPath?: string | null
   readonly idleExitS?: number | null
   readonly note?: string
@@ -206,6 +208,7 @@ export interface DoctorReport {
   readonly daemon: DaemonStatusInfo
   readonly ports: readonly PortCheck[]
   readonly fallbacks: number
+  readonly selection?: Selection | null
   readonly warnings: readonly string[]
   readonly trustDisclosure: string
 }

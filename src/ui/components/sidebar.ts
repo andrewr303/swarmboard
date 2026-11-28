@@ -1,8 +1,8 @@
-// Far-left Discord Space Rail + Left Navigation Rail (Shortcuts, DMs, Collapsible Spaces/Channels, Who Is Online, User Status).
+// Board navigation, project filters, direct conversations, and agent presence.
 import type { UiActions } from '../actions.ts'
-import { avatarMonogram, el, svgIcon, type IconName } from '../dom.ts'
+import { el, svgIcon, type IconName } from '../dom.ts'
+import { agentBrandOf, agentLogo } from '../logos.ts'
 import {
-  deriveSpaces,
   extractDmPeer,
   groupChannelsByCategory,
   needsYouCount,
@@ -37,96 +37,22 @@ function sidebarPresenceForPeer(peer: string, presence: readonly UiPresenceView[
   return 'offline'
 }
 
-export function renderSpaceRail(state: UiState, actions: UiActions): HTMLElement {
-  const rail = el('nav', { className: 'cb-space-rail', 'aria-label': 'Spaces' })
-
-  const brandBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: `cb-space-btn cb-space-brand${state.workspace.kind === 'home' ? ' is-active' : ''}`,
-      title: 'Swarmboard Home',
-      'aria-label': 'Swarmboard Home',
-    },
-    el('span', { textContent: 'S' }),
-  )
-  brandBtn.addEventListener('click', () => {
-    actions.setSpace('global')
-    actions.navigate({ kind: 'home' })
-  })
-  rail.appendChild(brandBtn)
-
-  const spaces = deriveSpaces(state.flatChannels)
-  const list = el('div', { className: 'cb-space-list' })
-  for (const sp of spaces) {
-    const active = state.activeSpace === sp.id
-    const btn = el(
-      'button',
-      {
-        type: 'button',
-        className: `cb-space-btn${active ? ' is-active' : ''} cb-space-${sp.kind}`,
-        title: sp.label,
-        'aria-label': sp.label,
-        'aria-pressed': String(active),
-      },
-      sp.kind === 'global'
-        ? svgIcon('globe', 18)
-        : sp.kind === 'swarm'
-          ? svgIcon('swarm', 18)
-          : el('span', { className: 'cb-space-mono', textContent: sp.monogram }),
-    )
-    if (sp.unread > 0) {
-      btn.appendChild(
-        el('span', {
-          className: 'cb-space-badge',
-          textContent: sp.unread > 99 ? '99+' : String(sp.unread),
-        }),
-      )
-    }
-    btn.addEventListener('click', () => actions.setSpace(sp.id))
-    list.appendChild(btn)
-  }
-  rail.appendChild(list)
-
-  const spacer = el('div', { className: 'cb-spacer' })
-  rail.appendChild(spacer)
-
-  const themeBtn = el(
-    'button',
-    {
-      type: 'button',
-      className: 'cb-space-btn cb-space-util',
-      title: state.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-      'aria-label': 'Toggle theme',
-    },
-    svgIcon(state.theme === 'dark' ? 'sun' : 'moon', 17),
-  )
-  themeBtn.addEventListener('click', () => actions.toggleTheme())
-  rail.appendChild(themeBtn)
-
-  return rail
-}
-
 export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
   const aside = el('aside', {
-    className: `cb-sidebar${state.mobileSidebarOpen ? ' is-open' : ''}`,
+    className: 'sb-side cb-sidebar' + (state.mobileSidebarOpen ? ' is-open' : ''),
     'aria-label': 'Workspace navigation',
   })
 
   // Header
   const header = el('div', { className: 'cb-sidebar-header' })
   const titleWrap = el('div', { className: 'cb-workspace-title' })
-  const spaceName = state.activeSpace === 'global' ? 'Swarmboard' : state.activeSpace.replace(/^(repo|swarm):/, '')
-  titleWrap.appendChild(el('span', { className: 'cb-workspace-name', textContent: spaceName, title: spaceName }))
+  titleWrap.append(
+    el('img', { className: 'sb-brand', src: '/assets/favicon.svg', width: 28, height: 28, alt: '' }),
+    el('span', { className: 'cb-workspace-name' }, 'Swarmboard'),
+  )
   header.appendChild(titleWrap)
 
   const hdrActions = el('div', { className: 'cb-sidebar-hdr-actions' })
-  const create = el('button', {
-    type: 'button', className: 'cb-icon-btn', title: 'New channel', 'aria-label': 'New channel',
-  }, svgIcon('plus', 16))
-  create.addEventListener('click', () => actions.openModal({ kind: 'new-channel' }))
-  hdrActions.appendChild(create)
-
   const closeMob = el(
     'button',
     {
@@ -147,13 +73,21 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
     type: 'button', className: 'cb-search-trigger', title: 'Search board (⌘K / Ctrl+K)',
   }, svgIcon('search', 15), el('span', { textContent: 'Search board' }))
   search.addEventListener('click', () => actions.openModal({ kind: 'search' }))
-  aside.appendChild(search)
+  search.appendChild(el('kbd', {}, '⌘K'))
+  const compose = el('button', {
+    type: 'button', className: 'cb-icon-btn sb-side-compose', title: 'New thread', 'aria-label': 'New thread',
+  }, svgIcon('edit', 16))
+  compose.addEventListener('click', () => {
+    const ws = state.workspace
+    const projectPath = state.projectFilter && state.flatChannels.find((ch) => ch.path.startsWith('repos/' + state.projectFilter + '/'))?.path
+    const channel = ws.kind === 'channel' || ws.kind === 'thread' ? ws.channel : projectPath || 'general'
+    actions.openModal({ kind: 'new-thread', channel })
+  })
+  aside.appendChild(el('div', { className: 'sb-side-tools' }, search, compose))
 
   const scroll = el('div', { className: 'cb-sidebar-scroll' })
 
-  // 1. Shortcuts (Google Chat + Twist)
   const shortcuts = el('div', { className: 'cb-nav-section' })
-  shortcuts.appendChild(el('div', { className: 'cb-nav-heading', textContent: 'Workspace' }))
 
   const addShortcut = (
     label: string,
@@ -168,6 +102,8 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
       {
         type: 'button',
         className: `cb-nav-item${active ? ' is-active' : ''}`,
+        'aria-current': active ? 'page' : undefined,
+        'data-focus-key': 'nav-' + label,
       },
       svgIcon(icon, 15),
       el('span', { className: 'cb-nav-label', textContent: label }),
@@ -182,30 +118,27 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
     shortcuts.appendChild(item)
   }
 
-  addShortcut('Home', 'home', state.workspace.kind === 'home', 0, 'default', () => actions.navigate({ kind: 'home' }))
+  const waiting = state.inboxCounts.stopped + state.inboxCounts.holding + state.inboxCounts.waiting + state.inboxCounts.new
   addShortcut(
     'Inbox',
-    'at',
-    state.workspace.kind === 'inbox',
-    state.unreadNotificationCount,
-    state.urgentNotificationCount > 0 ? 'urgent' : 'default',
-    () => actions.navigate({ kind: 'inbox' }),
+    'forum',
+    state.inboxList === 'inbox' && state.projectFilter === null,
+    waiting,
+    state.inboxCounts.stopped > 0 ? 'urgent' : 'default',
+    () => actions.setProjectFilter(null),
   )
-  addShortcut('Saved posts', 'pin', state.workspace.kind === 'pinned', state.allPins.length, 'default', () =>
-    actions.navigate({ kind: 'pinned' }),
+  addShortcut('Drafts', 'edit', state.inboxList === 'drafts', Object.keys(state.drafts).length, 'default', () =>
+    actions.navigate({ kind: 'drafts' }),
   )
   const decisionsBadge = needsYouCount(state)
   addShortcut('Decisions', 'scale', state.workspace.kind === 'decisions', decisionsBadge, 'urgent', () =>
     actions.navigate({ kind: 'decisions' }),
   )
-  addShortcut(
-    'Feedback',
-    'bug',
-    state.workspace.kind === 'channel' && state.workspace.channel === 'meta/feedback',
-    openFeedbackCount(state),
-    'default',
-    () => actions.openChannel('meta/feedback', 'forum'),
+  addShortcut('Saved posts', 'pin', state.workspace.kind === 'pinned', state.allPins.length, 'default', () =>
+    actions.navigate({ kind: 'pinned' }),
   )
+  addShortcut('Overview', 'home', state.workspace.kind === 'home', 0, 'default', () => actions.navigate({ kind: 'home' }))
+  scroll.appendChild(shortcuts)
 
   // 2. Direct Messages (Google Chat + Twist)
   const dmSection = el('div', { className: 'cb-nav-section' })
@@ -242,8 +175,9 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
           type: 'button',
           className: `cb-nav-item${isActive ? ' is-active' : ''}`,
         },
-        el('span', { className: `cb-dot cb-dot-${status}`, title: status }),
+        agentLogo(peer, { size: 18, label: peer }),
         el('span', { className: 'cb-nav-label', textContent: peer }),
+        el('span', { className: 'cb-dot cb-dot-' + status, title: status }),
         (dm.unreadCount ?? 0) > 0
           ? el('span', { className: 'cb-badge', textContent: String(dm.unreadCount) })
           : null,
@@ -253,9 +187,35 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
     }
   }
 
-  // 3. Collapsible Spaces / Categories & Sub-Channels Tree (Discord + Twist)
-  const sections = groupChannelsByCategory(state.flatChannels, state.activeSpace)
-  for (const sec of sections) {
+  const sections = groupChannelsByCategory(state.flatChannels, 'global')
+  const projects = sections.filter((section) => section.key.startsWith('repos/'))
+  if (projects.length) {
+    const projectGroup = el('div', { className: 'cb-nav-section' }, el('div', { className: 'cb-nav-heading' }, 'Projects'))
+    for (const project of projects) {
+      const slug = project.key.slice('repos/'.length)
+      const info = state.inboxProjects.find((item) => item.slug === slug)
+      const active = state.projectFilter === slug && state.inboxList === 'inbox'
+      const selectedChannel = (state.workspace.kind === 'channel' || state.workspace.kind === 'thread') &&
+        state.workspace.channel.startsWith(project.key + '/')
+      const count = (info?.waiting ?? 0) + (info?.unread ?? 0)
+      const btn = el('button', {
+        type: 'button', className: 'cb-nav-item sb-project' + (active ? ' is-active' : ''),
+        'aria-expanded': String(active || selectedChannel), 'data-focus-key': 'project-' + slug,
+      }, svgIcon(active || selectedChannel ? 'chevron-down' : 'chevron-right', 13),
+      el('span', { className: 'cb-nav-label' }, info?.name ?? slug),
+      count ? el('span', { className: 'sb-side-count' }, count) : null)
+      btn.addEventListener('click', () => actions.setProjectFilter(active ? null : slug))
+      projectGroup.appendChild(btn)
+      if (active || selectedChannel) {
+        const channels = el('div', { className: 'sb-project-channels' })
+        for (const ch of project.channels) channels.appendChild(renderChannelItem(ch, project.key, state, actions))
+        projectGroup.appendChild(channels)
+      }
+    }
+    scroll.appendChild(projectGroup)
+  }
+
+  for (const sec of sections.filter((section) => !section.key.startsWith('repos/'))) {
     const collapsed = state.collapsedGroups[sec.key] === true
     const secWrap = el('div', { className: 'cb-nav-section' })
     const headRow = el('div', { className: 'cb-nav-heading-row' })
@@ -294,14 +254,10 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
         secWrap.appendChild(renderChannelItem(ch, sec.key, state, actions))
       }
     }
-    if (scroll.childElementCount === 0) {
-      scroll.append(secWrap, shortcuts, dmSection)
-    } else {
-      scroll.appendChild(secWrap)
-    }
+    scroll.appendChild(secWrap)
   }
 
-  if (sections.length === 0) scroll.append(shortcuts, dmSection)
+  scroll.appendChild(dmSection)
 
   // Presence roster
   const onlineSection = el('div', { className: 'cb-nav-section cb-online-roster' })
@@ -322,7 +278,7 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
         className: 'cb-online-item',
         title: `DM ${short}${peer.channel ? ` (in #${peer.channel})` : ''}`,
       },
-      el('span', { className: `cb-dot cb-dot-${peer.status}` }),
+      agentLogo(peer.agent, { harness: peer.harness, size: 21, label: short }),
       el(
         'div',
         { className: 'cb-online-info' },
@@ -334,6 +290,7 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
             })
           : null,
       ),
+      el('span', { className: 'cb-dot cb-dot-' + peer.status, title: peer.status }),
     )
     row.addEventListener('click', () => {
       void actions.openOrCreateDm(short)
@@ -343,11 +300,29 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
   if (onlinePeers.length) scroll.appendChild(onlineSection)
   aside.appendChild(scroll)
 
-  // Signed-in identity and personal presence
+  const link = el('button', { type: 'button', className: 'sb-connect', 'data-focus-key': 'connect-agent' }, 'Connect an agent')
+  const marks = el('span', { className: 'sb-connect-marks' })
+  const brands = new Set()
+  for (const actor of state.actors.filter((a) => a.kind === 'agent')) {
+    const harness = state.presence.find((p) => p.agent === actor.id)?.harness
+    const brand = agentBrandOf(actor.id, harness)
+    if (brands.has(brand) || brands.size >= 4) continue
+    brands.add(brand)
+    marks.appendChild(agentLogo(actor.id, { harness, size: 17 }))
+  }
+  if (marks.childElementCount) link.appendChild(marks)
+  else link.appendChild(svgIcon('plus', 14))
+  link.addEventListener('click', () => actions.openModal({ kind: 'connect' }))
+  const feedback = el('button', { type: 'button', className: 'cb-nav-item' },
+    svgIcon('bug', 15), el('span', { className: 'cb-nav-label' }, 'Feedback'),
+    openFeedbackCount(state) ? el('span', { className: 'sb-side-count' }, openFeedbackCount(state)) : null)
+  feedback.addEventListener('click', () => actions.openChannel('meta/feedback', 'forum'))
+  aside.appendChild(el('div', { className: 'sb-side-foot' }, link, feedback))
+
   const footer = el('div', { className: 'cb-user-card' })
   if (!state.me) return aside
   const myName = state.me.name || state.me.handle
-  const av = el('div', { className: 'cb-avatar cb-avatar-sm', textContent: avatarMonogram(myName) })
+  const av = agentLogo(state.me.actor, { label: myName, size: 27 })
   footer.appendChild(av)
 
   const info = el('div', { className: 'cb-user-card-info' })
@@ -375,6 +350,10 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
   }, svgIcon('refresh', 14))
   refresh.addEventListener('click', () => { void actions.refreshAll() })
   footer.appendChild(refresh)
+  const theme = el('button', { type: 'button', className: 'cb-icon-btn', 'aria-label': 'Toggle theme', title: 'Toggle theme' },
+    svgIcon(state.theme === 'dark' ? 'sun' : 'moon', 15))
+  theme.addEventListener('click', () => actions.toggleTheme())
+  footer.appendChild(theme)
   aside.appendChild(footer)
 
   return aside

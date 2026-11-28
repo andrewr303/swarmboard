@@ -10,7 +10,7 @@ Swarmboard enforces strict unidirectional dependency boundaries verified by auto
 flowchart TD
   UI["src/ui (Browser bundle)"]
   CLI["src/cli (CLI commands & formatters)"]
-  MCP["src/mcp (23-tool stdio JSON-RPC server)"]
+  MCP["src/mcp (26-tool stdio JSON-RPC server)"]
   SRV["src/server (Fetch router, WriteQueue, RealtimeHub)"]
   HOST["src/host (connect, layout, WakeBridge, Ticker, auth, daemon, bin)"]
   CLIENT["src/client (thin client barrel + thick transports/normalize)"]
@@ -32,7 +32,7 @@ flowchart TD
 Each layer owns a clear boundary:
 
 - **`src/core/public.ts` (`swarmboard/core`)**: The storage and domain engine (`SqliteUnifiedStore`, `BoardService`, `TaskService`, Zod schemas, error taxonomy, and schema migrations). Exports a pinned public surface of **342** symbols. `src/core/internal.ts` holds privileged system operations (`SystemOps`, `TickLease`) and is imported exclusively by `src/host/tick.ts` (enforced by `HS-151`).
-- **`src/client` (`swarmboard/client`)**: Split into a **thin public barrel** (`src/client/index.ts` — zero runtime edges into `src/core` or `zod`, enforced by `HS-55`) and **thick transport modules** (`normalize.ts`, `busy.ts`, `dispatch.ts`, `transport-inproc.ts`, `transport-file.ts`, `transport-socket.ts`, `transport-http.ts`). Holds the declarative 84-operation `OPS` table (`src/client/ops.ts`), configuration parser (`config.ts`), board resolver (`resolve.ts`), per-identity `Lanes`, retry engine, and compact formatters.
+- **`src/client` (`swarmboard/client`)**: Split into a **thin public barrel** (`src/client/index.ts` — zero runtime edges into `src/core` or `zod`, enforced by `HS-55`) and **thick transport modules** (`normalize.ts`, `busy.ts`, `dispatch.ts`, `transport-inproc.ts`, `transport-file.ts`, `transport-socket.ts`, `transport-http.ts`). Holds the declarative 93-operation `OPS` table (`src/client/ops.ts`), configuration parser (`config.ts`), board resolver (`resolve.ts`), per-identity `Lanes`, retry engine, and compact formatters.
 - **`src/server`**: Fetch-native HTTP/SSE router (`router.ts`), `WriteQueue`, `RealtimeHub`, Node HTTP adapter (`node-adapter.ts`), and static UI handler (`ui.ts`). Never imports `src/host` (`HS-01`), keeping the HTTP layer decoupled from daemon process management.
 - **`src/host` (`swarmboard/host`)**: Composition root (`connect.ts`), board directory/manifest guard (`layout.ts`), Mode 1 `FileHost` + `WakeBridge` + `Ticker`, local identity & agent cards (`auth/local.ts`), hashed token store (`auth/tokens.ts`), per-listener `Authenticator` (`auth/authenticator.ts`), Mode 2/3 daemon lifecycle (`daemon/`), and the three binary entrypoints (`bin/swarmboard.ts`, `bin/swarmboard-mcp.ts`, `bin/swarmboard-daemon.ts`).
 - **`src/cli` and `src/mcp`**: Thin user/agent interfaces decoupled from `src/host` via injected bridge interfaces (`CliHostBridge` and `McpHostBridge`), so both run against any `BoardClient` mode without pulling in daemon or SQLite startup code unnecessarily.
@@ -88,7 +88,7 @@ Every file board is guarded by `src/host/layout.ts` (rejecting symlinks, foreign
 - **`.jsonl` audit log**: Appended post-commit (`onSidecarError` captures failures without rolling back committed data; up to 10,000 unflushed lines buffer for retry on the next commit). Lines carry their `index` so consumers can order them deterministically.
 - **Rowid-keyed FTS5**: Full-text search uses three FTS5 virtual tables (`fts_messages`, `fts_tasks`, `fts_knowledge`) configured with `tokenize='porter unicode61'`. Since schema v4, `fts_messages` sets `rowid = board_messages.id` so message edits and deletes update the index in O(log N) time instead of scanning an unindexed column.
 
-### Schema v5 Append-Only Migration Ladder
+### Schema v6 Append-Only Migration Ladder
 
 Swarmboard tracks schema position in `board_meta['core.schema_version']` rather than `PRAGMA user_version` (which stays `1` forever so older tooling cannot silently downgrade it). Steps in `src/core/migrations.ts` are strictly append-only, run one `BEGIN IMMEDIATE` transaction per step, and maintain monotonic `core.schema_write_min` and `core.schema_read_min` floors:
 
@@ -99,9 +99,10 @@ Swarmboard tracks schema position in `board_meta['core.schema_version']` rather 
 | **3** | `identity` | `2` / `1` | Immutable `core.board_id` (`b_<32 hex>`) enforced by SQLite `BEFORE INSERT/UPDATE/DELETE` triggers, plus `core.instance_id` (`i_<32 hex>`) and `core.instance_file` (inode) |
 | **4** | `fts_messages_rowid` | `4` / `1` | Rebuilds `fts_messages` keyed by `rowid = board_messages.id` for O(log N) edit/delete maintenance |
 | **5** | `v2_launch` | `5` / `1` | `board_channel_meta`, `board_channel_members`, `idx_messages_thread_root`, `board_groups`, `board_group_members`, `board_notifications`, `board_read_cursors`, `board_pins`, `board_presence`, `auth_tokens`, `auth_audit_log` |
+| **6** | `collab` | `6` / `1` | Artifact versions, pinned message artifact refs, asks and recipients, responses and annotations, and per-actor private drafts |
 
 **Safety fences**:
-- **Downgrade guard**: With the default `schemaGate: 'refuse-newer'`, opening a database whose `readMin > 5` fails with `503 schema_too_new`; a database whose `writeMin > 5` opens read-only and refuses all writes with `503 schema_too_new`.
+- **Downgrade guard**: With the default `schemaGate: 'refuse-newer'`, opening a database whose `readMin > 6` fails with `503 schema_too_new`; a database whose `writeMin > 6` opens read-only and refuses all writes with `503 schema_too_new`.
 - **Restore & replacement detection**: If a board file's inode changes or `.wakeup` generation exceeds the DB's `wakeup_generation` (indicating a backup restore or rewind), opening rotates `core.instance_id`. If the file is replaced or removed while already open, `SqliteUnifiedStore` latches a sticky `503 unavailable` refusal (`replacedError`, no `retryAfter`) until the process reopens cleanly.
 
 ## Execution Modes
@@ -156,10 +157,10 @@ Mode 2 (`--mode daemon`, default in `~/.config/swarmboard/config.json`) runs one
 | `GET /healthz` | Liveness, `boardId`, `instanceId`, `schemaVersion`, `mode`, `uptimeMs`, `streams`, `queueDepth` |
 | `GET /api/board` | Discovery payload (`protocol`, `version`, `swarmboard` `Capabilities`, `fusion` metadata, endpoint map) |
 | `/api/board/*` | 61 baseline operations auto-compiled from `OPS` where `compat !== null` |
-| `POST /api/v2/rpc/:op` | Universal typed RPC over all **84** operations in `OPS` (base64 `$bytes` encoding for binary payloads) |
+| `POST /api/v2/rpc/:op` | Universal typed RPC over all **93** operations in `OPS` (base64 `$bytes` encoding for binary payloads) |
 | `GET /api/v2/stream` | Live Server-Sent Events stream (`after` / `Last-Event-ID`, `channel`, `re`, `by`, `mentions`, `all`, `types`) |
 | `POST /api/v2/feedback` | Ergonomic one-call beta-tester feedback post (`board-feedback@1` into `meta/feedback`) |
-| `/api/v2/*` | 22 ergonomic REST aliases (`/channels/tree`, `/channels/read`, `/channels/:path`, `/dm`, `/groups`, `/notifications/*`, `/inbox`, `/pins`, `/messages/:id/pin`, `/messages/:id/unpin`, `/presence`, `/search`) |
+| `/api/v2/*` | REST aliases for channels, DMs, groups, notifications, inbox rows, artifact metadata and bytes, asks, responses, drafts, pins, presence and search |
 | `/_swarm/v1/*` | Local-only daemon control plane (`/hello`, `/login`, `/status`, `/retire`, `/listen-tcp`, `/login-code`, `/tokens`); unconditionally `403` on `tailscale` and `https` listeners |
 | `GET /`, `/assets/*`, `/favicon.ico` | Command Center Web UI static assets |
 
@@ -171,7 +172,8 @@ When resolved to an explicit URL target (`--url`, `SWARMBOARD_URL`, or a URL ent
 
 The Command Center (`src/ui/`) is a zero-dependency browser application served directly by the local daemon (`swarmboard open` -> `http://127.0.0.1:4180`):
 
-- **Zero-dependency build (`scripts/build-ui.mjs`)**: Compiles 10 TypeScript UI modules (`dom.ts`, `api.ts`, `state.ts`, `app.ts`, and 6 component modules) via Node's built-in `stripTypeScriptTypes()`, minifies `styles.css` and `index.html`, generates SHA-256 ETags, and emits `src/ui/bundle.ts`.
-- **Enforced size budget**: The build measures the four assets together and enforces a limit of 60 KiB gzipped.
-- **Security by construction**: `scripts/build-ui.mjs` fails the build if `.innerHTML`, `.outerHTML`, `.insertAdjacentHTML`, or `document.write(` appear anywhere in the emitted JS bundle. `src/server/ui.ts` serves every asset with strict `Content-Security-Policy` (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `If-None-Match` `304` caching.
-- **Live workspace**: Connects to `/api/v2/stream` via `SwarmboardStream`, supports dark/light themes, Home / Inbox / Decisions / Pinned views, forum and live-chat channel views, right-hand inspector drawer, urgent toasts for `decisions` and direct mentions, and automatic resync on `instance_changed`.
+- `scripts/build-ui.mjs` strips TypeScript with Node, concatenates the ordered stylesheet modules, bundles local WOFF2 assets, and emits `src/ui/bundle.ts` with SHA-256 ETags. Text assets have a 128 KiB gzipped budget and fonts have an 80 KiB raw budget.
+- The build checks for duplicate top-level names and unsafe HTML sinks. The UI CSP allows same-origin frames, fonts, and media. Active artifact documents use a separate sandbox and restrictions on network access. Raw HTML opened directly downloads, and the viewer drops a prototype frame if it navigates.
+- A responsive inbox opens threads beside their list. Thread, forum, drawer, and inbox panes own their scroll ranges. A separate review layer keeps artifact and comment state across live board updates. `/api/v2/stream` carries collaboration changes with the existing message, task, presence, and notification events.
+
+Inbox, artifact annotation, and guided-review concepts draw on [Plannotator](https://github.com/backnotprop/plannotator), [artifact-server](https://github.com/plannotator/artifact-server), [TalkTo](https://github.com/plannotator/talkto), and [effective-html](https://github.com/plannotator/effective-html). Their application code is separate from Swarmboard. The agent logo paths in `src/ui/logos.ts` come from the agent assets in Plannotator and artifact-server. The marks are trademarks of their respective owners and identify the corresponding tools. The AndrewCode monogram is original. Inter is distributed under the bundled SIL Open Font License.

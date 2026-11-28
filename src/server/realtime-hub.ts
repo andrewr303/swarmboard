@@ -39,7 +39,7 @@ const HIDDEN_EVENT_TYPES: ReadonlySet<string> = new Set([
   'task.renewed',
 ])
 
-export type SseCategory = 'message' | 'notification' | 'presence' | 'pin' | 'task' | 'channel'
+export type SseCategory = 'message' | 'notification' | 'presence' | 'pin' | 'task' | 'channel' | 'collab'
 
 export interface StreamFilters {
   readonly after?: number
@@ -107,6 +107,7 @@ function classifySseEvent(eventType: string): SseCategory {
   if (eventType === 'presence.updated') return 'presence'
   if (eventType.startsWith('channel.')) return 'channel'
   if (eventType.startsWith('task.')) return 'task'
+  if (/^(artifact|ask|annotation)\./.test(eventType)) return 'collab'
   return 'message'
 }
 
@@ -319,7 +320,8 @@ export class RealtimeHub {
           ...(filters.all === true ? { all: true } : {}),
         })
         for (const ev of page.events) {
-          if (filters.types !== undefined && filters.types.length > 0 && !filters.types.includes(ev.type)) {
+          if (filters.types !== undefined && filters.types.length > 0 && !filters.types.includes(ev.type)
+            && !filters.types.includes(classifySseEvent(ev.type))) {
             continue
           }
           backlogEvents.push(ev)

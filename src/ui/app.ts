@@ -2,8 +2,10 @@
 import type { UiActions } from './actions.ts'
 import { ApiError, SwarmboardApi, SwarmboardStream } from './api.ts'
 import { renderRightDrawer } from './components/drawer.ts'
+import { cpBodyHasContent, cpDraftCounts, cpDraftsInThread, cpRenderDraftsView } from './components/composer.ts'
 import { renderForumIndex } from './components/forum.ts'
-import { renderSidebar, renderSpaceRail } from './components/sidebar.ts'
+import { renderCollabInbox } from './components/inbox.ts'
+import { renderSidebar } from './components/sidebar.ts'
 import { renderLiveChatFeed, renderThreadView } from './components/thread.ts'
 import { renderTopbar } from './components/topbar.ts'
 import {
@@ -15,6 +17,8 @@ import {
   renderToasts,
 } from './components/views.ts'
 import { clearEl, el, formatCanonicalMentionsText } from './dom.ts'
+import { rvMount, rvRefresh, rvSync, rvUnmount } from './review/viewer.ts'
+import { formatRoute, parseRoute, type UiRoute } from './router.ts'
 import {
   buildActorLabelMap,
   createInitialState,
@@ -31,6 +35,8 @@ import type {
   PinScope,
   PresenceStatus,
   UiBoardEventView,
+  UiDraftBody,
+  UiDraftTarget,
   UiMessageView,
   UiNotificationView,
 } from './types.ts'
@@ -41,7 +47,18 @@ export function mountCommandCenter(root: HTMLElement): () => void {
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
   let presenceTimer: ReturnType<typeof setInterval> | null = null
   let disposed = false
-  let chooseLandingChannel = true
+  let refreshSeq = 0
+  let draftEpoch = 0
+  let lastLocation = ''
+  let acknowledgedWorkspace: ActiveWorkspace | null = null
+  const draftTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const draftWrites = new Map<string, Promise<void>>()
+  const dirtyDrafts = new Set<string>()
+  const finishingDrafts = new Set<string>()
+  const responseIds = new Map<string, string>()
+  let uploading = 0
+  let posting = false
+  let lastPost: { body: string; id: string } | null = null
 
   document.documentElement.setAttribute('data-theme', state.theme)
 
@@ -96,9 +113,8 @@ export function mountCommandCenter(root: HTMLElement): () => void {
   }
 
   const onBoardEvent = (category: string, ev: UiBoardEventView): void => {
-    if (category === 'presence' || category === 'channel' || category === 'pin' || category === 'task' || category === 'message') {
-      scheduleRefresh()
-    }
+    scheduleRefresh()
+    if (category === 'collab' && ev.payload.artifact === state.review?.artifactId) rvRefresh()
     if (ev.type === 'message.posted') {
       const ch = typeof ev.payload.channel === 'string' ? ev.payload.channel : ''
       if (ch === 'decisions' || ch.endsWith('/decisions')) {
@@ -165,13 +181,23 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       if (state.workspace !== ws) return
       state.activeThread = tv
       state.channelPins = pinsRes
+      if (acknowledgedWorkspace !== ws) {
+        acknowledgedWorkspace = ws
+        void api.ackThreadNotifications(ws.channel, ws.threadId).then(scheduleRefresh, (err) => {
+          if (acknowledgedWorkspace === ws) acknowledgedWorkspace = null
+          handleErr(err, 'Mark thread read')
+        })
+      }
     }
   }
 
   const refreshWorkspaceData = async (): Promise<void> => {
     if (!state.authenticated || disposed) return
+    const seq = ++refreshSeq
+    const epoch = draftEpoch
+    const project = state.projectFilter
     try {
-      const [tree, inbox, notifs, pins, groups, presence, tasks, decisions, feedback] = await Promise.all([
+      const [tree, inbox, notifs, pins, groups, presence, tasks, decisions, feedback, rows, drafts, recorded] = await Promise.all([
         api.channelTree(true).catch(() => ({ tree: [], cursor: '0' })),
         api.agentInbox().catch(() => null),
         api.listNotifications(false, 100).catch(() => ({ notifications: [], cursor: '0', unread: 0, urgent: 0 })),
@@ -181,15 +207,14 @@ export function mountCommandCenter(root: HTMLElement): () => void {
         api.listTasks({ state: 'all', limit: 200 }).catch(() => ({ tasks: [], cursor: '0' })),
         api.listThreads({ channel: 'decisions', order: 'forum', limit: 50 }).catch(() => ({ threads: [], cursor: '0' })),
         api.listThreads({ channel: 'meta/feedback', order: 'forum', limit: 100 }).catch(() => ({ threads: [], cursor: '0' })),
+        api.inboxRows({ project }).catch(() => null),
+        api.drafts().catch(() => null),
+        api.asks('decisions').catch(() => null),
       ])
 
+      if (seq !== refreshSeq || disposed || !state.authenticated) return
       state.channelTree = tree.tree
       state.flatChannels = flattenChannelTree(tree.tree)
-      if (chooseLandingChannel && state.flatChannels.length > 0) {
-        chooseLandingChannel = false
-        const general = state.flatChannels.find(c => c.path === 'general' && !c.archived && c.kind === 'chat')
-        if (general) state.workspace = { kind: 'channel', channel: general.path, mode: 'chat' }
-      }
       state.inbox = inbox
       state.notifications = notifs.notifications
       state.unreadNotificationCount = notifs.unread
@@ -200,13 +225,34 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       state.tasks = tasks.tasks
       state.decisionsThreads = decisions.threads
       state.feedbackThreads = feedback.threads
+      if (state.projectFilter === project) {
+        state.inboxError = rows === null
+        if (rows) {
+          state.inboxRows = rows.rows
+          if (project === null) {
+            state.inboxCounts = rows.counts
+            state.inboxProjects = rows.projects
+          }
+        }
+      }
+      if (recorded) state.decisions = recorded.asks
+      if (drafts && epoch === draftEpoch) {
+        const next = Object.fromEntries(drafts.drafts.map((draft) => [draft.re, draft]))
+        for (const re of dirtyDrafts) {
+          if (state.drafts[re]) next[re] = state.drafts[re]
+          else delete next[re]
+        }
+        state.drafts = next
+      }
 
       await loadWorkspaceView()
     } catch (err) {
       handleErr(err, 'Sync failed')
     } finally {
-      state.loading = false
-      render()
+      if (seq === refreshSeq) {
+        state.loading = false
+        render()
+      }
     }
   }
 
@@ -247,6 +293,151 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     }
   }
 
+  const workspaceRoute = (): UiRoute => {
+    const ws = state.workspace
+    if (ws.kind === 'thread') {
+      return { kind: state.inboxList ?? 'channel', channel: ws.channel, root: ws.threadId }
+    }
+    if (ws.kind === 'home') return { kind: 'overview' }
+    return ws
+  }
+
+  const setRoute = (route: UiRoute, replace = false, reviewContext?: { back: string; target: UiDraftTarget | null }): void => {
+    const hash = formatRoute(route)
+    if (location.hash === hash && !replace) return
+    const write = replace ? window.history.replaceState.bind(window.history) : window.history.pushState.bind(window.history)
+    write(reviewContext ? { swarmboardReview: reviewContext } : null, '', hash)
+    lastLocation = hash
+  }
+
+  const showWorkspace = (ws: ActiveWorkspace, list: UiState['inboxList'], load = true): void => {
+    state.channelMessages = []
+    state.channelThreads = []
+    state.activeThread = null
+    state.workspace = ws
+    state.inboxList = list
+    state.inboxThread = list && ws.kind === 'thread' ? { channel: ws.channel, root: ws.threadId } : null
+    state.review = null
+    state.mobileSidebarOpen = false
+    state.editingMessageId = null
+    state.reactPickerMessageId = null
+    state.threadFilter = ''
+    state.composerQuote = null
+    render()
+    if (load) {
+      void loadWorkspaceView().then(() => render()).catch((err) => handleErr(err, 'Load failed'))
+    }
+  }
+
+  const showRoute = (route: Exclude<UiRoute, { kind: 'artifact' }>, load: boolean): void => {
+    if (route.kind === 'channel' || route.kind === 'inbox' || route.kind === 'drafts') {
+      const list = route.kind === 'channel' ? null : route.kind
+      if (route.channel && route.root) {
+        showWorkspace({ kind: 'thread', channel: route.channel, threadId: route.root }, list, load)
+      } else if (route.kind === 'channel') {
+        const mode = route.mode ?? (route.channel.startsWith('dm/') || state.flatChannels.find((ch) => ch.path === route.channel)?.kind === 'chat' ? 'chat' : 'forum')
+        showWorkspace({ kind: 'channel', channel: route.channel, mode }, null, load)
+      } else {
+        showWorkspace({ kind: route.kind }, list, load)
+      }
+    } else {
+      showWorkspace({ kind: route.kind === 'overview' ? 'home' : route.kind }, null, load)
+    }
+  }
+
+  const openRoute = (load: boolean): void => {
+    lastLocation = location.hash
+    const route = parseRoute(lastLocation)
+    if (route.kind !== 'artifact') {
+      showRoute(route, load)
+      return
+    }
+    const context = window.history.state?.swarmboardReview as { back: string; target: UiDraftTarget | null } | undefined
+    const base = parseRoute(context?.back ?? '')
+    showRoute(base.kind === 'artifact' ? { kind: 'inbox' } : base, load)
+    state.review = {
+      artifactId: route.artifactId, version: route.version ?? null, mode: context?.target ? 'beside' : 'full',
+      view: 'rendered', commentMode: false, target: context?.target ?? null, focusAnnotation: null,
+    }
+    render()
+  }
+
+  const clearDraftTimer = (re: string): void => {
+    const timer = draftTimers.get(re)
+    if (timer !== undefined) clearTimeout(timer)
+    draftTimers.delete(re)
+  }
+
+  const stageDraft = (target: UiDraftTarget, change: (body: UiDraftBody) => UiDraftBody): void => {
+    if (finishingDrafts.has(target.re)) return
+    const { re } = target
+    const body = change(state.drafts[re]?.body ?? {})
+    const { picks, annotations, words } = cpDraftCounts(body)
+    draftEpoch += 1
+    dirtyDrafts.add(re)
+    responseIds.delete(re)
+    if (cpBodyHasContent(body)) {
+      state.drafts[re] = { ...target, body, counts: { picks, annotations, words }, updatedAt: new Date().toISOString() }
+    } else {
+      delete state.drafts[re]
+    }
+    clearDraftTimer(re)
+    draftTimers.set(re, setTimeout(() => {
+      draftTimers.delete(re)
+      const preceding = draftWrites.get(re) ?? Promise.resolve()
+      const saved = preceding.then(async () => {
+        const result = await api.saveDraft(re, body)
+        if (!finishingDrafts.has(re) && !draftTimers.has(re) && draftWrites.get(re) === saved) {
+          if (result.draft) state.drafts[re] = result.draft
+          else delete state.drafts[re]
+          dirtyDrafts.delete(re)
+          draftEpoch += 1
+          scheduleRefresh()
+        }
+      }).catch((err) => handleErr(err, 'Save draft'))
+      draftWrites.set(re, saved)
+      void saved.then(() => {
+        if (draftWrites.get(re) === saved) draftWrites.delete(re)
+      })
+    }, 600))
+    render()
+  }
+
+  const finishDraft = async (re: string, send: boolean): Promise<boolean> => {
+    const draft = state.drafts[re]
+    if (!draft || finishingDrafts.has(re)) return false
+    clearDraftTimer(re)
+    finishingDrafts.add(re)
+    dirtyDrafts.add(re)
+    draftEpoch += 1
+    try {
+      await draftWrites.get(re)
+      if (send) {
+        const id = responseIds.get(re) ?? crypto.randomUUID()
+        responseIds.set(re, id)
+        const result = await api.respond(re, { ...draft.body, id })
+        if (!result.sent) throw new Error('The response could not be sent.')
+        if (result.warning) pushToast(result.warning, 'info')
+        rvRefresh()
+      } else {
+        await api.saveDraft(re, {})
+      }
+      delete state.drafts[re]
+      dirtyDrafts.delete(re)
+      responseIds.delete(re)
+      draftEpoch += 1
+      await refreshWorkspaceData()
+      return true
+    } catch (err) {
+      handleErr(err, send ? 'Send response' : 'Discard draft')
+      return false
+    } finally {
+      finishingDrafts.delete(re)
+      draftEpoch += 1
+      render()
+    }
+  }
+
   const actions: UiActions = {
     setSpace(spaceId: string) {
       state.activeSpace = spaceId
@@ -254,19 +445,8 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     },
 
     navigate(ws: ActiveWorkspace) {
-      chooseLandingChannel = false
-      state.channelMessages = []
-      state.channelThreads = []
-      state.activeThread = null
-      state.workspace = ws
-      state.mobileSidebarOpen = false
-      state.editingMessageId = null
-      state.reactPickerMessageId = null
-      if (ws.kind !== 'thread') {
-        state.threadFilter = ''
-      }
-      render()
-      void loadWorkspaceView().then(() => render()).catch((err) => handleErr(err, 'Load failed'))
+      showWorkspace(ws, ws.kind === 'inbox' || ws.kind === 'drafts' ? ws.kind : null)
+      setRoute(workspaceRoute())
     },
 
     openChannel(channel: string, mode?: 'forum' | 'chat') {
@@ -278,9 +458,28 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     },
 
     openThread(channel: string, threadId: string) {
-      state.threadFilter = ''
-      state.composerQuote = null
       actions.navigate({ kind: 'thread', channel, threadId })
+    },
+
+    openInboxThread(channel, root) {
+      showWorkspace({ kind: 'thread', channel, threadId: root }, state.inboxList ?? 'inbox')
+      setRoute(workspaceRoute())
+    },
+
+    setProjectFilter(slug) {
+      if (state.projectFilter !== slug) {
+        state.inboxRows = []
+        state.inboxError = false
+        state.loading = true
+      }
+      state.projectFilter = slug
+      actions.navigate({ kind: 'inbox' })
+      void refreshWorkspaceData()
+    },
+
+    toggleInboxSection(section) {
+      state.collapsedSections[section] = !state.collapsedSections[section]
+      render()
     },
 
     toggleTheme() {
@@ -317,6 +516,10 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     },
 
     openModal(modal: ModalState) {
+      if (state.modal !== modal && (state.modal?.kind === 'new-thread' || modal?.kind === 'new-thread')) {
+        state.pendingArtifacts = []
+        lastPost = null
+      }
       state.modal = modal
       render()
     },
@@ -397,28 +600,196 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       render()
     },
 
-    async postNewThread(input: {
-      readonly channel: string
-      readonly title: string
-      readonly body: string
-      readonly tags: readonly string[]
-      readonly labels?: Readonly<Record<string, string>>
-    }) {
+    async postNewThread(input) {
+      if (posting) return
+      if (uploading > 0) {
+        pushToast('Files are still uploading', 'info')
+        return
+      }
+      const modal = state.modal
+      posting = true
       try {
-        const tagLine = input.tags.length > 0 ? `\n\n${input.tags.join(' ')}` : ''
-        const text = input.body ? `${input.title}\n\n${input.body}${tagLine}` : `${input.title}${tagLine}`
-        const res = await api.postMessage({
-          channel: input.channel,
-          text,
-          ...(input.labels ? { labels: input.labels } : {}),
-        })
-        state.modal = null
-        pushToast(`Posted thread #${res.message.id}`, 'success')
+        const text = [input.title, input.body, input.tags.join(' ')].filter(Boolean).join('\n\n')
+        const to = input.to ?? []
+        const artifacts = state.pendingArtifacts.map(({ id, version }) => ({ artifact: id, version }))
+        const kind = input.kind === 'question' || input.kind === 'brainstorm' ? input.kind : 'fyi'
+        const payload = kind !== 'fyi' || to.length || artifacts.length
+          ? {
+              channel: input.channel, text, to, artifacts, kind,
+              ...(kind === 'question' ? { questions: [{ prompt: input.title, ...(input.options?.length ? { options: input.options } : {}) }] } : {}),
+            }
+          : { channel: input.channel, text, ...(input.labels ? { labels: input.labels } : {}) }
+        const body = JSON.stringify(payload)
+        const id = lastPost?.body === body ? lastPost.id : crypto.randomUUID()
+        lastPost = { body, id }
+        const res = 'kind' in payload ? await api.postAsk({ ...payload, id }) : await api.postMessage({ ...payload, id })
+        if (state.modal === modal) actions.openModal(null)
+        pushToast('Posted thread #' + res.message.id, 'success')
         await refreshWorkspaceData()
-        actions.openThread(input.channel, res.message.id)
+        if (state.modal === null) {
+          if (state.inboxList) actions.openInboxThread(input.channel, res.message.id)
+          else actions.openThread(input.channel, res.message.id)
+        }
       } catch (err) {
         handleErr(err, 'Post thread')
+      } finally {
+        posting = false
       }
+    },
+
+    setDraftText(target, text) {
+      stageDraft(target, (body) => ({ ...body, text }))
+    },
+
+    setDraftAnswer(target, answer) {
+      stageDraft(target, (body) => ({
+        ...body,
+        answers: [...(body.answers ?? []).filter((item) => item.question !== answer.question), answer],
+      }))
+    },
+
+    clearDraftAnswer(target, questionKey) {
+      stageDraft(target, (body) => ({ ...body, answers: body.answers?.filter((item) => item.question !== questionKey) }))
+    },
+
+    addDraftAnnotation(target, annotation) {
+      if ((state.drafts[target.re]?.body.annotations?.length ?? 0) >= 100) {
+        pushToast('Send the current 100 annotations before adding more', 'warn')
+        return
+      }
+      stageDraft(target, (body) => ({ ...body, annotations: [...(body.annotations ?? []), annotation] }))
+    },
+
+    updateDraftAnnotation(target, index, value) {
+      stageDraft(target, (body) => ({
+        ...body, annotations: body.annotations?.map((annotation, i) => i === index ? { ...annotation, body: value } : annotation),
+      }))
+    },
+
+    removeDraftAnnotation(target, index) {
+      stageDraft(target, (body) => ({ ...body, annotations: body.annotations?.filter((_, i) => i !== index) }))
+    },
+
+    setDraftVerdict(target, verdict) {
+      stageDraft(target, (body) => ({ ...body, verdict: verdict ?? undefined }))
+    },
+
+    async sendDraft(re) {
+      await finishDraft(re, true)
+    },
+
+    async sendThreadDrafts(rootId) {
+      for (const draft of cpDraftsInThread(state, rootId)) {
+        if (!await finishDraft(draft.re, true)) throw new Error('A draft is still open')
+      }
+    },
+
+    async discardDraft(re) {
+      await finishDraft(re, false)
+    },
+
+    attachToDraft(target, artifact) {
+      const current = state.drafts[target.re]?.body.artifacts ?? []
+      if (current.length >= 5 && !current.some((entry) => entry.artifact === artifact.artifact)) {
+        pushToast('A response can carry up to five artifacts', 'warn')
+        return
+      }
+      stageDraft(target, (body) => ({
+        ...body, artifacts: [...(body.artifacts ?? []).filter((entry) => entry.artifact !== artifact.artifact), artifact],
+      }))
+    },
+
+    removeDraftArtifact(target, artifactId) {
+      stageDraft(target, (body) => ({ ...body, artifacts: body.artifacts?.filter((entry) => entry.artifact !== artifactId) }))
+    },
+
+    async withdrawAsk(askId) {
+      try {
+        await api.respond(askId, { withdraw: true })
+        await refreshWorkspaceData()
+      } catch (err) {
+        handleErr(err, 'Withdraw ask')
+      }
+    },
+
+    async declineAsk(askId) {
+      try {
+        if (state.drafts[askId] && !await finishDraft(askId, false)) return
+        await api.respond(askId, { decline: true })
+        await refreshWorkspaceData()
+      } catch (err) {
+        handleErr(err, 'Decline ask')
+      }
+    },
+
+    async resolveAnnotations(re, ids) {
+      try {
+        await api.respond(re, { resolve: ids })
+        rvRefresh()
+        await refreshWorkspaceData()
+      } catch (err) {
+        handleErr(err, 'Resolve annotation')
+      }
+    },
+
+    openArtifact(input) {
+      const target = input.target ?? null
+      const existing = window.history.state?.swarmboardReview as { back: string; target: UiDraftTarget | null } | undefined
+      const back = existing?.back ?? formatRoute(workspaceRoute())
+      state.review = {
+        artifactId: input.artifactId, version: input.version ?? null, mode: input.mode ?? 'beside', view: 'rendered',
+        commentMode: false, target, focusAnnotation: input.focusAnnotation ?? null,
+      }
+      setRoute({ kind: 'artifact', artifactId: input.artifactId, version: input.version ?? undefined }, Boolean(existing), { back, target })
+      render()
+    },
+
+    closeArtifact() {
+      const context = window.history.state?.swarmboardReview
+      state.review = null
+      if (context) window.history.back()
+      else setRoute(workspaceRoute(), true)
+      render()
+    },
+
+    updateReview(patch) {
+      if (!state.review) return
+      state.review = { ...state.review, ...patch }
+      if (patch.version !== undefined) {
+        setRoute({ kind: 'artifact', artifactId: state.review.artifactId, version: state.review.version ?? undefined }, true,
+          window.history.state?.swarmboardReview)
+      }
+      render()
+    },
+
+    async attachFile(file, channel, target) {
+      const modal = state.modal
+      if (!target && modal?.kind !== 'new-thread') return
+      if (!target && state.pendingArtifacts.length + uploading >= 10) {
+        pushToast('A thread can carry up to ten artifacts', 'warn')
+        return
+      }
+      uploading += 1
+      try {
+        const attachment = await api.uploadAttachment(file, file.name, file.type)
+        if (!target && state.modal !== modal) return
+        const { artifact, version } = await api.publishArtifact({ attachment: attachment.id, channel })
+        if (target) {
+          actions.attachToDraft(target, { artifact: artifact.id, version: version.version })
+        } else if (state.modal === modal) {
+          state.pendingArtifacts = [...state.pendingArtifacts, { id: artifact.id, name: artifact.name, kind: artifact.kind, version: version.version }]
+          render()
+        }
+      } catch (err) {
+        handleErr(err, 'Attach file')
+      } finally {
+        uploading -= 1
+      }
+    },
+
+    removePendingArtifact(id) {
+      state.pendingArtifacts = state.pendingArtifacts.filter((item) => item.id !== id)
+      render()
     },
 
     async sendComposerMessage() {
@@ -809,83 +1180,99 @@ export function mountCommandCenter(root: HTMLElement): () => void {
   }
 
   const renderCenterWorkspace = (): HTMLElement => {
-    const main = el('main', { className: 'cb-main' })
+    const main = el('main', { id: 'board-main', className: 'sb-main' + (state.inboxThread ? ' has-thread' : '') })
     const ws = state.workspace
+    if (state.inboxList === 'inbox') main.appendChild(renderCollabInbox(state, actions))
+    if (state.inboxList === 'drafts') {
+      const list = cpRenderDraftsView(state, actions)
+      list.classList.add('sb-list')
+      const menu = el('button', { type: 'button', className: 'cb-icon-btn cb-mobile-only sb-draft-nav', 'aria-label': 'Toggle navigation' }, '☰')
+      menu.addEventListener('click', () => actions.toggleMobileSidebar())
+      list.prepend(menu)
+      main.appendChild(list)
+    }
+    if (ws.kind === 'inbox' || ws.kind === 'drafts') return main
+
+    const pane = el('section', { className: 'sb-pane' }, renderTopbar(state, actions))
     switch (ws.kind) {
       case 'home':
-        main.appendChild(renderHomeView(state, actions))
-        break
-      case 'inbox':
-        main.appendChild(renderInboxView(state, actions))
+        pane.appendChild(renderHomeView(state, actions))
         break
       case 'pinned':
-        main.appendChild(renderPinnedView(state, actions))
+        pane.appendChild(renderPinnedView(state, actions))
+        break
+      case 'mentions':
+        pane.appendChild(renderInboxView(state, actions))
         break
       case 'decisions':
-        main.appendChild(renderDecisionsView(state, actions))
+        pane.appendChild(renderDecisionsView(state, actions))
         break
       case 'channel':
         if (ws.mode === 'chat' || ws.channel.startsWith('dm/')) {
-          main.appendChild(renderLiveChatFeed(ws.channel, state, actions))
+          pane.appendChild(renderLiveChatFeed(ws.channel, state, actions))
         } else {
-          main.appendChild(renderForumIndex(ws.channel, state, actions))
+          pane.appendChild(renderForumIndex(ws.channel, state, actions))
         }
         break
       case 'thread':
-        main.appendChild(renderThreadView(state, actions))
+        pane.appendChild(renderThreadView(state, actions))
         break
     }
+    main.appendChild(pane)
     return main
   }
 
-  // Split root into 3 independent layers so background SSE updates never clobber open modals or focus!
   clearEl(root)
   const shellRoot = el('div', { className: 'cb-layer-shell' })
+  const reviewRoot = el('div', { id: 'sb-review' })
   const modalRoot = el('div', { className: 'cb-layer-modal' })
   const toastRoot = el('div', { className: 'cb-layer-toasts' })
-  root.appendChild(shellRoot)
-  root.appendChild(modalRoot)
-  root.appendChild(toastRoot)
+  root.append(shellRoot, reviewRoot, modalRoot, toastRoot)
+  rvMount(reviewRoot, { api, actions, getState: () => state })
 
   let lastRenderedModal: ModalState = null
-  let lastRenderedWorkspace: ActiveWorkspace | null = null
+  let lastModalFiles = state.pendingArtifacts
+  let lastScrollRoute = ''
+  const scrollOffsets = new Map<string, { top: number; atBottom: boolean }>()
+  const scrollSelectors = ['.cb-sidebar-scroll', '.sb-list-body', '.sb-cp-vbody', '.cb-forum-scroll',
+    '.cb-posts-stream', '.sb-cp-box', '.cb-drawer-body', '.cb-special-view']
+  const scrollKey = (selector: string, route: string): string => {
+    if (selector === '.cb-sidebar-scroll' || selector === '.cb-drawer-body') return selector
+    if (selector === '.sb-list-body' || selector === '.sb-cp-vbody') return selector + route.split('/t/', 1)[0]
+    return selector + route
+  }
 
   const render = (): void => {
     if (disposed) return
 
     // Preserve active input focus, caret position, and pane scroll offsets across re-renders
     const active = document.activeElement as HTMLElement | null
+    const modalFocused = modalRoot.contains(active)
     const focusKey = active?.getAttribute('data-focus-key') ?? null
     const selStart = active && 'selectionStart' in active ? (active as HTMLInputElement).selectionStart : null
     const selEnd = active && 'selectionEnd' in active ? (active as HTMLInputElement).selectionEnd : null
 
-    const scrollSelectors = ['.cb-sidebar-scroll', '.cb-forum-scroll', '.cb-posts-stream', '.cb-drawer-body']
-    const savedScrolls = new Map<string, { top: number; atBottom: boolean }>()
+    const route = formatRoute(workspaceRoute())
     for (const sel of scrollSelectors) {
-      if (sel === '.cb-posts-stream' && lastRenderedWorkspace !== state.workspace) continue
       const node = shellRoot.querySelector(sel)
-      if (node) {
+      if (node && node.clientHeight > 0 && lastScrollRoute) {
         const atBottom = node.scrollHeight - node.scrollTop - node.clientHeight < 24
-        savedScrolls.set(sel, { top: node.scrollTop, atBottom })
+        const key = scrollKey(sel, lastScrollRoute)
+        scrollOffsets.delete(key)
+        scrollOffsets.set(key, { top: node.scrollTop, atBottom })
       }
     }
+    while (scrollOffsets.size > 40) scrollOffsets.delete(scrollOffsets.keys().next().value!)
 
     clearEl(shellRoot)
+    const visibleReview = state.authenticated && state.me ? state.review : null
+    document.body.dataset.review = visibleReview?.mode ?? ''
     const shell = el('div', {
-      className: `cb-shell${state.drawerOpen ? ' has-drawer' : ''}${state.mobileSidebarOpen ? ' nav-open' : ''}`,
+      className: 'sb-shell' + (state.mobileSidebarOpen ? ' nav-open' : ''),
     })
-    shell.appendChild(renderSpaceRail(state, actions))
     shell.appendChild(renderSidebar(state, actions))
-
-    const rightStage = el('div', { className: 'cb-stage' })
-    rightStage.appendChild(renderTopbar(state, actions))
-
-    const contentRow = el('div', { className: 'cb-content-row' })
-    contentRow.appendChild(renderCenterWorkspace())
-    contentRow.appendChild(renderRightDrawer(state, actions))
-    rightStage.appendChild(contentRow)
-
-    shell.appendChild(rightStage)
+    shell.append(renderCenterWorkspace(), renderRightDrawer(state, actions))
+    if (state.modal || visibleReview?.mode === 'full' || (visibleReview && matchMedia('(max-width: 900px)').matches)) shell.inert = true
     shellRoot.appendChild(shell)
 
     if (state.mobileSidebarOpen) {
@@ -894,29 +1281,35 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       shellRoot.appendChild(scrim)
     }
 
-    // Open a conversation at its newest message. A thread opens at its root.
-    if (state.workspace.kind === 'channel' && !savedScrolls.has('.cb-posts-stream')) {
-      const streamEl = shellRoot.querySelector('.cb-posts-stream')
-      if (streamEl) streamEl.scrollTop = streamEl.scrollHeight
-    }
-    lastRenderedWorkspace = state.workspace
-    // Restore pane scroll offsets
-    for (const [sel, saved] of savedScrolls) {
+    lastScrollRoute = route
+    for (const sel of scrollSelectors) {
+      const saved = scrollOffsets.get(scrollKey(sel, route))
       const node = shellRoot.querySelector(sel)
-      if (node) {
-        if (sel === '.cb-posts-stream' && saved.atBottom) {
-          node.scrollTop = node.scrollHeight
-        } else {
-          node.scrollTop = saved.top
-        }
+      if (!node) continue
+      const stickToLatest = state.workspace.kind === 'channel' && sel === '.cb-posts-stream' && (!saved || saved.atBottom)
+      node.scrollTop = stickToLatest ? node.scrollHeight : saved?.top ?? 0
+    }
+
+    // Modal fields live on the modal instance. Only rebuild when its content changes.
+    if (lastRenderedModal !== state.modal || (state.modal?.kind === 'new-thread' && lastModalFiles !== state.pendingArtifacts)) {
+      const modalScroll = lastRenderedModal === state.modal ? modalRoot.querySelector('.cb-modal')?.scrollTop : undefined
+      lastRenderedModal = state.modal
+      lastModalFiles = state.pendingArtifacts
+      clearEl(modalRoot)
+      const modalEl = renderModal(state.modal, state, actions)
+      if (modalEl) {
+        modalRoot.appendChild(modalEl)
+        const dialog = modalRoot.querySelector('.cb-modal')
+        if (dialog && modalScroll !== undefined) dialog.scrollTop = modalScroll
       }
     }
 
-    // Restore focus & selection when the active input was inside the shell
-    if (focusKey && (state.modal === null || !modalRoot.contains(active))) {
-      const nextEl = shellRoot.querySelector(`[data-focus-key="${focusKey}"]`) as HTMLElement | null
-      if (nextEl) {
-        nextEl.focus()
+    // Focus restoration must not scroll an active pane to the top during a live update.
+    if (focusKey && !active?.isConnected) {
+      const layer = modalFocused ? modalRoot : shellRoot
+      const nextEl = Array.from(layer.querySelectorAll<HTMLElement>('[data-focus-key]')).find((node) => node.dataset.focusKey === focusKey)
+      if (nextEl && nextEl.clientHeight > 0) {
+        nextEl.focus({ preventScroll: true })
         if (selStart !== null && selEnd !== null && 'setSelectionRange' in nextEl) {
           try {
             ;(nextEl as HTMLInputElement).setSelectionRange(selStart, selEnd)
@@ -927,14 +1320,8 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       }
     }
 
-    // Only re-render modal layer when modal state reference actually changes (preserves typed modal forms!)
-    if (lastRenderedModal !== state.modal) {
-      lastRenderedModal = state.modal
-      clearEl(modalRoot)
-      const modalEl = renderModal(state.modal, state, actions)
-      if (modalEl) modalRoot.appendChild(modalEl)
-    }
-
+    reviewRoot.inert = state.modal !== null
+    rvSync(visibleReview === state.review ? state : { ...state, review: null })
     clearEl(toastRoot)
     if (state.toasts.length > 0) toastRoot.appendChild(renderToasts(state, actions))
   }
@@ -955,17 +1342,28 @@ export function mountCommandCenter(root: HTMLElement): () => void {
         actions.toggleReactPicker(null)
       } else if (state.mobileSidebarOpen) {
         actions.toggleMobileSidebar(false)
+      } else if (state.drawerOpen) {
+        actions.toggleDrawer()
       }
     }
   }
   window.addEventListener('keydown', onKeyDown)
+  const onLocation = (): void => {
+    if (location.hash !== lastLocation) openRoute(true)
+  }
+  window.addEventListener('popstate', onLocation)
+  window.addEventListener('hashchange', onLocation)
+  const onViewport = (): void => { if (state.review) render() }
+  window.addEventListener('resize', onViewport)
 
   // Support optional `?code=...` fallback if opened directly with query param
+  if (!location.hash) setRoute({ kind: 'inbox' }, true)
+  openRoute(false)
   try {
     const params = new URLSearchParams(window.location.search)
     const code = params.get('code')
     if (code) {
-      window.history.replaceState({}, '', window.location.pathname)
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash)
       void actions.loginWithCode(code).catch(() => void refreshAll())
     } else {
       void refreshAll()
@@ -983,8 +1381,13 @@ export function mountCommandCenter(root: HTMLElement): () => void {
   return () => {
     disposed = true
     window.removeEventListener('keydown', onKeyDown)
+    window.removeEventListener('popstate', onLocation)
+    window.removeEventListener('hashchange', onLocation)
+    window.removeEventListener('resize', onViewport)
     if (refreshTimer !== null) clearTimeout(refreshTimer)
     if (presenceTimer !== null) clearInterval(presenceTimer)
+    for (const timer of draftTimers.values()) clearTimeout(timer)
+    rvUnmount()
     stream.close()
   }
 }
