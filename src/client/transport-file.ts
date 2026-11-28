@@ -98,6 +98,8 @@ export interface SharedFileTransportOptions {
   readonly busyTimeoutMs?: number
   /** Default 30_000; integer 0..300_000. */
   readonly busyBudgetMs?: number
+  /** Busy-retry backoff (full jitter); defaults DEFAULT_BUSY_RETRY baseMs 5 / capMs 100. Benchmarks and tests. */
+  readonly busyBackoff?: { readonly baseMs?: number; readonly capMs?: number }
   /** Writes one identity may have queued behind the running write; default 64. */
   readonly laneMax?: number
   /** Operational log: one record per call, never inputs, outputs, keys, ids or tokens. */
@@ -313,6 +315,7 @@ export class SharedFileTransport implements BoardTransport {
   readonly #host: FileHost | undefined
   readonly #busyTimeoutMs: number
   readonly #busyBudgetMs: number
+  readonly #busyBackoff: { readonly baseMs?: number; readonly capMs?: number }
   readonly #laneMax: number
   readonly #log: ((record: TransportLogRecord) => void) | undefined
   readonly #testStoreOptions: Pick<SqliteStoreOptions, 'testHooks'> | undefined
@@ -351,6 +354,14 @@ export class SharedFileTransport implements BoardTransport {
     this.#host = options.host
     this.#busyTimeoutMs = checkIntOption('busyTimeoutMs', options.busyTimeoutMs, LONG_LIVED_BUSY_TIMEOUT_MS, 0, MAX_BUSY_TIMEOUT_MS)
     this.#busyBudgetMs = checkIntOption('busyBudgetMs', options.busyBudgetMs, DEFAULT_BUSY_BUDGET_MS, 0, MAX_BUSY_BUDGET_MS)
+    this.#busyBackoff = Object.freeze({
+      ...(options.busyBackoff?.baseMs !== undefined
+        ? { baseMs: checkIntOption('busyBackoff.baseMs', options.busyBackoff.baseMs, 5, 0, 10_000) }
+        : {}),
+      ...(options.busyBackoff?.capMs !== undefined
+        ? { capMs: checkIntOption('busyBackoff.capMs', options.busyBackoff.capMs, 100, 0, 10_000) }
+        : {}),
+    })
     this.#laneMax = checkIntOption('laneMax', options.laneMax, DEFAULT_LANE_MAX, 0, 10_000)
     this.#log = options.log
     this.#testStoreOptions = options.testStoreOptions
@@ -669,7 +680,7 @@ export class SharedFileTransport implements BoardTransport {
           }
         },
         {
-          policy: { budgetMs: this.#busyBudgetMs },
+          policy: { ...this.#busyBackoff, budgetMs: this.#busyBudgetMs },
           signal: openSignal,
         },
       )
@@ -766,7 +777,7 @@ export class SharedFileTransport implements BoardTransport {
                       return once(retryCtx.elapsedMs)
                     },
                     {
-                      policy: { budgetMs: this.#busyBudgetMs },
+                      policy: { ...this.#busyBackoff, budgetMs: this.#busyBudgetMs },
                       budgetFrom: prepared.laneKind === 'wait' ? 'streak' : 'call',
                       signal: opSignal,
                       onRetry: () => {

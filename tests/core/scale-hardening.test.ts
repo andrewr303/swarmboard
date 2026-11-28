@@ -228,8 +228,8 @@ describe('Core Scale Fix 1: Rowid-keyed FTS5 for fts_messages & v3->v4 migration
     // Reopen: Steps 4 and 5 run once and cleanly align every live rowid = board_messages.id
     const steps: number[] = []
     const upgraded = openStore(dbPath, { testHooks: { onSchemaStep: (v) => void steps.push(v) } })
-    expect(steps).toEqual([4, 5])
-    expect(upgraded.schemaInfo()).toEqual({ version: SCHEMA_VERSION, writeMin: 5, readMin: 1, build: 5, refused: null })
+    expect(steps).toEqual([4, 5, 6])
+    expect(upgraded.schemaInfo()).toEqual({ version: SCHEMA_VERSION, writeMin: 6, readMin: 1, build: 6, refused: null })
 
     const ftsRows = upgraded.db
       .prepare('SELECT rowid, message_id, body FROM fts_messages ORDER BY rowid ASC')
@@ -288,7 +288,7 @@ describe('Core Scale Fix 1: Rowid-keyed FTS5 for fts_messages & v3->v4 migration
     })
     expect(steps2).toEqual([])
     expect(begins).toBe(0)
-    expect(reopened.schemaInfo().version).toBe(5)
+    expect(reopened.schemaInfo().version).toBe(6)
   })
 })
 

@@ -47,8 +47,18 @@ export interface ConnectOptions extends ResolveFlags {
   readonly boardOptions?: BoardServiceOptions
   readonly context?: Partial<ResolveContext>
   readonly log?: (event: { selection: Selection; explain: readonly ExplainStep[] }) => void
+  readonly warn?: (message: string) => void
   /** Mode 1 host tuning and test seams (HOST123_DESIGN 3). */
   readonly fileHost?: Partial<Pick<FileHostOptions, 'ticker' | 'onError' | 'layout' | 'bridgeTestHooks'>>
+  /**
+   * @internal Mode 1 benchmarks and tests.
+   * Omitted fields keep the transport defaults (50 ms and 30,000 ms); budget 0 disables application retry.
+   */
+  readonly fileTransport?: {
+    readonly busyTimeoutMs?: number
+    readonly busyBudgetMs?: number
+    readonly busyBackoff?: { readonly baseMs?: number; readonly capMs?: number }
+  }
   /** Mode 2/3 daemon probing and spawn tuning. */
   readonly daemon?: ConnectDaemonOptions
   /** Injectable fetch implementation for Mode 4 HttpTransport (tests). */
@@ -305,6 +315,7 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     socketPath: string,
     mode: 'daemon' | 'service',
     reason: string,
+    tcp: { readonly host: string; readonly port: number } | null,
   ): Promise<BoardClient> => {
     const [{ SocketTransport }, { normalizeThrown }] = await Promise.all([
       import('../client/transport-socket.ts'),
@@ -322,7 +333,8 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     })
     try {
       await transport.ready()
-      const selection: Selection = { mode, reason, source: res.source }
+      const uiHost = tcp?.host.includes(':') && !tcp.host.startsWith('[') ? '[' + tcp.host + ']' : tcp?.host
+      const selection: Selection = { mode, reason, source: res.source, ...(tcp ? { uiOrigin: 'http://' + uiHost + ':' + tcp.port } : {}) }
       const principalLabel = opts.identity?.base.principal ?? opts.caller?.principal.id ?? defaultProfile ?? 'local'
       return await preflightAndFinish(
         transport,
@@ -382,7 +394,14 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
         ...(opts.fileHost?.onError !== undefined ? { onError: opts.fileHost.onError } : {}),
         ...(opts.fileHost?.bridgeTestHooks !== undefined ? { bridgeTestHooks: opts.fileHost.bridgeTestHooks } : {}),
       })
-      transport = new SharedFileTransport({ path: fileTarget.db, identity, host })
+      transport = new SharedFileTransport({
+        path: fileTarget.db,
+        identity,
+        host,
+        ...(opts.fileTransport?.busyTimeoutMs !== undefined ? { busyTimeoutMs: opts.fileTransport.busyTimeoutMs } : {}),
+        ...(opts.fileTransport?.busyBudgetMs !== undefined ? { busyBudgetMs: opts.fileTransport.busyBudgetMs } : {}),
+        ...(opts.fileTransport?.busyBackoff !== undefined ? { busyBackoff: opts.fileTransport.busyBackoff } : {}),
+      })
       await transport.ready()
       const selection: Selection = {
         mode: 'shared-file',
@@ -409,11 +428,6 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     }
   }
 
-  // 5. Mode 1 explicit (`mode: 'file'`)
-  if (res.policy.mode === 'file') {
-    return connectSharedFile('mode file')
-  }
-
   // Shared daemon probe options (isolated inside ./daemon/election.ts via literal dynamic import)
   const daemonProbeOpts = {
     platform: ctx.platform,
@@ -424,12 +438,22 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     ...(opts.daemon?.helloTimeoutMs !== undefined ? { helloTimeoutMs: opts.daemon.helloTimeoutMs } : {}),
   }
 
+  // An explicit file policy still wins. If a daemon is reachable, warn about mixed writers once.
+  if (res.policy.mode === 'file') {
+    if (!res.policy.authEnforce && opts.warn) {
+      const { probeDaemon } = await import('./daemon/election.ts')
+      const probe = await probeDaemon(fileTarget.db, daemonProbeOpts).catch(() => null)
+      if (probe?.status === 'live') opts.warn('Swarmboard selected direct SQLite while a daemon is live for this board. Mixed writers can increase write latency.')
+    }
+    return connectSharedFile('mode file')
+  }
+
   // 6. Mode 3 explicit (`mode: 'service'`): requires an already-live daemon; never silently downgrades.
   if (res.policy.mode === 'service') {
     const { probeDaemon } = await import('./daemon/election.ts')
     const probe = await probeDaemon(fileTarget.db, daemonProbeOpts)
     if (probe.status === 'live') {
-      return connectOverSocket(probe.paths.socketPath, 'service', 'mode service: live daemon')
+      return connectOverSocket(probe.paths.socketPath, 'service', 'mode service: live daemon', probe.hello.tcp)
     }
     throw clientError(
       'daemon_unavailable',
@@ -443,7 +467,7 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     const { probeDaemon, ensureDaemon } = await import('./daemon/election.ts')
     const probe = await probeDaemon(fileTarget.db, daemonProbeOpts)
     if (probe.status === 'live') {
-      return connectOverSocket(probe.paths.socketPath, 'daemon', 'mode daemon: live')
+      return connectOverSocket(probe.paths.socketPath, 'daemon', 'mode daemon: live', probe.hello.tcp)
     }
 
     if (res.policy.daemon.spawn === 'never') {
@@ -468,6 +492,7 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
         ensured.paths.socketPath,
         'daemon',
         ensured.spawned ? 'mode daemon: spawned' : 'mode daemon: live',
+        ensured.hello.tcp,
       )
     } catch (err) {
       // Never swallow layout/security/missing-board errors.
@@ -488,6 +513,7 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
         throw err
       }
       const cause = isBoardError(err) ? err.code : 'spawn_failed'
+      opts.warn?.('Swarmboard fell back to direct SQLite after daemon startup failed (' + cause + ').')
       const warn: ExplainStep = Object.freeze({
         topic: 'mode',
         source: 'connect',
@@ -504,8 +530,8 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     const probe = await probeDaemon(fileTarget.db, daemonProbeOpts)
     if (probe.status === 'live') {
       const resolvedMode = probe.hello.tcp !== null ? 'service' : 'daemon'
-      return connectOverSocket(probe.paths.socketPath, resolvedMode, 'auto: live daemon')
+      return connectOverSocket(probe.paths.socketPath, resolvedMode, 'auto: live daemon', probe.hello.tcp)
     }
-    return connectSharedFile('auto: no live daemon')
+    return connectSharedFile('auto: no live daemon', 'no_live_daemon')
   }
 }

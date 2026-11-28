@@ -87,12 +87,15 @@ describe('HOST-12 UI bundle integrity, size budget, and XSS hygiene', () => {
     expect(canManageProgressTask(message, { ...me, actor: 'alice+codex' })).toBe(true)
     expect(canManageProgressTask(message, { ...me, actor: 'bob', principal: 'bob', can: { '*': ['manage'] } })).toBe(true)
   })
-  it('stays strictly under 60 KiB gzipped and produces syntactically valid JS', () => {
+  it('stays within the text and font budgets and produces syntactically valid JS', () => {
     const stats = getUiBundleStats()
     expect(stats).toEqual(UI_BUNDLE_STATS)
     expect(stats.assetCount).toBeGreaterThanOrEqual(4)
     expect(stats.totalGzipBytes).toBeGreaterThan(1000)
-    expect(stats.totalGzipBytes).toBeLessThan(60 * 1024)
+    expect(stats.maxTextGzipBytes).toBe(128 * 1024)
+    expect(stats.totalGzipBytes).toBeLessThan(stats.maxTextGzipBytes)
+    expect(stats.maxFontBytes).toBe(80 * 1024)
+    expect(stats.fontBytes).toBeLessThan(stats.maxFontBytes)
 
     expect(UI_ASSETS['/']?.contentType).toContain('text/html')
     expect(UI_ASSETS['/assets/app.js']?.contentType).toContain('text/javascript')

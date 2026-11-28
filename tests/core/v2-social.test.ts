@@ -126,8 +126,8 @@ describe('V2-01: Step 5 migration upgrade safety (v3 & v4 -> v5)', () => {
 
       const steps: number[] = []
       const upgraded = openStore(dbPath, { testHooks: { onSchemaStep: (v) => void steps.push(v) } })
-      expect(steps).toEqual(fromVersion === 3 ? [4, 5] : [5])
-      expect(upgraded.schemaInfo()).toEqual({ version: 5, writeMin: 5, readMin: 1, build: SCHEMA_VERSION, refused: null })
+      expect(steps).toEqual(fromVersion === 3 ? [4, 5, 6] : [5, 6])
+      expect(upgraded.schemaInfo()).toEqual({ version: 6, writeMin: 6, readMin: 1, build: SCHEMA_VERSION, refused: null })
       expect(upgraded.identity()!.boardId).toBe(boardId)
 
       const objects = new Set(
@@ -151,7 +151,7 @@ describe('V2-01: Step 5 migration upgrade safety (v3 & v4 -> v5)', () => {
       })
       expect(steps2).toEqual([])
       expect(begins).toBe(0)
-      expect(reopened.schemaInfo().version).toBe(5)
+      expect(reopened.schemaInfo().version).toBe(6)
     }
   })
 })

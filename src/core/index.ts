@@ -9,3 +9,16 @@ export * from './board-service.ts'
 export * from './tasks/index.ts'
 export type { JsonlAudit } from './jsonl-audit.ts'
 export { SCHEMA_VERSION, BOARD_ID_PATTERN, INSTANCE_ID_PATTERN, type SchemaGate } from './migrations.ts'
+export {
+  PublishArtifactBodySchema,
+  ArtifactsQuerySchema,
+  ArtifactQuerySchema,
+  ArtifactContentQuerySchema,
+  AskBodySchema,
+  RespondBodySchema,
+  AsksQuerySchema,
+  DraftsQuerySchema,
+  InboxRowsQuerySchema,
+} from './collab/schemas.ts'
+export type * from './collab/schemas.ts'
+export type { RespondResult } from './collab/asks.ts'

@@ -5,6 +5,7 @@ import type { Env, ResolveFlags } from '../client/resolve.ts'
 import { CLIENT_VERSION } from '../client/version.ts'
 import { parseGlobalArgs } from './args.ts'
 import type { CliBridgeContext, CliHostBridge, CliIo } from './bridge.ts'
+import { cmdArtifact, cmdAsk, cmdAsks, cmdDrafts, cmdRespond, cmdReview } from './commands/collab.ts'
 import { cmdHook } from './commands/hook.ts'
 import {
   cmdBackup,
@@ -182,6 +183,7 @@ export async function runCli(
       isTTY: io.stdinIsTTY && io.stdoutIsTTY,
       stdinIsTTY: io.stdinIsTTY,
       stdoutIsTTY: io.stdoutIsTTY,
+      warn: (message) => fmt.warn(message),
     }
 
     if (OPS_COMMANDS.has(cmd)) {
@@ -228,7 +230,7 @@ export async function runCli(
 
     const client = await bridge.connect(bridgeCtx)
     try {
-      const cmdEnv: CommandEnv = { client, fmt, io, env }
+      const cmdEnv: CommandEnv = { client, fmt, io, env, cwd }
       return await clientHandler(cmdEnv, rest)
     } finally {
       await client.close()
@@ -252,6 +254,12 @@ const CLIENT_HANDLERS: Readonly<Record<string, (ctx: CommandEnv, args: readonly 
   label: cmdLabel,
   flag: cmdFlag,
   inbox: cmdInbox,
+  artifact: cmdArtifact,
+  review: cmdReview,
+  ask: cmdAsk,
+  asks: cmdAsks,
+  respond: cmdRespond,
+  drafts: cmdDrafts,
   insights: cmdInsights,
   mentions: cmdMentions,
   ack: cmdAck,

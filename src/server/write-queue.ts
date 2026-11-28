@@ -8,6 +8,8 @@ export const DEFAULT_WRITE_QUEUE_MAX = 512
 
 interface QueueEntry<T> {
   readonly fn: () => T | Promise<T>
+  /** performance.now() at enqueue, for the queue-wait counters. */
+  readonly enqueuedAt: number
   readonly signal: AbortSignal | undefined
   readonly resolve: (value: T) => void
   readonly reject: (reason: unknown) => void
@@ -26,6 +28,15 @@ export interface WriteQueueStats {
   readonly maxDepth: number
   readonly processed: number
   readonly shed: number
+  /** Highest waiting depth seen since construction (excludes the running write). */
+  readonly highWater: number
+  /** Writes that left the queue to run, and their summed / largest wait from enqueue to start, in ms. */
+  readonly waitCount: number
+  readonly waitMsTotal: number
+  readonly waitMsMax: number
+  /** Summed / largest run time (fn start to settle) of the writes that ran, in ms. */
+  readonly runMsTotal: number
+  readonly runMsMax: number
 }
 
 export class WriteQueue {
@@ -36,6 +47,12 @@ export class WriteQueue {
   #scheduled = false
   #processed = 0
   #shed = 0
+  #highWater = 0
+  #waitCount = 0
+  #waitMsTotal = 0
+  #waitMsMax = 0
+  #runMsTotal = 0
+  #runMsMax = 0
   #closedError: Error | null = null
 
   constructor(opts: WriteQueueOptions = {}) {
@@ -68,6 +85,12 @@ export class WriteQueue {
       maxDepth: this.#maxDepth,
       processed: this.#processed,
       shed: this.#shed,
+      highWater: this.#highWater,
+      waitCount: this.#waitCount,
+      waitMsTotal: this.#waitMsTotal,
+      waitMsMax: this.#waitMsMax,
+      runMsTotal: this.#runMsTotal,
+      runMsMax: this.#runMsMax,
     })
   }
 
@@ -102,6 +125,7 @@ export class WriteQueue {
 
       const entry: QueueEntry<T> = {
         fn,
+        enqueuedAt: performance.now(),
         signal,
         resolve,
         reject,
@@ -112,6 +136,7 @@ export class WriteQueue {
       }
 
       this.#queue.push(entry as QueueEntry<unknown>)
+      if (this.#queue.length > this.#highWater) this.#highWater = this.#queue.length
       signal?.addEventListener('abort', onAbort, { once: true })
 
       if (!this.#running && !this.#scheduled) {
@@ -162,6 +187,16 @@ export class WriteQueue {
   }
 
   #runEntry(entry: QueueEntry<unknown>): void {
+    const startedAt = performance.now()
+    const waited = startedAt - entry.enqueuedAt
+    this.#waitCount += 1
+    this.#waitMsTotal += waited
+    if (waited > this.#waitMsMax) this.#waitMsMax = waited
+    const ran = (): void => {
+      const runMs = performance.now() - startedAt
+      this.#runMsTotal += runMs
+      if (runMs > this.#runMsMax) this.#runMsMax = runMs
+    }
     let result: Promise<unknown>
     try {
       result = Promise.resolve(entry.fn())
@@ -170,12 +205,14 @@ export class WriteQueue {
     }
     result.then(
       (value) => {
+        ran()
         this.#processed += 1
         this.#running = false
         entry.resolve(value)
         this.#scheduleNext()
       },
       (err) => {
+        ran()
         this.#processed += 1
         this.#running = false
         entry.reject(err)

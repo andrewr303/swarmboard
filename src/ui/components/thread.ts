@@ -1,7 +1,7 @@
-// Channel and thread timelines share the same message rows and composer.
+// Channel and thread timelines share the same message blocks and composer.
+// Module-private helpers use the `th` prefix. Scroll rule: .cb-posts-stream owns the scroll and every child is flex:none.
 import type { UiActions } from '../actions.ts'
 import {
-  avatarMonogram,
   el,
   emojiDisplay,
   excerptText,
@@ -19,16 +19,25 @@ import {
   extractDmPeer,
   type UiState,
 } from '../state.ts'
-import type { UiAutocompleteItem, UiMessageView, UiPresenceView } from '../types.ts'
+import type { UiAsk, UiAutocompleteItem, UiMessageView } from '../types.ts'
+import { akRenderAsk, akRenderResponse } from './asks.ts'
+import { atRenderArtifacts } from './attachments.ts'
+import { cpProjectOf, cpRenderReplyFoot, cpWantsDraftFoot } from './composer.ts'
+import { fmActorLogo, fmPresenceFor } from './forum.ts'
 
-function threadPresenceForActor(actorId: string, handle: string, presence: readonly UiPresenceView[]): UiPresenceView | null {
-  const short = handle.replace(/^.*\//, '').toLowerCase()
-  for (const p of presence) {
-    if (p.agent === actorId) return p
-    const pShort = (p.profile ?? p.handle.replace(/^.*\//, '')).toLowerCase()
-    if (pShort === short) return p
-  }
-  return null
+/** "to @claude, @codex" for a message that asks named recipients, or '' for a plain message. */
+export function thRecipientsLine(ask: Pick<UiAsk, 'to'> | undefined): string {
+  const to = ask?.to ?? []
+  if (to.length === 0) return ''
+  return `to ${to.map((t) => (t.startsWith('@') ? t : `@${t}`)).join(', ')}`
+}
+
+/** The muted meta line under an author's name: "in billing-svc · to @claude". */
+export function thMetaLine(channel: string, ask: Pick<UiAsk, 'to'> | undefined): string {
+  const parts = [`in ${cpProjectOf(channel)}`]
+  const to = thRecipientsLine(ask)
+  if (to) parts.push(to)
+  return parts.join(' · ')
 }
 
 const dayLabel = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', year: 'numeric' })
@@ -143,7 +152,9 @@ export function renderThreadView(state: UiState, actions: UiActions): HTMLElemen
   }
 
   // Posts list
-  const stream = el('div', { className: 'cb-posts-stream' })
+  const stream = el('div', {
+    className: 'cb-posts-stream', role: 'region', 'aria-label': 'Thread messages', tabindex: 0, 'data-focus-key': 'thread-messages',
+  })
   const replies = [...tv.replies]
   if (state.threadSort === 'desc') replies.reverse()
   if (state.threadSort === 'reactions') {
@@ -164,8 +175,12 @@ export function renderThreadView(state: UiState, actions: UiActions): HTMLElemen
   else appendTimeline(stream, visible, row)
   wrap.appendChild(stream)
 
-  // Quick reply chips (Google Chat style) + Composer
-  wrap.appendChild(renderComposerPanel(`Reply to thread #${root.id}…`, state, actions, true))
+  // Foot: the draft foot when the thread carries an ask or files (or the viewer holds a draft), else the plain composer
+  wrap.appendChild(
+    cpWantsDraftFoot(tv, state)
+      ? cpRenderReplyFoot(tv, state, actions)
+      : renderComposerPanel(`Reply to thread #${root.id}…`, state, actions, true),
+  )
   return wrap
 }
 
@@ -182,7 +197,9 @@ export function renderLiveChatFeed(channelPath: string, state: UiState, actions:
     wrap.appendChild(pinned)
   }
 
-  const stream = el('div', { className: 'cb-posts-stream' })
+  const stream = el('div', {
+    className: 'cb-posts-stream', role: 'region', 'aria-label': 'Channel messages', tabindex: 0, 'data-focus-key': 'channel-messages',
+  })
   if (state.channelMessages.length === 0) {
     stream.appendChild(
       el('div', {
@@ -291,13 +308,13 @@ function renderStructuredPostCard(
   const shortHandle = authorHandle.replace(/^.*\//, '')
   const isHuman = msg.author?.kind === 'person'
   const isMe = state.me !== null && msg.by.actor === state.me.actor
-  const pres = threadPresenceForActor(msg.by.actor, authorHandle, state.presence)
+  const pres = fmPresenceFor(msg.by.actor, authorHandle, state.presence)
   const isOnline = pres !== null && pres.status !== 'offline'
   const isFlagged = msg.labels['flag.status'] === 'open'
   const isPinned = state.channelPins.some((p) => p.messageId === msg.id) || state.allPins.some((p) => p.messageId === msg.id)
 
   const card = el('article', {
-    className: `cb-post-card${isRoot ? ' is-root' : ''}${isFlagged ? ' is-flagged' : ''}${msg.deleted ? ' is-deleted' : ''}`,
+    className: `sb-msg${isRoot ? ' is-root' : ''}${isFlagged ? ' is-flagged' : ''}${msg.deleted ? ' is-deleted' : ''}`,
     id: `post-${msg.id}`,
   })
 
@@ -305,30 +322,36 @@ function renderStructuredPostCard(
     `@${shortHandle}`, isHuman ? 'Human' : 'Agent', msg.author?.verified ? 'Verified' : '',
     pres?.harness, pres?.model, pres?.status, msg.author?.via?.name,
   ].filter(Boolean).join(' · ')
-  const avatar = el('div', { className: 'cb-post-author', title: authorInfo, 'aria-hidden': 'true' },
-    el('span', { className: 'cb-avatar', textContent: avatarMonogram(authorName) }))
-  if (isOnline) avatar.appendChild(el('span', { className: `cb-presence-dot is-${pres!.status}` }))
-  card.appendChild(avatar)
-  const main = el('div', { className: 'cb-post-main' })
-  const top = el('div', { className: 'cb-post-top' })
-  const meta = el('div', { className: 'cb-post-meta' })
+
+  // Head: 24px logo, name and meta, time, hover actions
+  const head = el('header', { className: 'sb-msg-head' })
+  const mark = el('span', { className: 'sb-msg-mk', title: authorInfo }, fmActorLogo(msg.by, authorName, state.presence, 24))
+  if (isOnline) mark.appendChild(el('span', { className: `cb-presence-dot is-${pres!.status}` }))
+  head.appendChild(mark)
+
+  const who = el('div', { className: 'sb-msg-who' })
+  const nameLine = el('div', { className: 'sb-msg-nameline' })
   if (isMe) {
-    meta.appendChild(el('strong', { className: 'cb-author-name', textContent: authorName, title: authorInfo }))
+    nameLine.appendChild(el('strong', { className: 'cb-author-name', textContent: authorName, title: authorInfo }))
   } else {
     const author = el('button', { type: 'button', className: 'cb-author-name', textContent: authorName,
       title: `Message @${shortHandle} · ${authorInfo}`, 'aria-label': `Direct message @${shortHandle}` })
     author.addEventListener('click', () => { void actions.openOrCreateDm(shortHandle) })
-    meta.appendChild(author)
+    nameLine.appendChild(author)
   }
+  who.appendChild(nameLine)
+  who.appendChild(el('div', { className: 'sb-msg-meta', textContent: thMetaLine(msg.channel, msg.ask) }))
+  head.appendChild(who)
+
+  const tail = el('div', { className: 'sb-msg-tail' })
+  if (msg.editedAt) tail.appendChild(el('span', { className: 'cb-post-edited', textContent: 'edited' }))
+  if (isPinned) tail.appendChild(el('span', { className: 'cb-tag cb-tag-sticky', textContent: 'Pinned' }))
   const date = new Date(msg.createdAt)
-  meta.appendChild(el('time', { className: 'cb-post-time', datetime: msg.createdAt,
+  tail.appendChild(el('time', { className: 'cb-post-time', datetime: msg.createdAt,
     title: `${formatFullTime(msg.createdAt)} · #${msg.id}`,
     textContent: Number.isFinite(date.getTime()) ? messageTime.format(date) : msg.createdAt }))
-  if (msg.editedAt) meta.appendChild(el('span', { className: 'cb-post-edited', textContent: 'edited' }))
-  if (isPinned) meta.appendChild(el('span', { className: 'cb-tag cb-tag-sticky', textContent: 'Pinned' }))
-  top.appendChild(meta)
 
-  // Per-post action buttons (Quote, Pin, React, Edit, Delete, Flag)
+  // Per-post action buttons (Quote, Pin, React, Edit, Delete, Flag), shown on hover or focus
   if (!msg.deleted) {
     const toolbar = el('div', { className: 'cb-post-actions', role: 'group', 'aria-label': `Actions for message #${msg.id}` })
     const mkAct = (label: string, icon: Parameters<typeof svgIcon>[0], onClick: () => void, cls = ''): HTMLButtonElement => {
@@ -357,9 +380,12 @@ function renderStructuredPostCard(
       toolbar.appendChild(mkAct('Delete', 'trash', () => { void actions.deleteMessage(msg) }, 'cb-act-danger'))
     }
     toolbar.appendChild(mkAct('Flag', 'flag', () => actions.openModal({ kind: 'flag', message: msg }), isFlagged ? 'is-active' : ''))
-    top.appendChild(toolbar)
+    tail.appendChild(toolbar)
   }
-  main.appendChild(top)
+  head.appendChild(tail)
+  card.appendChild(head)
+
+  const main = el('div', { className: 'sb-msg-body cb-post-main' })
 
   // Reported / Flagged Banner (phpBB style)
   if (isFlagged) {
@@ -430,7 +456,7 @@ function renderStructuredPostCard(
   } else {
     const bodyEl = el('div', { className: 'cb-post-body' })
     bodyEl.appendChild(
-      renderRichText(msg.text, {
+      renderRichText(msg.editedAt === null ? msg.ask?.sourceText ?? msg.text : msg.text, {
         knownGroups,
         actorLabels,
         onChannelClick: (ch) => actions.openChannel(ch, 'forum'),
@@ -456,6 +482,13 @@ function renderStructuredPostCard(
       }
       bCard.appendChild(grid)
       main.appendChild(bCard)
+    }
+  }
+
+  // Collaboration: attachment tiles, the ask card and the response summary come from the thread-features modules
+  if (!msg.deleted) {
+    for (const part of [atRenderArtifacts(msg, state, actions), akRenderAsk(msg, state, actions), akRenderResponse(msg, state, actions)]) {
+      if (part) main.appendChild(part)
     }
   }
 

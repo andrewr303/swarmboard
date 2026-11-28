@@ -117,7 +117,7 @@ describe('C6 the transport allow-list', () => {
     })
     expect(delta(TRANSPORT_ALLOW.board, wantBoard)).toEqual({ missing: [], extra: [] })
     expect(delta(TRANSPORT_ALLOW.tasks, wantTasks)).toEqual({ missing: [], extra: [] })
-    expect(TRANSPORT_ALLOW.board).toHaveLength(68)
+    expect(TRANSPORT_ALLOW.board).toHaveLength(77)
     expect(TRANSPORT_ALLOW.tasks).toHaveLength(17)
   })
 })

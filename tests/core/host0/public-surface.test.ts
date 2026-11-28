@@ -37,17 +37,17 @@ function diff(actual: string[], expected: string[]): { added: string[]; removed:
 }
 
 describe('C6 the API fence', () => {
-  it('HT-71 public.ts exports exactly the allow-listed 342 values', () => {
+  it('HT-71 public.ts exports exactly the allow-listed 351 values', () => {
     const keys = Object.keys(pub).sort()
     expect(diff(keys, allowed)).toEqual({ added: [], removed: [] })
     expect(keys).toEqual([...allowed].sort())
-    expect(keys).toHaveLength(342)
+    expect(keys).toHaveLength(351)
   })
 
   it('HT-72 index.ts is public.ts plus the nine legacy internals', () => {
     const expected = [...allowed, ...INDEX_ONLY].sort()
     expect(diff(Object.keys(index).sort(), expected)).toEqual({ added: [], removed: [] })
-    expect(Object.keys(index)).toHaveLength(351)
+    expect(Object.keys(index)).toHaveLength(360)
   })
 
   it('HT-73 internal.ts exports exactly its 43 names, none of them public except the id constant', () => {

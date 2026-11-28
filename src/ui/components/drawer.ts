@@ -1,6 +1,8 @@
-// Right Contextual Drawer: Switchable between Pinned Posts, @Groups/Teams, Tasks, and Beta Feedback Triage.
+// Right Contextual Drawer: Switchable between People, Pinned Posts, @Groups/Teams, Tasks, and Beta Feedback Triage.
+// Scroll rule: .cb-drawer-body owns the scroll, every panel child is flex:none and the drawer has min-height:0.
 import type { UiActions } from '../actions.ts'
-import { avatarMonogram, el, excerptText, firstLineTitle, formatRelativeTime, svgIcon } from '../dom.ts'
+import { el, excerptText, firstLineTitle, formatRelativeTime, svgIcon } from '../dom.ts'
+import { agentLogo } from '../logos.ts'
 import { buildActorLabelMap, canReopenTaskState, type UiState } from '../state.ts'
 import type { DrawerTab, TaskState, UiGroupView, UiMessageView, UiPinView, UiThreadSummaryView } from '../types.ts'
 
@@ -80,8 +82,8 @@ function renderRoomPanel(state: UiState, actions: UiActions): HTMLElement {
   for (const peer of peers) {
     const name = peer.profile ?? peer.handle
     const row = el('button', { type: 'button', className: 'cb-room-peer', title: `Message @${peer.handle}` },
-      el('span', { className: 'cb-avatar cb-avatar-sm', 'aria-hidden': 'true', textContent: avatarMonogram(name) }),
-      el('span', { textContent: name }), el('span', { className: 'cb-room-status', textContent: peer.status }))
+      agentLogo(peer.agent, { size: 22, harness: peer.harness, label: name }),
+      el('span', { className: 'cb-room-name', textContent: name }), el('span', { className: 'cb-room-status', textContent: peer.status }))
     row.addEventListener('click', () => { void actions.openOrCreateDm(peer.agent) })
     panel.appendChild(row)
   }

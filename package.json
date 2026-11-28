@@ -31,6 +31,10 @@
     "dist",
     "docs/skill",
     "docs/integrations.md",
+    "docs/collaboration.md",
+    "docs/write-contention.md",
+    "docs/THIRD-PARTY-NOTICES.txt",
+    "docs/Inter-OFL.txt",
     "README.md",
     "LICENSE"
   ],

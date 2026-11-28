@@ -4,10 +4,16 @@ import type {
   ChannelKind,
   DrawerTab,
   GroupKind,
+  InboxSection,
   ModalState,
   PinScope,
   PresenceStatus,
+  UiAnnotationInput,
+  UiAnswerInput,
+  UiDraftTarget,
   UiMessageView,
+  UiReviewState,
+  Verdict,
 } from './types.ts'
 
 export interface UiActions {
@@ -49,6 +55,10 @@ export interface UiActions {
     readonly body: string
     readonly tags: readonly string[]
     readonly labels?: Readonly<Record<string, string>>
+    readonly kind?: 'message' | 'question' | 'brainstorm'
+    readonly options?: readonly { readonly label: string; readonly recommended?: boolean; readonly why?: string }[]
+    /** Recipients (`@handle`, `@group`). With recipients or attached files the thread is posted as an ask. */
+    readonly to?: readonly string[]
   }): Promise<void>
   sendComposerMessage(): Promise<void>
   sendQuickReply(text: string): Promise<void>
@@ -112,4 +122,50 @@ export interface UiActions {
 
   // Search
   runSearch(query: string, opts?: { readonly channel?: string; readonly scope?: string }): Promise<import('./types.ts').UiSearchHit[]>
+
+  // Inbox
+  /** Opens a thread from the inbox list: the list stays, the pane shows the thread. */
+  openInboxThread(channel: string, root: string): void
+  /** null shows every project. */
+  setProjectFilter(slug: string | null): void
+  toggleInboxSection(section: InboxSection): void
+
+  // Drafts and responses. A draft is the viewer's unsent response to one message (`target.re`).
+  // Every setter updates state at once and saves to the server after a short debounce.
+  setDraftText(target: UiDraftTarget, text: string): void
+  /** Adds or replaces the answer for `answer.question`. */
+  setDraftAnswer(target: UiDraftTarget, answer: UiAnswerInput): void
+  clearDraftAnswer(target: UiDraftTarget, questionKey: string): void
+  addDraftAnnotation(target: UiDraftTarget, annotation: UiAnnotationInput): void
+  updateDraftAnnotation(target: UiDraftTarget, index: number, body: string): void
+  removeDraftAnnotation(target: UiDraftTarget, index: number): void
+  setDraftVerdict(target: UiDraftTarget, verdict: Verdict | null): void
+  /** Sends the draft for `re`: this is the only step that reaches the recipient. */
+  sendDraft(re: string): Promise<void>
+  /** Sends every draft the viewer holds in the thread. */
+  sendThreadDrafts(root: string): Promise<void>
+  discardDraft(re: string): Promise<void>
+  /** Adds an artifact to the response being drafted for `target`. */
+  attachToDraft(target: UiDraftTarget, artifact: { readonly artifact: string; readonly version?: number }): void
+  removeDraftArtifact(target: UiDraftTarget, artifactId: string): void
+  withdrawAsk(askId: string): Promise<void>
+  declineAsk(askId: string): Promise<void>
+  resolveAnnotations(re: string, ids: readonly string[]): Promise<void>
+
+  // Artifacts and the review surface
+  openArtifact(input: {
+    readonly artifactId: string
+    readonly version?: number | null
+    readonly mode?: 'beside' | 'full'
+    readonly target?: UiDraftTarget | null
+    readonly focusAnnotation?: string | null
+  }): void
+  closeArtifact(): void
+  updateReview(patch: Partial<Pick<UiReviewState, 'version' | 'mode' | 'view' | 'commentMode' | 'focusAnnotation'>>): void
+  /**
+   * Uploads a file and publishes it as an artifact in `channel`. With `target` it is attached to that draft;
+   * without one it is queued on the new-message dialog (`state.pendingArtifacts`).
+   */
+  attachFile(file: File, channel: string, target?: UiDraftTarget | null): Promise<void>
+  removePendingArtifact(id: string): void
 }

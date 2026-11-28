@@ -40,7 +40,7 @@ import {
 import { rebuildTaskIndexInTx } from './tasks/rebuild.ts'
 
 /** The ladder position this build knows. */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 /**
  * `'refuse-newer'` (the default) enforces the read and write floors and the legacy `tasks_schema` gate.
@@ -68,7 +68,7 @@ export type SchemaStepContext = {
 
 export type SchemaStep = {
   readonly version: number
-  readonly name: 'm1' | 'tasks' | 'identity' | 'fts_messages_rowid' | 'v2_launch'
+  readonly name: 'm1' | 'tasks' | 'identity' | 'fts_messages_rowid' | 'v2_launch' | 'collab'
   /** The lowest ladder version that may write a file at or past this step. */
   readonly writeMin: number
   /** The lowest ladder version that may read a file at or past this step. */
@@ -866,6 +866,131 @@ CREATE INDEX IF NOT EXISTS idx_auth_audit_ts
   ON auth_audit_log (ts DESC);
 `
 
+/**
+ * @internal DDL of step 6: collaboration (artifacts with immutable versions, asks with question cards,
+ * responses, annotations and private drafts). Additive: every statement is IF NOT EXISTS. Artifact bytes
+ * live in the existing `board_attachments`; these tables hold the structure around them.
+ */
+export const COLLAB_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS board_artifacts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  title TEXT,
+  kind TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  by_actor TEXT NOT NULL,
+  by_principal TEXT NOT NULL,
+  head_version INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS board_artifacts_channel ON board_artifacts (channel, updated_at);
+
+CREATE TABLE IF NOT EXISTS board_artifact_versions (
+  artifact_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  attachment_id TEXT NOT NULL,
+  rendition_id TEXT,
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  media_type TEXT NOT NULL,
+  by_actor TEXT NOT NULL,
+  note TEXT,
+  meta_json TEXT NOT NULL DEFAULT '{}',
+  client_id TEXT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (artifact_id, version)
+) WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS board_artifact_versions_client ON board_artifact_versions (client_id) WHERE client_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS board_message_artifacts (
+  message_id INTEGER NOT NULL,
+  artifact_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  pos INTEGER NOT NULL,
+  PRIMARY KEY (message_id, artifact_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS board_message_artifacts_art ON board_message_artifacts (artifact_id);
+
+CREATE TABLE IF NOT EXISTS board_asks (
+  message_id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL,
+  root_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  by_actor TEXT NOT NULL,
+  by_principal TEXT NOT NULL,
+  to_json TEXT NOT NULL,
+  stopped TEXT,
+  holds_json TEXT NOT NULL DEFAULT '[]',
+  records_decision INTEGER NOT NULL DEFAULT 0,
+  quorum INTEGER NOT NULL DEFAULT 1,
+  fallback_json TEXT,
+  questions_json TEXT NOT NULL DEFAULT '[]',
+  source_text TEXT,
+  state TEXT NOT NULL,
+  closed_at TEXT,
+  closed_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_asks_state ON board_asks (state, created_at);
+CREATE INDEX IF NOT EXISTS board_asks_root ON board_asks (root_id);
+CREATE INDEX IF NOT EXISTS board_asks_by ON board_asks (by_actor, state);
+
+CREATE TABLE IF NOT EXISTS board_ask_recipients (
+  message_id INTEGER NOT NULL,
+  recipient TEXT NOT NULL,
+  answered_at TEXT,
+  declined_at TEXT,
+  PRIMARY KEY (message_id, recipient)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS board_ask_recipients_r ON board_ask_recipients (recipient);
+
+CREATE TABLE IF NOT EXISTS board_responses (
+  message_id INTEGER PRIMARY KEY,
+  ask_id INTEGER,
+  root_id INTEGER NOT NULL,
+  by_actor TEXT NOT NULL,
+  by_kind TEXT NOT NULL,
+  assurance TEXT,
+  counted INTEGER NOT NULL DEFAULT 0,
+  overrides INTEGER NOT NULL DEFAULT 0,
+  verdict TEXT,
+  answers_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_responses_ask ON board_responses (ask_id);
+
+CREATE TABLE IF NOT EXISTS board_annotations (
+  id TEXT PRIMARY KEY,
+  artifact_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  by_actor TEXT NOT NULL,
+  anchor_json TEXT NOT NULL,
+  body TEXT NOT NULL,
+  suggestion TEXT,
+  message_id INTEGER NOT NULL,
+  channel TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open',
+  resolved_by TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS board_annotations_art ON board_annotations (artifact_id, version);
+CREATE INDEX IF NOT EXISTS board_annotations_msg ON board_annotations (message_id);
+
+CREATE TABLE IF NOT EXISTS board_drafts (
+  owner TEXT NOT NULL,
+  re_id INTEGER NOT NULL,
+  root_id INTEGER NOT NULL,
+  channel TEXT NOT NULL,
+  body_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (owner, re_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS board_drafts_root ON board_drafts (owner, root_id);
+`
+
 /** The names a DDL text creates with `CREATE [VIRTUAL] TABLE|INDEX|TRIGGER IF NOT EXISTS <name>`, in order. */
 function createdNames(sql: string): string[] {
   return [...sql.matchAll(/CREATE\s+(?:VIRTUAL\s+)?(?:TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+([A-Za-z0-9_]+)/g)].map((m) => m[1]!)
@@ -979,6 +1104,18 @@ export const SCHEMA_STEPS: readonly SchemaStep[] = Object.freeze([
     metaKeys: Object.freeze([]),
     up(db: DatabaseSync): void {
       db.exec(V2_LAUNCH_SCHEMA_SQL)
+    },
+  },
+  {
+    version: 6,
+    name: 'collab',
+    // v6+ writers keep asks, responses and artifact versions in step with the messages that carry them.
+    writeMin: 6,
+    readMin: 1,
+    objects: Object.freeze(createdNames(COLLAB_SCHEMA_SQL)),
+    metaKeys: Object.freeze([]),
+    up(db: DatabaseSync): void {
+      db.exec(COLLAB_SCHEMA_SQL)
     },
   },
 ] satisfies SchemaStep[])

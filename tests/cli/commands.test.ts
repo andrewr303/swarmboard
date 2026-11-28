@@ -122,6 +122,37 @@ describe('read --handoff', () => {
   })
 })
 
+describe('collaboration CLI', () => {
+  it('shares a Markdown artifact, records a peer choice, and replays a response only once', async () => {
+    const ws = makeWorkspace()
+    fs.writeFileSync(path.join(ws.dir, 'retry.md'), '# Retry policy\n\nKeep the request key.\n')
+    const run = async <T>(profile: string, ...args: string[]): Promise<T> => {
+      const result = await ws.exec([...args, '--as', profile, '--json'])
+      expect(result.code, result.stderr).toBe(0)
+      return result.json as T
+    }
+    const art = await run<{ artifact: { id: string } }>('claude', 'artifact', 'publish', 'retry.md', '--channel', 'general')
+    await run('codex', 'presence', 'set', 'active')
+    const ask = await run<{ message: { id: string; ask: { questions: unknown[] } } }>('claude',
+      'ask', 'general', 'Review the proposal', '--to', '@codex',
+      '--question', 'When?', '--option', 'Now', '--option', 'Later', '--recommend', 'Now', '--why', 'Safe to try',
+      '--question', 'How?', '--option', 'Reuse the key', '--option', 'New key',
+      '--artifact', art.artifact.id, '--decision')
+    expect(ask.message.ask.questions).toHaveLength(2)
+    const reply = ['respond', ask.message.id, '--answer', 'q1=Now', '--answer', 'q2=Reuse the key', '--annotate', art.artifact.id + ':3=Add a test', '--id', 'retry-decision']
+    const sent = await run<{ message: { id: string } }>('codex', ...reply)
+    expect(await run('codex', ...reply)).toMatchObject({ counted: true, message: { id: sent.message.id } })
+    expect(await run('claude', 'artifact', 'read', art.artifact.id, '--lines', '3-3')).toMatchObject({
+      numberedLines: '    3| Keep the request key.',
+      annotations: [{ body: 'Add a test', anchor: { type: 'lines', start: 3 } }],
+    })
+    expect(await run('claude', 'asks', '--box', 'decisions')).toMatchObject({
+      asks: [{ id: ask.message.id, state: 'answered', responses: [{ byKind: 'agent', counted: true }] }],
+    })
+    expect(await run('codex', 'me')).toMatchObject({ transport: 'direct', transportStats: { busyRetries: 0, busyGiveUps: 0 } })
+  })
+})
+
 describe('insights', () => {
   it('reads blockers from the selected channel', async () => {
     const ws = makeWorkspace()

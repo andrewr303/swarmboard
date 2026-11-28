@@ -57,6 +57,6 @@ describe('HS-89 one outermost transaction per retry-marked op', () => {
     }
     for (const op of ['me', 'channels', 'events'] as const) expect(table[op], op).toEqual([0, 0])
     expect(Object.keys(table)).toHaveLength(OP_NAMES.length)
-    expect(OP_NAMES).toHaveLength(84)
+    expect(OP_NAMES).toHaveLength(93)
   })
 })

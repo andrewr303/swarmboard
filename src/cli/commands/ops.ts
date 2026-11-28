@@ -229,6 +229,11 @@ export async function cmdDaemon(ctx: OpsCommandEnv, args: readonly string[]): Pr
     ctx.fmt.line(
       `daemon ${action}: running=${st.running}${st.pid ? ` pid=${st.pid}` : ''}${st.socketPath ? ` sock=${st.socketPath}` : ''}${st.tcpUrl ? ` tcp=${st.tcpUrl}` : ''}${res.message ? ` — ${res.message}` : ''}`,
     )
+    if (st.queueStats) {
+      const queue = st.queueStats
+      ctx.fmt.line('Writes processed=' + queue.processed + ' shed=' + queue.shed + ' highWater=' + queue.highWater +
+        ' waitMsMax=' + queue.waitMsMax?.toFixed(2) + ' runMsMax=' + queue.runMsMax?.toFixed(2))
+    }
   } else {
     ctx.fmt.line(`daemon ${action}: ok=${res.ok}${res.message ? ` — ${res.message}` : ''}`)
   }

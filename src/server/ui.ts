@@ -4,8 +4,25 @@
 import { UI_ASSETS, UI_BUNDLE_STATS, type UiBundledAsset, type UiBundleStats } from '../ui/bundle.ts'
 import type { ServerListenerContext, UiHandler } from './types.ts'
 
+// `frame-src 'self'` lets the review surface frame sandboxed artifacts served by this daemon (they carry
+// their own `sandbox` CSP and run in an opaque origin); `media-src` and `font-src` cover artifact video
+// and the bundled fonts. Nothing here admits another origin's scripts, frames or connections.
 export const UI_CSP_HEADER =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; font-src 'self'; media-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+
+const decodedBodies = new Map<string, Uint8Array<ArrayBuffer>>()
+
+/** A binary asset's bytes, decoded from the bundle's base64 once per process. */
+function binaryBody(pathname: string, asset: UiBundledAsset): Uint8Array<ArrayBuffer> {
+  let bytes = decodedBodies.get(pathname)
+  if (bytes === undefined) {
+    const decoded = Buffer.from(asset.body, 'base64')
+    bytes = new Uint8Array(decoded.byteLength)
+    bytes.set(decoded)
+    decodedBodies.set(pathname, bytes)
+  }
+  return bytes
+}
 
 function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   if (ifNoneMatch === null) return false
@@ -16,12 +33,11 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   return trimmed.split(',').some((candidate) => normalize(candidate) === target)
 }
 
-function lookupAsset(pathname: string): UiBundledAsset | null {
-  if (pathname === '/favicon.ico') {
-    return UI_ASSETS['/assets/favicon.svg'] ?? null
-  }
-  if (Object.prototype.hasOwnProperty.call(UI_ASSETS, pathname)) {
-    return UI_ASSETS[pathname] ?? null
+function lookupAsset(pathname: string): { key: string; asset: UiBundledAsset } | null {
+  const key = pathname === '/favicon.ico' ? '/assets/favicon.svg' : pathname
+  if (Object.prototype.hasOwnProperty.call(UI_ASSETS, key)) {
+    const asset = UI_ASSETS[key]
+    if (asset !== undefined) return { key, asset }
   }
   return null
 }
@@ -47,8 +63,9 @@ export function createUiHandler(): UiHandler {
       return null
     }
 
-    const asset = lookupAsset(pathname)
-    if (asset === null) return null
+    const found = lookupAsset(pathname)
+    if (found === null) return null
+    const { key, asset } = found
 
     const headers = new Headers({
       'content-type': asset.contentType,
@@ -65,6 +82,7 @@ export function createUiHandler(): UiHandler {
     }
 
     headers.set('content-length', String(asset.rawBytes))
-    return new Response(method === 'HEAD' ? null : asset.body, { status: 200, headers })
+    if (method === 'HEAD') return new Response(null, { status: 200, headers })
+    return new Response(asset.encoding === 'base64' ? binaryBody(key, asset) : asset.body, { status: 200, headers })
   }
 }

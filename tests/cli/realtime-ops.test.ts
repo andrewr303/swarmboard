@@ -199,8 +199,14 @@ describe('HOST-5 CLI: doctor, backup (VACUUM INTO), tick, token, serve, and zero
     expect(preDoc.identity.token).toBe('set')
     expect(preDoc.trustDisclosure).toBe(TRUST_DISCLOSURE)
 
-    // After init: doctor reports schema v5, boardId, and verbatim trust disclosure in text mode too
+    // After init: doctor reports the current schema, selection and trust disclosure.
     expect((await ws.exec(['init', '--universal', '--json'])).code).toBe(0)
+    const auto = await ws.exec(['doctor', '--mode', 'auto', '--json'])
+    expect(auto.code, auto.stderr).toBe(0)
+    expect(auto.json).toMatchObject({
+      fallbacks: 1,
+      selection: { mode: 'shared-file', fallback: 'no_live_daemon' },
+    })
     const postText = await ws.exec(['doctor'], { env: { SWARMBOARD_TOKEN: fakeSecret } })
     expect(postText.code, postText.stderr).toBe(0)
     expect(postText.stdout).toContain(TRUST_DISCLOSURE)

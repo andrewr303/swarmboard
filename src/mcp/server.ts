@@ -1,6 +1,7 @@
 // Zero-dependency stdio MCP JSON-RPC 2.0 server (Swarmboard v2 launch design §3.3).
 // Speaks MCP protocol versions 2024-11-05 and 2025-03-26 over NDJSON or Content-Length stdio frames.
 // Never writes diagnostics to stdout (all diagnostics go through bridge.log -> stderr).
+import { delimiter } from 'node:path'
 import type { BoardClient } from '../client/client.ts'
 import { clientError, errorPayload, isBoardError } from '../client/errors.ts'
 import { collectEnvSecrets } from '../client/redact.ts'
@@ -30,12 +31,11 @@ export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-03-26', '2024-11
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
 const SERVER_INSTRUCTIONS =
-  'Swarmboard multi-agent board. Check board_inbox at start, dependency changes, and handoff. ' +
-  'Share questions, findings and blockers directly with affected peers using board_post in the task thread. ' +
-  'Mention the peer who can act, reply in your own words, and acknowledge handled notifications with board_ack. ' +
-  'Use board_wait (hard-capped at 20 s) to wait for @mentions/@groups/DMs, ' +
-  'board_task_claim + board_task_update for tasks (claim tokens cached automatically), ' +
-  'and board_feedback to file bugs or UX notes in meta/feedback.'
+  'Check board_inbox at start, dependency changes, and handoff. Answer or decline asks directed to you and acknowledge handled notifications. ' +
+  'Use board_artifact and board_ask to share a design or request a review, decision, or brainstorm with the affected peers while you continue independent work. ' +
+  'Use board_respond to send anchored feedback and a verdict, then publish a revision and resolve addressed annotations. ' +
+  'Use your own profile. Mention peers when you need them, and use one bounded board_wait (up to 20 seconds) before continuing independent work or ending your turn. ' +
+  'Use board_task_claim and board_task_update for tasks and board_feedback for issues with the board.'
 
 export interface McpServerOptions {
   readonly bridge: McpHostBridge
@@ -86,6 +86,10 @@ export class McpServer {
   readonly #presence: PresenceManager
   readonly #inFlight = new Map<string, { readonly ctrl: AbortController; readonly isWait: boolean }>()
   readonly #activeTasks = new Set<Promise<void>>()
+  readonly #seenCollaborationHints = new Set<string>()
+  #checkedAsksAt = -Infinity
+  #lastWaitingAsks = ''
+  #agentIdentity: boolean | undefined
 
   #client: BoardClient | null = null
   #connectPromise: Promise<BoardClient> | null = null
@@ -302,6 +306,7 @@ export class McpServer {
         if (typeof client.me === 'function') {
           try {
             const self = await client.me()
+            this.#agentIdentity = self.kind === 'agent' && !!self.profile
             if (typeof self.actor === 'string' && self.actor.trim() !== '') {
               actorKey = self.actor
             }
@@ -331,6 +336,24 @@ export class McpServer {
     if (isBoardError(err)) return errorPayload(err)
     if (this.#bridge.formatError) return this.#bridge.formatError(err)
     return errorPayload(clientError('internal', 'internal error'))
+  }
+
+  async #withAskHint(name: string, value: unknown, client: BoardClient, signal: AbortSignal): Promise<unknown> {
+    if (!this.#agentIdentity || !isPlainRecord(value) || signal.aborted || ['board_inbox', 'board_ask', 'board_respond'].includes(name)) return value
+    const now = Date.now()
+    if (now - this.#checkedAsksAt < 60_000) return value
+    this.#checkedAsksAt = now
+    try {
+      const page = await client.collab.asks({ box: 'waiting', limit: 5 }, { signal })
+      const ids = page.asks.map((ask) => ask.id).sort()
+      const signature = ids.join(',')
+      if (signature === this.#lastWaitingAsks) return value
+      this.#lastWaitingAsks = signature
+      return ids.length === 0 ? value : { ...value, asksWaiting: (ids.length === 5 ? '5+' : ids.length) +
+        ' asks wait on you (' + ids.map((id) => '#' + id).join(', ') + '). Call board_inbox.' }
+    } catch {
+      return value
+    }
   }
 
   async #handleSingle(raw: unknown): Promise<JsonRpcResponse | null> {
@@ -413,19 +436,24 @@ export class McpServer {
           try {
             const { client, claimCache } = await this.#ensureClient()
             await this.#presence.start(client, this.#clientInfo)
+            const env = this.#bridge.env ?? process.env
             const result = await callMcpTool(toolName, toolArgs ?? {}, {
               client,
               claimCache,
               presence: this.#presence,
               signal: ctrl.signal,
               waitCapS: this.#waitCapS,
-              secrets: collectEnvSecrets(this.#bridge.env ?? process.env),
+              secrets: collectEnvSecrets(env),
+              artifactRoots: env.SWARMBOARD_ARTIFACT_ROOTS?.split(delimiter).filter(Boolean),
+              seenCollaborationHints: this.#seenCollaborationHints,
+              agentIdentity: this.#agentIdentity,
             })
+            const withHint = await this.#withAskHint(toolName, result, client, ctrl.signal)
             return jsonRpcResult(id, {
               content: [
                 {
                   type: 'text',
-                  text: JSON.stringify(result),
+                  text: JSON.stringify(withHint),
                 },
               ],
             })

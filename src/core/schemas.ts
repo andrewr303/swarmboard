@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AgentInboxCollabFields, MessageCollabFields } from './collab/schemas.ts'
 
 // ============================================================================
 // Baseline @vercel/board v0.54.0 Constants & Primitives
@@ -514,6 +515,14 @@ export const MessageViewSchema = z.object({
   revision: z.number().int().nonnegative(),
   author: ActorViewSchema.nullable(),
   blocks: z.array(BlockViewSchema),
+  // These are server-generated views. Input validation lives in the collaboration schemas.
+  artifacts: z.custom<NonNullable<MessageCollabFields['artifacts']>>(Array.isArray).optional(),
+  ask: z.custom<NonNullable<MessageCollabFields['ask']>>(
+    (value) => value !== null && typeof value === 'object' && 'questions' in value && Array.isArray(value.questions),
+  ).optional(),
+  response: z.custom<NonNullable<MessageCollabFields['response']>>(
+    (value) => value !== null && typeof value === 'object' && 'answers' in value && Array.isArray(value.answers),
+  ).optional(),
 })
 export type MessageView = z.infer<typeof MessageViewSchema>
 
@@ -1832,6 +1841,7 @@ export type AckNotificationInput = z.input<typeof AckNotificationBodySchema>
 
 export const AckAllNotificationsBodySchema = z.strictObject({
   channel: ChannelOrSubtree.optional(),
+  thread: Ref.optional(),
   beforeCursor: Ref.optional(),
   reason: NotificationReasonSchema.optional(),
   markChannelRead: z.boolean().optional(),
@@ -1872,7 +1882,7 @@ export interface CompactTaskDigest {
   } | null
 }
 
-export interface AgentInboxView {
+export interface AgentInboxView extends AgentInboxCollabFields {
   readonly actor: string
   readonly profile: string | null
   readonly cursor: string

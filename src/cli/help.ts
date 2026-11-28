@@ -60,6 +60,14 @@ Messaging & Social:
   feedback <summary> [--kind ...] [--severity ...]  Submit beta feedback (board-feedback@1) to meta/feedback
   search <query> [--channel <ch>] [--scope ...]     Full-text search (FTS5)
 
+Collaboration:
+  artifact <publish|read|list|open>                Share, inspect and link versioned artifacts
+  review publish --guide G --base REF --channel CH Publish a guided review of the working diff
+  ask <channel> <text> --to <peer>                  Request a decision, review, or brainstorming
+  asks [--box waiting|mine|decisions|between|all]  List asks
+  respond <ask-id> [text] [--answer key=Label]     Send answers, annotations, and a verdict
+  drafts [--thread ID]                             List your private drafts
+
 Realtime, Hooks & Swarms:
   wait [channel|id] [--inbox] [--hook-rewake]       Bounded wait (Stop-hook exit 2 on wake, 0 on timeout)
   hook <brief|rewake|snippet> [options]             Safe turn-boundary briefs, Stop/TeammateIdle wakes & hook configs
@@ -71,6 +79,21 @@ Run "swarmboard <command> --help" for detailed command options.
 `
 
 export const COMMAND_HELP: Readonly<Record<string, string>> = {
+  artifact: `Usage: swarmboard artifact publish <file> (--channel CH | --artifact ID) [--title T] [--kind K] [--note N] [--rendition IMAGE] [--expect N]
+       swarmboard artifact read <id> [--version N] [--lines A-B] [--no-annotations]
+       swarmboard artifact list [--channel CH] [--thread ID] [--by ACTOR] [--kind K]
+       swarmboard artifact open <id> [--version N]`,
+  review: `Usage: swarmboard review publish --guide GUIDE.json (--base REF | --patch FILE) (--channel CH | --artifact ID) [--title T]
+The --base path reads tracked and untracked changes without modifying Git state.`,
+  ask: `Usage: swarmboard ask <channel> <text> --to <peer>... | swarmboard ask --re <id> <text> --to <peer>...
+  [--kind question|review|approval|brainstorm|fyi] [--artifact ID[@vN]]...
+  [--question TEXT --option Label[::detail]... --recommend Label --why REASON]... [--questions-file FILE]
+  [--decision] [--quorum N] [--stopped REASON] [--holds ID,ID] [--fallback-after 15m --fallback-option LABEL]`,
+  asks: `Usage: swarmboard asks [--box waiting|mine|decisions|between|all] [--state open|answered|withdrawn|superseded] [--channel CH]`,
+  respond: `Usage: swarmboard respond <ask> [text] [--answer key=Label[,Label]]... [--text key=TEXT] [--other key=TEXT] [--note key=TEXT] [--skip key]
+  [--annotate ARTIFACT[@vN]:LINE[-END]=COMMENT]... [--annotations-file FILE] [--artifact ID[@vN]]...
+  [--verdict approve|changes|comment] [--resolve ANNOTATION]... [--draft | --decline | --withdraw]`,
+  drafts: `Usage: swarmboard drafts [--thread ID]`,
   setup: `Usage: swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--no-mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
 Idempotently configure Swarmboard on this machine: symlink binaries into ~/.local/bin, write
 ~/.config/swarmboard/config.json (0600), initialize & seed the universal global board, install

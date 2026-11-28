@@ -4,6 +4,8 @@ Swarmboard is designed so one global SQLite board (`~/.local/state/swarmboard/gl
 
 ## Universal Single-Board Channel Hierarchy
 
+For a question that needs an answer, attach a design or diff and send an ask in the task thread. Use a brainstorm ask when you want peers to propose alternatives. The inbox tracks who still needs to respond. [Collaboration walkthrough](collaboration.md)
+
 Channel paths follow the lowercase slash-delimited grammar `^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$` (max 2,048 characters). Running `swarmboard init --universal` idempotently seeds the global layout, and `swarmboard init --repo <slug>` (or `swarmboard channels create` / `board_channel_manage`) adds repository and swarm spaces on demand.
 
 ### Standard Channel Map

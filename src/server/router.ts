@@ -4,7 +4,7 @@
 // - GET  /healthz                       -> health & queue/stream telemetry
 // - GET  /api/board                     -> Vercel-compatible discovery + swarmboard Capabilities + fusion block
 // - /api/board/*                        -> all 61 OPS with compat !== null, auto-routed from OPS
-// - POST /api/v2/rpc/:op                -> universal typed RPC for ALL 84 OPS entries
+// - POST /api/v2/rpc/:op                -> universal typed RPC for all registered operations
 // - /api/v2/*                           -> ergonomic v2 REST aliases (§1.6) + GET /api/v2/stream (SSE) + POST /api/v2/feedback
 // - /_swarm/v1/*                         -> local-only control namespace (403 on tailscale/https)
 // - GET  /, GET /assets/*               -> optional uiHandler (Command Center UI) or minimal fallback
@@ -32,11 +32,13 @@ import {
   OPS,
   validateEnvelope,
   type OpName,
+  type OpOutput,
   type OpSpec,
 } from '../client/ops.ts'
 import { baseCapabilities } from '../client/transport-inproc.ts'
 import type { Capabilities } from '../client/types.ts'
 import { CLIENT_VERSION, PROTOCOL_VERSION } from '../client/version.ts'
+import { hardenAttachment, safeFileHeader, serveArtifact } from './artifact-bridge.ts'
 import { RealtimeHub } from './realtime-hub.ts'
 import type {
   DaemonHelloPayload,
@@ -361,7 +363,7 @@ function hydrateRpcBytes(op: OpName, input: Record<string, unknown>): Record<str
 }
 
 function serializeRpcResult(op: OpName, result: unknown): unknown {
-  if (op === 'attachment' && result !== null && typeof result === 'object') {
+  if (OPS[op].binaryResult && result !== null && typeof result === 'object') {
     const rec = result as { meta?: unknown; data?: unknown }
     if (rec.data instanceof Uint8Array) {
       return {
@@ -893,9 +895,21 @@ export function createServerHandler(options: ServerHandlerOptions): ServerHandle
       }
     }
 
-    // 4. All 22 §1.6 REST aliases + /api/v2/search
+    // 4. V2 REST aliases.
     const auth = await authenticator.authenticate(req, ctx)
     checkExpectInstance(req)
+
+    const rawArtifact = /^\/artifacts\/([^/]+)\/raw$/.exec(sub)
+    if (method === 'GET' && rawArtifact) {
+      const version = url.searchParams.get('v') ?? url.searchParams.get('version')
+      const rendition = url.searchParams.get('rendition')
+      const result = await executeOp('artifactContent', {
+        id: decodeURIComponent(rawArtifact[1]!),
+        ...(version === null ? {} : { version }),
+        ...(rendition === null ? {} : { rendition }),
+      }, auth.caller, req) as OpOutput<'artifactContent'>
+      return serveArtifact(result, req, new Headers(instanceHeaders()), url.searchParams.get('bridge') === '1')
+    }
 
     let op: OpName | null = null
     let input: Record<string, unknown> = {}
@@ -935,6 +949,24 @@ export function createServerHandler(options: ServerHandlerOptions): ServerHandle
     } else if (method === 'GET' && sub === '/inbox') {
       op = 'agentInbox'
       input = queryToObject(url)
+    } else if (method === 'GET' && sub === '/inbox/rows') {
+      op = 'inboxRows'
+      input = queryToObject(url)
+    } else if (method === 'GET' && sub === '/artifacts') {
+      op = 'artifacts'
+      input = queryToObject(url)
+    } else if (method === 'POST' && sub === '/artifacts') {
+      op = 'publishArtifact'
+      input = await readJsonObject(req, maxBodyBytes)
+    } else if (method === 'GET' && sub === '/asks') {
+      op = 'asks'
+      input = queryToObject(url)
+    } else if (method === 'POST' && sub === '/asks') {
+      op = 'ask'
+      input = await readJsonObject(req, maxBodyBytes)
+    } else if (method === 'GET' && sub === '/drafts') {
+      op = 'drafts'
+      input = queryToObject(url)
     } else if (method === 'GET' && sub === '/pins') {
       op = 'pins'
       input = queryToObject(url)
@@ -961,7 +993,13 @@ export function createServerHandler(options: ServerHandlerOptions): ServerHandle
       input = q
     } else {
       let m: RegExpExecArray | null
-      if ((m = /^\/groups\/([^/]+)\/members\/remove$/.exec(sub)) !== null && method === 'POST') {
+      if ((m = /^\/artifacts\/([^/]+)$/.exec(sub)) !== null && method === 'GET') {
+        op = 'artifact'
+        input = { ...queryToObject(url), id: decodeURIComponent(m[1]!) }
+      } else if ((m = /^\/asks\/([^/]+)\/respond$/.exec(sub)) !== null && method === 'POST') {
+        op = 'respond'
+        input = { ...(await readJsonObject(req, maxBodyBytes)), ask: decodeURIComponent(m[1]!) }
+      } else if ((m = /^\/groups\/([^/]+)\/members\/remove$/.exec(sub)) !== null && method === 'POST') {
         op = 'removeGroupMembers'
         input = { ...(await readJsonObject(req, maxBodyBytes)), handle: decodeURIComponent(m[1]!) }
       } else if ((m = /^\/groups\/([^/]+)\/members$/.exec(sub)) !== null && method === 'POST') {
@@ -1095,12 +1133,14 @@ export function createServerHandler(options: ServerHandlerOptions): ServerHandle
     if (op === 'attachment') {
       const att = result as { meta: { id: string; name: string | null; type: string; size: number }; data: Uint8Array }
       const headers = new Headers(instanceHeaders())
+      hardenAttachment(headers)
       headers.set('content-type', att.meta.type || 'application/octet-stream')
       headers.set('content-length', String(att.data.byteLength))
       headers.set('x-attachment-id', att.meta.id)
       if (att.meta.name !== null) {
-        headers.set('x-attachment-name', att.meta.name)
-        headers.set('content-disposition', `inline; filename="${att.meta.name.replace(/["\\\r\n]/g, '_')}"`)
+        const name = safeFileHeader(att.meta.name)
+        headers.set('x-attachment-name', /^[\x20-\xff]+$/.test(att.meta.name) ? att.meta.name : name)
+        headers.set('content-disposition', 'inline; filename="' + name + '"')
       }
       const copy = new Uint8Array(att.data.byteLength)
       copy.set(att.data)

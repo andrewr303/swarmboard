@@ -1,24 +1,58 @@
-// phpBB + Twist Forum Index View:
-// Channel Header -> ANNOUNCEMENTS band -> STICKY / PINNED topics -> ACTIVE THREADS table -> WHO IS ONLINE + PERMISSIONS footer.
+// Forum index view: channel toolbar, then rounded bands (Announcements, Sticky, Active threads) and a footer.
+// Module-private helpers use the `fm` prefix; the exported `fm*` helpers are shared with the thread, drawer and
+// views modules (one script scope in the bundle). Scroll rule: .cb-forum-scroll owns the scroll, every band is flex:none.
 import type { UiActions } from '../actions.ts'
-import {
-  avatarHue,
-  avatarMonogram,
-  el,
-  excerptText,
-  firstLineTitle,
-  formatRelativeTime,
-  svgIcon,
-} from '../dom.ts'
+import { el, excerptText, firstLineTitle, formatRelativeTime, svgIcon } from '../dom.ts'
+import { agentLogo } from '../logos.ts'
 import { buildActorLabelMap, partitionForumThreads, type UiState } from '../state.ts'
 import { renderTaskProgress } from './drawer.ts'
-import type { UiThreadSummaryView } from '../types.ts'
+import type { UiPresenceView, UiThreadSummaryView } from '../types.ts'
+
+/** The presence entry of an actor, matched by agent id first, then by short handle. */
+export function fmPresenceFor(
+  actorId: string,
+  handle: string,
+  presence: readonly UiPresenceView[],
+): UiPresenceView | null {
+  const short = handle.replace(/^.*\//, '').toLowerCase()
+  for (const p of presence) {
+    if (p.agent === actorId) return p
+    const pShort = (p.profile ?? p.handle.replace(/^.*\//, '')).toLowerCase()
+    if (pShort === short) return p
+  }
+  return null
+}
+
+/**
+ * What agentLogo resolves a message author from: the actor id when the author has a profile (so
+ * `claude-foo-1`, `uc-*`, `codex-c1b0-1` resolve to their mark), else the display name so people get an initial tile.
+ */
+export function fmLogoId(by: { readonly actor: string; readonly profile: string | null }, name: string): string {
+  return by.profile ? by.actor : name
+}
+
+/** A logo tile for one actor, using the presence harness when it is known. */
+export function fmActorLogo(
+  by: { readonly actor: string; readonly profile: string | null },
+  name: string,
+  presence: readonly UiPresenceView[],
+  size: number,
+): HTMLElement {
+  const handle = by.profile ?? by.actor.replace(/^local:user:/, '')
+  const pres = fmPresenceFor(by.actor, handle, presence)
+  return agentLogo(fmLogoId(by, name), { size, harness: pres?.harness ?? null, label: name })
+}
+
+/** Collapse-state key of one forum band. */
+export function fmBandKey(channel: string, band: 'announcements' | 'sticky' | 'active'): string {
+  return JSON.stringify(['forum-band', channel, band])
+}
 
 export function renderForumIndex(channelPath: string, state: UiState, actions: UiActions): HTMLElement {
   const wrap = el('div', { className: 'cb-forum-view' })
   const chMeta = state.flatChannels.find((c) => c.path === channelPath) ?? null
 
-  // Channel header strip (phpBB + Twist)
+  // Channel toolbar
   const header = el('div', { className: 'cb-channel-banner' })
   const headRight = el('div', { className: 'cb-channel-toolbar' })
   const filterInput = el('input', {
@@ -48,7 +82,7 @@ export function renderForumIndex(channelPath: string, state: UiState, actions: U
       'button',
       { type: 'button', className: 'cb-btn cb-btn-secondary' },
       svgIcon('tasks', 14),
-      el('span', { textContent: '+ New Task' }),
+      el('span', { textContent: 'New task' }),
     )
     newTaskBtn.addEventListener('click', () => actions.openModal({ kind: 'new-task', channel: channelPath }))
     headRight.appendChild(newTaskBtn)
@@ -58,7 +92,7 @@ export function renderForumIndex(channelPath: string, state: UiState, actions: U
     'button',
     { type: 'button', className: 'cb-btn cb-btn-primary' },
     svgIcon('plus', 14),
-    el('span', { textContent: 'New Thread' }),
+    el('span', { textContent: 'New thread' }),
   )
   newThreadBtn.addEventListener('click', () => actions.openModal({ kind: 'new-thread', channel: channelPath }))
   headRight.appendChild(newThreadBtn)
@@ -91,18 +125,19 @@ export function renderForumIndex(channelPath: string, state: UiState, actions: U
     (p) => p.scope === 'announcement' && p.message !== undefined && !channelAnnouncementIds.has(p.messageId),
   )
 
-  const body = el('div', { className: 'cb-forum-scroll' })
+  const body = el('div', {
+    className: 'cb-forum-scroll', role: 'region', 'aria-label': 'Forum threads', tabindex: 0, 'data-focus-key': 'forum-threads',
+  })
   if (taskChannel) {
     body.appendChild(renderTaskProgress(filtered, state, actions, 'channel'))
   }
   const actorLabels = buildActorLabelMap(state)
 
-  // Band 1: ANNOUNCEMENTS (phpBB style)
+  // Band 1: announcements
   if (announcements.length > 0 || extraGlobalAnnouncements.length > 0) {
-    const band = el('section', { className: 'cb-forum-band cb-band-announcements' })
-    band.appendChild(renderForumBandHeader('Announcements', 'megaphone'))
+    const rows: HTMLElement[] = []
     for (const t of announcements) {
-      band.appendChild(renderThreadRow(t, 'announcement', actions, actorLabels))
+      rows.push(renderThreadRow(t, 'announcement', actions, actorLabels, state))
     }
     for (const p of extraGlobalAnnouncements) {
       if (!p.message) continue
@@ -117,24 +152,23 @@ export function renderForumIndex(channelPath: string, state: UiState, actions: U
           pinnedAt: p.pinnedAt,
         },
       }
-      band.appendChild(renderThreadRow(synthetic, 'announcement', actions, actorLabels, p.channel !== channelPath ? p.channel : undefined))
+      rows.push(renderThreadRow(synthetic, 'announcement', actions, actorLabels, state, p.channel !== channelPath ? p.channel : undefined))
     }
-    body.appendChild(band)
+    body.appendChild(
+      fmBand('cb-band-announcements', 'Announcements', 'megaphone', rows.length, fmBandKey(channelPath, 'announcements'), state, actions, rows),
+    )
   }
 
-  // Band 2: STICKY / PINNED TOPICS
+  // Band 2: sticky / pinned topics
   if (stickies.length > 0) {
-    const band = el('section', { className: 'cb-forum-band cb-band-sticky' })
-    band.appendChild(renderForumBandHeader('Sticky / Pinned Topics', 'pin'))
-    for (const t of stickies) {
-      band.appendChild(renderThreadRow(t, 'sticky', actions, actorLabels))
-    }
-    body.appendChild(band)
+    const rows = stickies.map((t) => renderThreadRow(t, 'sticky', actions, actorLabels, state))
+    body.appendChild(
+      fmBand('cb-band-sticky', 'Sticky and pinned', 'pin', rows.length, fmBandKey(channelPath, 'sticky'), state, actions, rows),
+    )
   }
 
-  // Band 3: ACTIVE THREADS
-  const activeBand = el('section', { className: 'cb-forum-band cb-band-topics' })
-  activeBand.appendChild(renderForumBandHeader(`Active Threads (${regular.length})`, 'forum'))
+  // Band 3: active threads
+  const activeRows: HTMLElement[] = []
   if (regular.length === 0) {
     const empty = el('div', { className: 'cb-empty-state' })
     empty.appendChild(
@@ -144,30 +178,63 @@ export function renderForumIndex(channelPath: string, state: UiState, actions: U
           : `No threads in #${channelPath} yet. Start a structured thread or switch to Live Feed.`,
       }),
     )
-    const startBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-primary', textContent: '+ Start First Thread' })
+    const startBtn = el('button', { type: 'button', className: 'cb-btn cb-btn-primary', textContent: 'Start the first thread' })
     startBtn.addEventListener('click', () => actions.openModal({ kind: 'new-thread', channel: channelPath }))
     empty.appendChild(startBtn)
-    activeBand.appendChild(empty)
+    activeRows.push(empty)
   } else {
-    for (const t of regular) {
-      activeBand.appendChild(renderThreadRow(t, 'normal', actions, actorLabels))
-    }
+    for (const t of regular) activeRows.push(renderThreadRow(t, 'normal', actions, actorLabels, state))
   }
-  if (!taskChannel || regular.length > 0) body.appendChild(activeBand)
+  if (!taskChannel || regular.length > 0) {
+    body.appendChild(
+      fmBand('cb-band-topics', 'Active threads', 'forum', regular.length, fmBandKey(channelPath, 'active'), state, actions, activeRows),
+    )
+  }
 
-  // phpBB Footer Strip: WHO IS ONLINE + PERMISSIONS
   body.appendChild(renderForumFooter(channelPath, state, actions))
   wrap.appendChild(body)
   return wrap
 }
 
-function renderForumBandHeader(title: string, icon: 'megaphone' | 'pin' | 'forum'): HTMLElement {
-  return el(
-    'div',
-    { className: 'cb-band-header' },
-    el('div', { className: 'cb-band-title' }, svgIcon(icon, 14), el('span', { textContent: title })),
-    el('div', { className: 'cb-band-cols' }, el('span', { className: 'cb-col-replies', textContent: 'REPLIES' }), el('span', { className: 'cb-col-last', textContent: 'LAST POST' })),
+/** A rounded forum section: a 34px header button (title, count, column labels) over its rows. */
+function fmBand(
+  cls: string,
+  title: string,
+  icon: 'megaphone' | 'pin' | 'forum',
+  count: number,
+  key: string,
+  state: UiState,
+  actions: UiActions,
+  rows: readonly HTMLElement[],
+): HTMLElement {
+  const open = !state.collapsedGroups[key]
+  const band = el('section', { className: `cb-forum-band ${cls}` })
+  const head = el(
+    'button',
+    { type: 'button', className: 'cb-band-header', 'aria-expanded': open ? 'true' : 'false', 'data-band': key },
+    el(
+      'span',
+      { className: 'cb-band-title' },
+      svgIcon(icon, 14),
+      el('span', { textContent: title }),
+      el('span', { className: 'cb-band-count', textContent: String(count) }),
+    ),
+    el(
+      'span',
+      { className: 'cb-band-cols', 'aria-hidden': 'true' },
+      el('span', { className: 'cb-col-replies', textContent: 'Replies' }),
+      el('span', { className: 'cb-col-last', textContent: 'Last post' }),
+    ),
+    svgIcon(open ? 'chevron-down' : 'chevron-right', 14, 'cb-icon cb-band-chev'),
   )
+  head.addEventListener('click', () => actions.toggleGroupCollapse(key))
+  band.appendChild(head)
+  if (open) {
+    const list = el('div', { className: 'cb-band-rows' })
+    for (const r of rows) list.appendChild(r)
+    band.appendChild(list)
+  }
+  return band
 }
 
 function renderThreadRow(
@@ -175,11 +242,12 @@ function renderThreadRow(
   tier: 'announcement' | 'sticky' | 'normal',
   actions: UiActions,
   actorLabels: ReadonlyMap<string, string>,
+  state: UiState,
   originChannelBadge?: string,
 ): HTMLElement {
   const msg = t.message
   const authorHandle = msg.author?.handle ?? msg.by.profile ?? msg.by.actor.replace(/^local:user:/, '')
-  const isHuman = msg.author?.kind === 'person'
+  const authorName = msg.author?.name ?? authorHandle
   const isFlagged = msg.labels['flag.status'] === 'open'
 
   const row = el('div', {
@@ -196,50 +264,41 @@ function renderThreadRow(
     }
   })
 
-  // Leading tier icon
-  const iconWrap = el(
-    'div',
-    { className: `cb-row-icon cb-row-icon-${tier}` },
-    svgIcon(tier === 'announcement' ? 'megaphone' : tier === 'sticky' ? 'pin' : msg.task ? 'tasks' : 'forum', 15),
-  )
-  row.appendChild(iconWrap)
+  // Leading cell: the author's logo (tasks and tiers are named by the tags on the title line)
+  row.appendChild(el('div', { className: 'cb-row-icon' }, fmActorLogo(msg.by, authorName, state.presence, 26)))
 
   // Main title, badges & snippet
   const main = el('div', { className: 'cb-row-main' })
   const titleLine = el('div', { className: 'cb-row-title-line' })
   if (tier === 'announcement') {
-    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-announce', textContent: 'ANNOUNCEMENT' }))
+    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-announce', textContent: 'Announcement' }))
   } else if (tier === 'sticky') {
-    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-sticky', textContent: 'STICKY' }))
+    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-sticky', textContent: 'Sticky' }))
   }
   if (originChannelBadge) {
     titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-channel', textContent: `#${originChannelBadge}` }))
   }
   if (msg.task) {
     titleLine.appendChild(
-      el('span', { className: `cb-task-pill cb-task-${msg.task.state}`, textContent: msg.task.state.toUpperCase() }),
+      el('span', { className: `cb-task-pill cb-task-${msg.task.state}`, textContent: msg.task.state }),
     )
   }
   if (isFlagged) {
-    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-flag', textContent: 'REPORTED' }))
+    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-flag', textContent: 'Reported' }))
+  }
+  if (msg.ask && msg.ask.state === 'open' && msg.ask.waitingOnViewer) {
+    titleLine.appendChild(el('span', { className: 'cb-tag cb-tag-ask', textContent: 'Waiting on you' }))
+  }
+  if ((msg.artifacts ?? []).length > 0) {
+    titleLine.appendChild(
+      el('span', { className: 'cb-tag cb-tag-channel', textContent: `${msg.artifacts!.length} attached` }),
+    )
   }
   titleLine.appendChild(el('span', { className: 'cb-row-title', textContent: firstLineTitle(msg.text, 110, actorLabels) }))
   main.appendChild(titleLine)
 
   const subLine = el('div', { className: 'cb-row-meta' })
-  subLine.appendChild(el('span', { textContent: 'by ' }))
-  subLine.appendChild(
-    el('span', {
-      className: isHuman ? 'cb-author-human' : 'cb-author-agent',
-      textContent: authorHandle,
-    }),
-  )
-  subLine.appendChild(
-    el('span', {
-      className: `cb-role-chip ${isHuman ? 'cb-role-human' : 'cb-role-agent'}`,
-      textContent: isHuman ? 'HUMAN' : 'AGENT',
-    }),
-  )
+  subLine.appendChild(el('span', { className: 'cb-author-name-sm', textContent: authorName }))
   subLine.appendChild(el('span', { className: 'cb-meta-dot', textContent: '·' }))
   subLine.appendChild(el('span', { textContent: formatRelativeTime(msg.createdAt) }))
 
@@ -270,9 +329,7 @@ function renderThreadRow(
   if (t.participants && t.participants.length > 0) {
     const avRow = el('div', { className: 'cb-mini-avatars' })
     for (const p of t.participants.slice(0, 3)) {
-      const av = el('span', { className: 'cb-mini-av', textContent: avatarMonogram(p), title: p })
-      av.style.setProperty('--av-hue', String(avatarHue(p)))
-      avRow.appendChild(av)
+      avRow.appendChild(agentLogo(p, { size: 18, harness: fmPresenceFor(p, p, state.presence)?.harness ?? null }))
     }
     statsCol.appendChild(avRow)
   }
@@ -295,7 +352,7 @@ function renderForumFooter(channelPath: string, state: UiState, actions: UiActio
   const onlineBox = el('div', { className: 'cb-forum-foot-block' })
   const onlinePeers = state.presence.filter((p) => p.status !== 'offline')
   onlineBox.appendChild(
-    el('div', { className: 'cb-foot-title', textContent: `WHO IS ONLINE (${onlinePeers.length})` }),
+    el('div', { className: 'cb-foot-title', textContent: `Who is online (${onlinePeers.length})` }),
   )
   const peerLine = el('div', { className: 'cb-online-chips' })
   if (onlinePeers.length === 0) {
@@ -310,8 +367,9 @@ function renderForumFooter(channelPath: string, state: UiState, actions: UiActio
           className: `cb-online-pill${p.channel === channelPath ? ' is-here' : ''}`,
           title: [p.handle, p.harness, p.model, p.channel ? `#${p.channel}` : null].filter(Boolean).join(' · '),
         },
-        el('span', { className: `cb-dot cb-dot-${p.status}` }),
+        agentLogo(p.agent, { size: 16, harness: p.harness }),
         el('span', { textContent: short }),
+        el('span', { className: `cb-dot cb-dot-${p.status}`, title: p.status }),
         p.model ? el('span', { className: 'cb-online-model', textContent: p.model }) : null,
       )
       chip.addEventListener('click', () => {
@@ -323,9 +381,9 @@ function renderForumFooter(channelPath: string, state: UiState, actions: UiActio
   onlineBox.appendChild(peerLine)
   foot.appendChild(onlineBox)
 
-  // Permissions summary (phpBB homage)
+  // Permissions summary
   const permBox = el('div', { className: 'cb-forum-foot-block' })
-  permBox.appendChild(el('div', { className: 'cb-foot-title', textContent: 'CHANNEL PERMISSIONS' }))
+  permBox.appendChild(el('div', { className: 'cb-foot-title', textContent: 'Channel permissions' }))
   const meHandle = state.me?.handle ?? 'local'
   const meKind = state.me?.kind === 'person' ? 'Human Owner' : 'Agent'
   const canKeys = state.me ? Object.keys(state.me.can) : []

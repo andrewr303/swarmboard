@@ -211,6 +211,10 @@ function formatHttpOrigin(host: string, port: number): string {
 function normalizeDaemonStatus(raw: DaemonStatusResult): DaemonStatusInfo {
   const tcp = raw.hello?.tcp ?? raw.endpoint?.tcp ?? null
   const st = raw.status ?? null
+  const queue = st?.queueStats
+  const queueStats = queue && typeof queue === 'object' && !Array.isArray(queue)
+    ? Object.fromEntries(Object.entries(queue).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
+    : undefined
   return {
     running: raw.running,
     pid: raw.hello?.pid ?? raw.endpoint?.pid ?? null,
@@ -222,6 +226,7 @@ function normalizeDaemonStatus(raw: DaemonStatusResult): DaemonStatusInfo {
     uptimeMs: typeof st?.['uptimeMs'] === 'number' ? st['uptimeMs'] : null,
     streams: typeof st?.['streams'] === 'number' ? st['streams'] : null,
     queueDepth: typeof st?.['queueDepth'] === 'number' ? st['queueDepth'] : null,
+    ...(queueStats !== undefined ? { queueStats } : {}),
     logPath: raw.logFile ?? raw.paths?.logFile ?? null,
     idleExitS: raw.hello?.idleExitS ?? raw.endpoint?.idleExitS ?? null,
   }
@@ -264,6 +269,7 @@ export function createDefaultHostBridge(): CliHostBridge {
         ...ctx.flags,
         identity: localId.provider,
         context: rCtx,
+        warn: ctx.warn,
         ...(token !== undefined ? { token } : {}),
       })
     },
@@ -437,6 +443,24 @@ export function createDefaultHostBridge(): CliHostBridge {
         probePort('127.0.0.1', 4100),
       ])
 
+      const selection: DoctorReport['selection'] = (() => {
+        const source = res.source
+        if (res.target.kind === 'url') return { mode: 'remote', reason: 'remote board URL', source }
+        if (res.policy.inProcess || res.target.kind === 'memory') return { mode: 'in-process', reason: 'in-process board', source }
+        if (!boardSection.exists) return null
+        if (res.policy.mode === 'file') return res.policy.authEnforce ? null : { mode: 'shared-file', reason: 'mode file', source }
+        if (daemonInfo.running) {
+          const mode = res.policy.mode === 'auto' ? daemonInfo.tcpUrl ? 'service' : 'daemon' : res.policy.mode
+          return { mode, source, reason: 'live daemon verified', ...(daemonInfo.tcpUrl ? { uiOrigin: daemonInfo.tcpUrl } : {}) }
+        }
+        if (res.policy.mode === 'daemon' && res.policy.daemon.spawn === 'on-demand') {
+          return { mode: 'daemon', reason: 'daemon will attempt startup on connect', source }
+        }
+        if (res.policy.mode === 'auto' && !res.policy.authEnforce) {
+          return { mode: 'shared-file', reason: 'auto: no live daemon', fallback: 'no_live_daemon', source }
+        }
+        return null
+      })()
       return {
         ok,
         version: CLIENT_VERSION,
@@ -455,7 +479,8 @@ export function createDefaultHostBridge(): CliHostBridge {
         layout: layoutSection,
         daemon: daemonInfo,
         ports: [port4180, port4100],
-        fallbacks: 0,
+        selection,
+        fallbacks: selection?.fallback ? 1 : 0,
         warnings,
         trustDisclosure: TRUST_DISCLOSURE,
       }

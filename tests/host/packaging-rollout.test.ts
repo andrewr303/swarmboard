@@ -50,7 +50,7 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     expect(Object.keys(pkg.dependencies).sort()).toEqual(['jose', 'zod'])
   })
 
-  it('dist/ contains all 6 bundles + .d.mts files, exact 342/342 core exports, and 0 core/zod imports in client.mjs', async () => {
+  it('dist/ contains all 6 bundles + .d.mts files, exact 351/351 core exports, and 0 core/zod imports in client.mjs', async () => {
     const expectedFiles = [
       'core.mjs',
       'core.d.mts',
@@ -68,11 +68,11 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
       expect(fs.statSync(full).size, `${rel} empty`).toBeGreaterThan(0)
     }
 
-    // 1. dist/core.mjs exact 342/342 exports matching public-surface.allow.json
+    // 1. dist/core.mjs exact 351/351 exports matching public-surface.allow.json
     const coreMod = (await import(pathToFileURL(path.join(DIST_DIR, 'core.mjs')).href)) as Record<string, unknown>
     const coreKeys = Object.keys(coreMod).sort()
     expect(coreKeys).toEqual([...allowedCoreExports].sort())
-    expect(coreKeys).toHaveLength(342)
+    expect(coreKeys).toHaveLength(351)
 
     // 2. dist/client.mjs has zero runtime imports of core or zod
     const clientSrc = fs.readFileSync(path.join(DIST_DIR, 'client.mjs'), 'utf8')
@@ -85,7 +85,7 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     const clientMod = (await import(pathToFileURL(path.join(DIST_DIR, 'client.mjs')).href)) as Record<string, unknown>
     expect(typeof clientMod['createBoardClient']).toBe('function')
     expect(Array.isArray(clientMod['OP_NAMES'])).toBe(true)
-    expect((clientMod['OP_NAMES'] as unknown[]).length).toBe(84)
+    expect((clientMod['OP_NAMES'] as unknown[]).length).toBe(93)
 
     // 3. dist/host.mjs exports connect() and never leaks src/core/internal.ts symbols
     const hostMod = (await import(pathToFileURL(path.join(DIST_DIR, 'host.mjs')).href)) as Record<string, unknown>
@@ -330,7 +330,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     const run1 = JSON.parse(run1Raw)
     expect(run1.ok).toBe(true)
     expect(run1.globalBoard.doctorOk).toBe(true)
-    expect(run1.globalBoard.schemaVersion).toBe(5)
+    expect(run1.globalBoard.schemaVersion).toBe(6)
     expect(run1.globalBoard.schemaId).toBe('board-feedback@1')
     expect(run1.globalBoard.channelsCreated).toBe(6)
     expect(run1.globalBoard.groupsCreated).toBe(10)

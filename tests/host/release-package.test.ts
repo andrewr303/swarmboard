@@ -94,7 +94,7 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     }
     expect(setupJson.ok).toBe(true)
     expect(setupJson.globalBoard.doctorOk).toBe(true)
-    expect(setupJson.globalBoard.schemaVersion).toBe(5)
+    expect(setupJson.globalBoard.schemaVersion).toBe(6)
     expect(setupJson.globalBoard.channelsCreated).toBe(6)
     expect(setupJson.instructions).toEqual([])
     expect(fs.readFileSync(path.join(home, 'AGENTS.md'), 'utf8')).not.toContain('swarmboard:universal:start')
@@ -220,6 +220,8 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
     expect(npmEntries).toContain('package/dist/bin/swarmboard.mjs')
     expect(npmEntries).toContain('package/docs/skill/SKILL.md')
     expect(npmEntries).toContain('package/docs/integrations.md')
+    expect(npmEntries).toContain('package/docs/collaboration.md')
+    expect(npmEntries).toContain('package/docs/write-contention.md')
     expect(npmEntries.some((e) => e.startsWith('package/src/'))).toBe(false)
     expect(npmEntries.some((e) => e.startsWith('package/tests/'))).toBe(false)
     expect(npmEntries.some((e) => e.startsWith('package/scripts/'))).toBe(false)
@@ -239,6 +241,8 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
     )
     expect(instRes.status, `install.sh stderr: ${instRes.stderr}\nstdout: ${instRes.stdout}`).toBe(0)
     expect(fs.readFileSync(path.join(appDir, 'docs/integrations.md'), 'utf8')).toContain('andrewcode-json')
+    expect(fs.readFileSync(path.join(appDir, 'docs/collaboration.md'), 'utf8')).toContain('board_respond')
+    expect(fs.readFileSync(path.join(appDir, 'docs/write-contention.md'), 'utf8')).toContain('busyGiveUps')
     const andrewMcp = JSON.parse(fs.readFileSync(path.join(home, '.andrewcode/mcp.json'), 'utf8'))
     expect(andrewMcp.mcpServers.swarmboard.command).toBe(path.join(binDir, 'swarmboard-mcp'))
     for (const name of ['AGENTS.md', 'CLAUDE.md']) {
@@ -273,7 +277,7 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
       execFileSync(cliBin, ['doctor', '--json'], { cwd: os.tmpdir(), env, encoding: 'utf8' }),
     ) as { ok: boolean; board: { schemaVersion: number } }
     expect(doctorOut.ok).toBe(true)
-    expect(doctorOut.board.schemaVersion).toBe(5)
+    expect(doctorOut.board.schemaVersion).toBe(6)
 
     const postOut = JSON.parse(
       execFileSync(cliBin, ['post', 'general', 'hello @codex from standalone release', '--as', 'claude', '--json'], {

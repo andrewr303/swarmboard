@@ -164,6 +164,17 @@ import type { FtsSearchHit, FtsSearchQuery, SchemaInfo, StorageBackend, StoredEv
 import { identityOf, type PostedRoot, type TaskHost, type TaskRootInput, type TaskRootOption } from './tasks/host.ts'
 import { RESERVED_SYSTEM_IDS, SCHEDULE_ACTOR_ID, systemAuthor } from './system.ts'
 import { TaskService, type TaskServiceOptions } from './tasks/task-service.ts'
+import { CollabService, type CollabHost, type RespondResult } from './collab/index.ts'
+import type {
+  ArtifactBytes,
+  ArtifactDetail,
+  ArtifactView,
+  AskListItem,
+  AskRecipientView,
+  DraftView,
+  InboxRowsPage,
+  PublishedArtifact,
+} from './collab/schemas.ts'
 
 export {
   GROUP_FANOUT_MAX,
@@ -2496,7 +2507,9 @@ export class BoardService {
   /** The grants as loadGrants last read them, as grantsKey writes them. */
   private lastGrantsKey = ''
   private taskService: TaskService | null = null
+  private collabService: CollabService | null = null
   private v2TablesPresent = false
+  private collabTablesPresent = false
 
   constructor(store: StorageBackend, options: BoardServiceOptions = {}) {
     const eventsWaitPollMs =
@@ -2537,6 +2550,39 @@ export class BoardService {
   get tasks(): TaskService {
     this.taskService ??= new TaskService(this.taskHost(), this.options.tasks)
     return this.taskService
+  }
+
+  /** The collaboration engine (artifacts, asks, responses, annotations, drafts, inbox rows), on this service's port. */
+  get collab(): CollabService {
+    this.collabService ??= new CollabService(this.collabHost())
+    return this.collabService
+  }
+
+  /** The narrow port the collaboration engine reaches this service through. */
+  private collabHost(): CollabHost {
+    return {
+      store: this.store,
+      now: () => this.nowMs(),
+      admit: (caller) => this.requireAdmitted(caller).caller,
+      tx: (fn) => this.tx(fn),
+      authorize: (access, permission, channel, hidden) => authorizeChannel(access, permission, channel, hidden),
+      loadMessage: (id) => this.loadStoredMessage(id),
+      post: (caller, input) => this.postMessageAs(caller, input),
+      view: (msg, access, viewer) => this.toMessageView(msg, this.getActorsMap(), access, viewer),
+      actorSeenInTx: (caller) => this.upsertActorInTx(caller),
+      actorView: (actorId) => this.actorViewFor(actorId, this.getActorsMap()),
+      insertNotificationsInTx: (items, meta) => this.insertNotificationsInTx(items, meta),
+    }
+  }
+
+  /** Whether this file has the collaboration tables (step 6): an older file reads without them. */
+  private hasCollabTables(): boolean {
+    if (this.collabTablesPresent) return true
+    const row = this.store.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'board_asks' LIMIT 1")
+      .get()
+    if (row) this.collabTablesPresent = true
+    return this.collabTablesPresent
   }
 
   /** The narrow port the task engine reaches this service through (M2_DESIGN 2.5.2). */
@@ -2950,13 +2996,19 @@ export class BoardService {
     return { url: link.url, message: null, snapshot: null, unavailable: 'not_readable' }
   }
 
+  /**
+   * `viewer` (the caller a read is for) fills the viewer-relative facts of an ask the message carries:
+   * whether it waits on them, whether they answered, whether their answer decides. Without it they read false.
+   */
   private toMessageView(
     msg: StoredMessage,
     actors: Map<string, StoredActor>,
     access: Access,
+    viewer?: CallerContext,
   ): MessageView {
     const readableLinks: LinkView[] = msg.links.map((link) => this.linkViewFor(link, access))
     return {
+      ...(this.hasCollabTables() ? this.collab.messageFields(msg, access, viewer) : {}),
       id: String(msg.id),
       channel: msg.channel,
       text: msg.text,
@@ -4452,6 +4504,8 @@ export class BoardService {
 
       // A task's root deleted cancels the task first, while the root still wears its labels (M2_DESIGN 2.7.12).
       if (msg.task) this.tasks.rootHooks.onRootDeletingInTx(msg, identityOf(caller))
+      // An open ask goes with the message that carries it: nobody is left waiting on a deleted question.
+      if (this.hasCollabTables()) this.collab.onMessageDeletedInTx(msg.id, caller.actor.id)
       const now = new Date(this.nowMs()).toISOString()
       const event = this.store.appendEvent({
         type: 'message.deleted',
@@ -4564,14 +4618,14 @@ export class BoardService {
             .all(rootId, query.limit ?? -1) as Array<{ data: string }>)
 
     const actors = this.getActorsMap()
-    const replies = rows.map((r) => this.toMessageView(JSON.parse(r.data) as StoredMessage, actors, access))
+    const replies = rows.map((r) => this.toMessageView(JSON.parse(r.data) as StoredMessage, actors, access, caller))
     const schedRows = this.store.db
       .prepare("SELECT data FROM board_schedules WHERE re = ? AND state = 'pending' ORDER BY seq ASC")
       .all(rootId) as Array<{ data: string }>
     const schedules = schedRows.map((r) => JSON.parse(r.data) as ScheduleView)
 
     return {
-      message: this.toMessageView(root, actors, access),
+      message: this.toMessageView(root, actors, access, caller),
       replies,
       cursor: String(this.store.getHeadIndex()),
       // Always the list, empty or not, as the original sends it (a2.ts:568 schedules.forThread).
@@ -4605,7 +4659,7 @@ export class BoardService {
     // its cursor reaches the rest; any other has all there is, up to the head (original a2.ts:531-532).
     const stopped = afterId !== undefined && messages.length === limit ? messages.at(-1)!.id : head
     return {
-      messages: messages.map((m) => this.toMessageView(m, actors, access)),
+      messages: messages.map((m) => this.toMessageView(m, actors, access, caller)),
       cursor: String(stopped),
     }
   }
@@ -4836,9 +4890,9 @@ export class BoardService {
         participants = pRows.map((p) => actors.get(p.by_actor)?.handle ?? p.by_actor)
       }
       return {
-        message: this.toMessageView(r.msg, actors, access),
+        message: this.toMessageView(r.msg, actors, access, caller),
         replies: r.replies,
-        last: lastRow ? this.toMessageView(JSON.parse(lastRow.data) as StoredMessage, actors, access) : null,
+        last: lastRow ? this.toMessageView(JSON.parse(lastRow.data) as StoredMessage, actors, access, caller) : null,
         ...(pinBadge ? { pin: pinBadge } : {}),
         ...(participants ? { participants } : {}),
       }
@@ -8952,6 +9006,12 @@ export class BoardService {
     const { caller: access } = this.requireAdmitted(caller)
     const input = AckAllNotificationsBodySchema.parse(rawInput)
     const beforeCursor = input.beforeCursor !== undefined ? cursorAt(input.beforeCursor) : undefined
+    let rootId: number | undefined
+    if (input.thread !== undefined) {
+      const msg = this.loadStoredMessage(resolveMessageId(this.store.db, input.thread))
+      if (!msg || !access.readable(msg.channel)) throw this.messageNotFoundError(input.thread)()
+      rootId = msg.re ?? msg.id
+    }
     const keysJson = JSON.stringify(recipientKeysOf(caller))
 
     return this.tx(() => {
@@ -8960,6 +9020,10 @@ export class BoardService {
       if (input.reason !== undefined) {
         where.push('reason = ?')
         params.push(input.reason)
+      }
+      if (rootId !== undefined) {
+        where.push('root_id = ?')
+        params.push(rootId)
       }
       if (beforeCursor !== undefined) {
         where.push('log_index <= ?')
@@ -8993,7 +9057,7 @@ export class BoardService {
           .run(now, now, JSON.stringify(readableIds))
       }
 
-      if (input.markChannelRead === true) {
+      if (input.markChannelRead === true && rootId === undefined) {
         const chRows = this.store.db
           .prepare('SELECT path, last_index FROM board_channels')
           .all() as Array<{ path: string; last_index: number }>
@@ -9335,7 +9399,54 @@ export class BoardService {
       unreadDms,
       onlinePeers,
       peers,
+      ...(this.hasCollabTables() ? this.collab.digest(caller, access) : {}),
     }
+  }
+
+  // ==========================================================================
+  // Collaboration: artifacts, asks, responses, drafts, inbox rows (9 ops)
+  // ==========================================================================
+
+  /** Publishes a file as a new artifact, or as the next immutable version of one. */
+  publishArtifact(caller: CallerContext, rawInput: unknown): PublishedArtifact {
+    return this.collab.publishArtifact(caller, rawInput)
+  }
+
+  listArtifacts(caller: CallerContext, rawQuery: unknown = {}): { artifacts: ArtifactView[] } {
+    return this.collab.listArtifacts(caller, rawQuery)
+  }
+
+  getArtifact(caller: CallerContext, id: string, rawQuery: unknown = {}): ArtifactDetail {
+    return this.collab.getArtifact(caller, id, rawQuery)
+  }
+
+  /** An artifact version's bytes, to a reader of its home channel. */
+  getArtifactContent(caller: CallerContext, id: string, rawQuery: unknown = {}): ArtifactBytes {
+    return this.collab.getArtifactContent(caller, id, rawQuery)
+  }
+
+  /** Posts a message addressed to named recipients that wants something back: answers, a review, ideas. */
+  postAsk(caller: CallerContext, rawInput: unknown): { message: MessageView; recipients: AskRecipientView[] } {
+    return this.collab.postAsk(caller, rawInput)
+  }
+
+  /** Answers an ask and/or annotates artifacts in one reply; or saves a private draft, declines, withdraws or resolves. */
+  respondToAsk(caller: CallerContext, ask: string | number, rawInput: unknown = {}): RespondResult {
+    return this.collab.respondToAsk(caller, ask, rawInput)
+  }
+
+  listAsks(caller: CallerContext, rawQuery: unknown = {}): { asks: AskListItem[] } {
+    return this.collab.listAsks(caller, rawQuery)
+  }
+
+  /** The caller's own unsent responses. */
+  listDrafts(caller: CallerContext, rawQuery: unknown = {}): { drafts: DraftView[] } {
+    return this.collab.listDrafts(caller, rawQuery)
+  }
+
+  /** Threads sorted into inbox sections for the caller. */
+  getInboxRows(caller: CallerContext, rawQuery: unknown = {}): InboxRowsPage {
+    return this.collab.getInboxRows(caller, rawQuery)
   }
 
   // ==========================================================================

@@ -63,6 +63,33 @@ afterEach(async () => {
 })
 
 describe('Mode 1 busy policy (HS-166..HS-169)', () => {
+  it('retries an unkeyed post behind a writer and commits one message', async () => {
+    const db = freshDb()
+    const t = new SharedFileTransport({
+      path: db,
+      identity: localIdentity({ userId: 'ada', profiles: [], member: true }),
+      host: realHostFor(db),
+      busyTimeoutMs: 0,
+    })
+    transports.push(t)
+    await t.ready()
+
+    const lock = await holdLock(db, 45_000)
+    const before = t.stats()
+    const write = t.call('post', { channel: 'dev', text: 'unkeyed retry receipt' })
+    try {
+      await expect.poll(() => t.stats().busyRetries, { timeout: 4_000 }).toBeGreaterThan(before.busyRetries)
+    } finally {
+      lock.releaseNow()
+      await lock.released
+    }
+    const posted = await write
+    const feed = await t.call('channelMessages', { channel: 'dev' })
+    expect(feed.messages.filter((message) => message.text === 'unkeyed retry receipt').map((message) => message.id))
+      .toEqual([posted.message.id])
+    expect(t.stats().busyGiveUps).toBe(0)
+  }, 30_000)
+
   it(
     'HS-166 busyBudgetMs:500 behind 3000ms hold rejects 503 unavailable "storage is busy: try again" retryAfter 1 in [450, 1000]ms; 0 messages; busyGiveUps === 1',
     async () => {

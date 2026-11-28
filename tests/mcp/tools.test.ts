@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -46,6 +46,9 @@ const EXPECTED_TOOLS = [
   'board_task_update',
   'board_feedback',
   'board_insights',
+  'board_artifact',
+  'board_ask',
+  'board_respond',
 ] as const
 
 const tmpDirs: string[] = []
@@ -171,6 +174,52 @@ async function rpcCall<T = Record<string, unknown>>(
 }
 
 describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-presence', () => {
+  it('delivers a structured brainstorm between MCP profiles and validates publish roots', async () => {
+    const h = await createHarness({ profile: 'claude' })
+    const root = makeTempDir()
+    const elsewhere = makeTempDir()
+    const peer = await h.peerClient('codex')
+    const author = createMcpServer({ bridge: { ...h.bridge, env: { SWARMBOARD_ARTIFACT_ROOTS: root } } })
+    const reviewer = createMcpServer({ bridge: { ...h.bridge, connect: async () => peer } })
+    try {
+      await peer.presence.set({ status: 'active' })
+      writeFileSync(join(root, 'proposal.md'), '# Proposal\n\nUse a release gate.')
+      writeFileSync(join(root, '.env.local'), 'FAKE_CONFIG=fixture')
+      writeFileSync(join(elsewhere, 'outside.md'), 'outside allowed roots')
+      const forbiddenPaths = [join(root, '.env.local'), join(elsewhere, 'outside.md')]
+      if (process.platform !== 'win32') {
+        symlinkSync(join(elsewhere, 'outside.md'), join(root, 'link.md'))
+        forbiddenPaths.push(join(root, 'link.md'))
+      }
+      for (const path of forbiddenPaths) {
+        expect((await rpcCall(author, 'board_artifact', { action: 'publish', path, channel: 'general' })).isError).toBe(true)
+      }
+      const published = await rpcCall<{ artifact: { id: string } }>(author, 'board_artifact', {
+        action: 'publish', path: join(root, 'proposal.md'), channel: 'general',
+      })
+      expect(published.isError, JSON.stringify(published.data)).toBe(false)
+      const artifact = published.data.artifact.id
+      const asked = await rpcCall<{ message: { id: string } }>(author, 'board_ask', {
+        channel: 'general', text: 'Brainstorm the release gate', kind: 'brainstorm', to: ['@codex'], artifacts: [artifact],
+      })
+      expect(asked.isError, JSON.stringify(asked.data)).toBe(false)
+      const ask = asked.data.message.id
+      const inbox = await rpcCall(reviewer, 'board_inbox')
+      expect(inbox.data).toMatchObject({ asks: { waiting: [{ id: ask, kind: 'brainstorm' }] } })
+      const sent = await rpcCall(reviewer, 'board_respond', {
+        ask, text: 'Stage the rollout. Risk: incomplete fixtures.', idempotencyKey: 'brainstorm-1',
+        annotations: [{ artifact, anchor: { type: 'lines', start: 3 }, body: 'Name the exit criteria.' }],
+      })
+      expect(sent.data).toMatchObject({ counted: true, ask: { state: 'answered' } })
+      const read = await rpcCall(author, 'board_artifact', { action: 'read', artifact, from: 3, to: 3 })
+      expect(read.data).toMatchObject({ numberedLines: '    3| Use a release gate.', annotations: [{ body: 'Name the exit criteria.' }] })
+    } finally {
+      await reviewer.shutdown()
+      await author.shutdown()
+      await h.cleanup()
+    }
+  })
+
   it('negotiates MCP protocol versions, handles ping/notifications, and lists exact 23 tools', async () => {
     const h = await createHarness()
     try {
@@ -226,7 +275,7 @@ describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-
         method: 'tools/list',
       })) as JsonRpcSuccess
       const tools = (listResp.result as { tools: typeof MCP_TOOLS }).tools
-      expect(tools).toHaveLength(23)
+      expect(tools).toHaveLength(26)
       expect(tools.find(tool => tool.name === 'board_insights')?.annotations).toMatchObject({
         readOnlyHint: true, idempotentHint: true,
       })
