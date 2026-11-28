@@ -27,7 +27,6 @@ import {
   buildAutocompleteItems,
   canReopenTaskState,
   createInitialState,
-  deriveSpaces,
   extractDmPeer,
   flattenChannelTree,
   groupChannelsByCategory,
@@ -36,6 +35,7 @@ import {
   partitionForumThreads,
   resolveEventRootId,
 } from '../../src/ui/state.ts'
+import { ibPreviewText } from '../../src/ui/components/inbox.ts'
 import type { UiChannelTreeNode, UiChannelView, UiMessageView, UiThreadSummaryView } from '../../src/ui/types.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
@@ -327,19 +327,19 @@ describe('HOST-12 state projections, channel tree, forum tiers & autocomplete', 
     const flat: UiChannelView[] = flattenChannelTree(tree)
     expect(flat.map((c) => c.path)).toEqual(['general', 'repos/agent-board/dev', 'swarms/w4/general', 'dm/alice--codex'])
 
-    const spaces = deriveSpaces(flat)
-    expect(spaces.map((s) => s.id)).toEqual(['global', 'repo:agent-board', 'swarm:w4'])
-    expect(spaces[0]?.monogram).toBe('SB')
-    expect(spaces.find((s) => s.id === 'repo:agent-board')?.unread).toBe(5)
-
-    const allCats = groupChannelsByCategory(flat, 'global')
+    const allCats = groupChannelsByCategory(flat)
     expect(allCats.map((g) => g.key)).toEqual(['Global', 'repos/agent-board', 'swarms/w4'])
-
-    const repoOnly = groupChannelsByCategory(flat, 'repo:agent-board')
-    expect(repoOnly.map((g) => g.key)).toEqual(['repos/agent-board'])
+    expect(allCats.find((g) => g.key === 'repos/agent-board')?.totalUnread).toBe(5)
 
     expect(extractDmPeer('dm/alice--codex', 'alice')).toBe('codex')
     expect(extractDmPeer('dm/agy--alice', 'alice')).toBe('agy')
+  })
+
+  it('strips markdown markers from inbox row previews', () => {
+    expect(ibPreviewText('## Answers - Which invoice layout? B · Total first')).toBe('Answers - Which invoice layout? B · Total first')
+    expect(ibPreviewText('**Q1.** Reindex the archived projects too?')).toBe('Q1. Reindex the archived projects too?')
+    expect(ibPreviewText('• Retry with the same idempotency key')).toBe('Retry with the same idempotency key')
+    expect(ibPreviewText('Plain preview text')).toBe('Plain preview text')
   })
 
   it('partitions Forum Index threads into Announcements -> Sticky -> Active tiers', () => {

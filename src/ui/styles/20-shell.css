@@ -91,6 +91,25 @@
   text-overflow: ellipsis;
 }
 .cb-online-meta, .sb-side-count { color: var(--muted-fg); font-size: 11px; }
+.sb-count {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.sb-count-alert {
+  background: color-mix(in oklch, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
 .sb-project-channels { padding-left: 15px; }
 .sb-side-foot { flex: none; padding: 8px 3px 3px; }
 .sb-connect {

@@ -439,11 +439,6 @@ export function mountCommandCenter(root: HTMLElement): () => void {
   }
 
   const actions: UiActions = {
-    setSpace(spaceId: string) {
-      state.activeSpace = spaceId
-      render()
-    },
-
     navigate(ws: ActiveWorkspace) {
       showWorkspace(ws, ws.kind === 'inbox' || ws.kind === 'drafts' ? ws.kind : null)
       setRoute(workspaceRoute())

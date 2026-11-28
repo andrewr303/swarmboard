@@ -25,13 +25,10 @@ import type {
   UiPinView,
   UiPresenceView,
   UiReviewState,
-  UiSpaceItem,
   UiThreadSummaryView,
   UiThreadView,
   UiToast,
 } from './types.ts'
-import { avatarMonogram } from './dom.ts'
-
 export interface ClaimProof {
   readonly epoch: number
   readonly token: string
@@ -48,7 +45,6 @@ export interface UiState {
   loading: boolean
 
   // Navigation & layout
-  activeSpace: string
   workspace: ActiveWorkspace
   drawerOpen: boolean
   drawerTab: DrawerTab
@@ -139,7 +135,6 @@ export function createInitialState(): UiState {
     myStatus: 'active',
     authenticated: true,
     loading: true,
-    activeSpace: 'global',
     workspace: { kind: 'inbox' },
     drawerOpen: false,
     drawerTab: 'tasks',
@@ -209,61 +204,6 @@ export function flattenChannelTree(nodes: readonly UiChannelTreeNode[]): UiChann
   return out
 }
 
-export function deriveSpaces(channels: readonly UiChannelView[]): UiSpaceItem[] {
-  let globalUnread = 0
-  const repos = new Map<string, number>()
-  const swarms = new Map<string, number>()
-
-  for (const ch of channels) {
-    if (ch.archived || ch.path.startsWith('dm/')) continue
-    const unread = ch.unreadCount ?? 0
-    if (ch.path.startsWith('repos/')) {
-      const seg = ch.path.split('/')[1]
-      if (seg) repos.set(seg, (repos.get(seg) ?? 0) + unread)
-    } else if (ch.path.startsWith('swarms/')) {
-      const seg = ch.path.split('/')[1]
-      if (seg) swarms.set(seg, (swarms.get(seg) ?? 0) + unread)
-    } else {
-      globalUnread += unread
-    }
-  }
-
-  const out: UiSpaceItem[] = [
-    {
-      id: 'global',
-      label: 'All Spaces & Global',
-      monogram: 'SB',
-      kind: 'global',
-      prefix: null,
-      unread: globalUnread,
-    },
-  ]
-
-  for (const [repo, unread] of [...repos.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    out.push({
-      id: `repo:${repo}`,
-      label: `repos/${repo}`,
-      monogram: avatarMonogram(repo),
-      kind: 'repo',
-      prefix: `repos/${repo}/`,
-      unread,
-    })
-  }
-
-  for (const [swarm, unread] of [...swarms.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    out.push({
-      id: `swarm:${swarm}`,
-      label: `swarms/${swarm}`,
-      monogram: avatarMonogram(swarm),
-      kind: 'swarm',
-      prefix: `swarms/${swarm}/`,
-      unread,
-    })
-  }
-
-  return out
-}
-
 export interface ChannelSectionGroup {
   readonly key: string
   readonly title: string
@@ -273,18 +213,10 @@ export interface ChannelSectionGroup {
 
 export function groupChannelsByCategory(
   channels: readonly UiChannelView[],
-  activeSpace: string,
 ): ChannelSectionGroup[] {
   const map = new Map<string, UiChannelView[]>()
   for (const ch of channels) {
     if (ch.archived || ch.path.startsWith('dm/') || ch.kind === 'dm') continue
-    if (activeSpace.startsWith('repo:')) {
-      const target = `repos/${activeSpace.slice(5)}/`
-      if (!ch.path.startsWith(target)) continue
-    } else if (activeSpace.startsWith('swarm:')) {
-      const target = `swarms/${activeSpace.slice(6)}/`
-      if (!ch.path.startsWith(target)) continue
-    }
 
     let section: string
     if (ch.path.startsWith('repos/')) {

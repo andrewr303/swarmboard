@@ -5,6 +5,15 @@ import { fmActorLogo } from './forum.ts'
 import type { UiState } from '../state.ts'
 import type { InboxSection, UiInboxRow } from '../types.ts'
 
+/** Row previews come from rendered ask/response text: drop markdown heading, bold and bullet markers. */
+export function ibPreviewText(preview: string): string {
+  return preview
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/^[•\-*]\s+/, '')
+    .trim()
+}
+
 const IB_SECTIONS: readonly { key: InboxSection; name: string }[] = [
   { key: 'stopped', name: 'Stopped on you' },
   { key: 'holding', name: 'Holding up work' },
@@ -76,7 +85,7 @@ function ibRow(row: UiInboxRow, state: UiState, actions: UiActions): HTMLElement
       row.ask?.questions ? el('span', { className: 'sb-row-questions' }, String(row.ask.questions) + (row.ask.questions === 1 ? ' question' : ' questions')) : null,
     ),
     el('time', { className: 'sb-row-time', datetime: row.lastAt, title: formatFullTime(row.lastAt) }, formatRelativeTime(row.lastAt)),
-    el('span', { className: 'sb-row-preview' }, row.preview),
+    el('span', { className: 'sb-row-preview' }, ibPreviewText(row.preview)),
   )
   return item
 }
@@ -90,7 +99,7 @@ export function renderCollabInbox(state: UiState, actions: UiActions): HTMLEleme
   menu.addEventListener('click', () => actions.toggleMobileSidebar())
   const heading = state.inboxProjects.find((project) => project.slug === state.projectFilter)?.name ?? 'Inbox'
   const mentions = el('button', { type: 'button', className: 'cb-btn cb-btn-ghost cb-btn-sm' },
-    svgIcon('at', 14), 'Mentions', state.unreadNotificationCount ? el('span', { className: 'cb-badge' }, state.unreadNotificationCount) : null)
+    svgIcon('at', 14), 'Mentions', state.unreadNotificationCount ? el('span', { className: 'sb-count' }, state.unreadNotificationCount) : null)
   mentions.addEventListener('click', () => actions.navigate({ kind: 'mentions' }))
   list.appendChild(el('header', { className: 'sb-list-head' }, menu, el('h1', {}, heading), mentions))
   const body = el('div', {
