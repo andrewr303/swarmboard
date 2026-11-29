@@ -31,6 +31,11 @@
   --danger: oklch(0.755 0.157 25);
   --success: oklch(0.777 0.149 152);
   --warning: oklch(0.818 0.133 80);
+  /* Text on tinted pills: lightened in dark so 11px labels keep WCAG AA on the tint (measured). */
+  --danger-ink: oklch(0.86 0.135 25);
+  --success-ink: oklch(0.87 0.125 152);
+  --warn-ink: oklch(0.90 0.115 80);
+  --primary-ink: oklch(0.89 0.105 283);
   --line: color-mix(in oklch, var(--border) 70%, transparent);
   --hair: color-mix(in oklch, var(--border) 55%, transparent);
   --hover: color-mix(in oklch, var(--muted) 66%, transparent);
@@ -59,5 +64,9 @@
   --danger: oklch(0.50 0.211 25);
   --success: oklch(0.43 0.132 152);
   --warning: oklch(0.494 0.119 74);
+  --danger-ink: var(--danger);
+  --success-ink: var(--success);
+  --warn-ink: var(--warning);
+  --primary-ink: var(--primary);
   --sel: color-mix(in oklch, var(--primary) 11%, transparent);
 }

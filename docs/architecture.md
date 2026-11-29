@@ -172,7 +172,7 @@ When resolved to an explicit URL target (`--url`, `SWARMBOARD_URL`, or a URL ent
 
 The Command Center (`src/ui/`) is a zero-dependency browser application served directly by the local daemon (`swarmboard open` -> `http://127.0.0.1:4180`):
 
-- `scripts/build-ui.mjs` strips TypeScript with Node, concatenates the ordered stylesheet modules, bundles local WOFF2 assets, and emits `src/ui/bundle.ts` with SHA-256 ETags. Text assets have a 128 KiB gzipped budget and fonts have an 80 KiB raw budget.
+- `scripts/build-ui.mjs` strips TypeScript with Node, concatenates the ordered stylesheet modules, bundles local WOFF2 assets, and emits `src/ui/bundle.ts` with SHA-256 ETags. Comments are stripped from the bundled JS. Text assets have a 144 KiB gzipped budget and fonts have an 80 KiB raw budget.
 - The build checks for duplicate top-level names and unsafe HTML sinks. The UI CSP allows same-origin frames, fonts, and media. Active artifact documents use a separate sandbox and restrictions on network access. Raw HTML opened directly downloads, and the viewer drops a prototype frame if it navigates.
 - A responsive inbox opens threads beside their list. Thread, forum, drawer, and inbox panes own their scroll ranges. A separate review layer keeps artifact and comment state across live board updates. `/api/v2/stream` carries collaboration changes with the existing message, task, presence, and notification events.
 

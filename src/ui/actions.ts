@@ -18,7 +18,6 @@ import type {
 
 export interface UiActions {
   // Navigation & layout
-  setSpace(spaceId: string): void
   navigate(ws: ActiveWorkspace): void
   openChannel(channel: string, mode?: 'forum' | 'chat'): void
   openThread(channel: string, threadId: string): void

@@ -15,11 +15,11 @@
   background: var(--muted);
 }
 .sb-tag-rec {
-  color: var(--primary);
+  color: var(--primary-ink);
   background: color-mix(in oklch, var(--primary) 15%, transparent);
 }
 .sb-tag-answered {
-  color: var(--success);
+  color: var(--success-ink);
   background: color-mix(in oklch, var(--success) 15%, transparent);
 }
 .sb-tag-open {
@@ -27,7 +27,7 @@
   border: 1px dashed var(--border);
 }
 .sb-tag-stale {
-  color: var(--warning);
+  color: var(--warn-ink);
   background: color-mix(in oklch, var(--warning) 17%, transparent);
 }
 .sb-tag-closed {
@@ -36,7 +36,7 @@
   text-decoration: line-through;
 }
 .sb-tag-decision {
-  color: var(--primary);
+  color: var(--primary-ink);
   background: color-mix(in oklch, var(--primary) 9%, transparent);
 }
 
@@ -55,7 +55,7 @@
   padding: 8px 12px;
   border-radius: 9px;
   font-size: 13px;
-  color: var(--danger);
+  color: var(--danger-ink);
   background: color-mix(in oklch, var(--danger) 13%, transparent);
   overflow-wrap: anywhere;
 }
@@ -471,11 +471,11 @@
   color: var(--muted-fg);
 }
 .sb-verdict-approve {
-  color: var(--success);
+  color: var(--success-ink);
   background: color-mix(in oklch, var(--success) 15%, transparent);
 }
 .sb-verdict-changes {
-  color: var(--warning);
+  color: var(--warn-ink);
   background: color-mix(in oklch, var(--warning) 17%, transparent);
 }
 .sb-resp-flag {

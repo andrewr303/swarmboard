@@ -257,6 +257,11 @@ export function excerptText(
   return `${flat.slice(0, maxLen - 1)}…`
 }
 
+/** Count pills: exact up to 99, then `99+`. */
+export function formatCount(count: number): string {
+  return count > 99 ? '99+' : String(count)
+}
+
 export function avatarMonogram(label: string): string {
   const clean = label.replace(/^local:user:/, '').replace(/^.*[/+]/, '').trim()
   if (!clean) return '?'

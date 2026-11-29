@@ -107,9 +107,34 @@ export function recipientKeysOf(caller: CallerContext): string[] {
   return [...keys]
 }
 
+/**
+ * Removes lightweight markdown markers (headings, bullets, bold emphasis, links) line by line so
+ * excerpts read as plain text. `#4` and `-5` are not markers (no space follows), and markers inside
+ * code spans are literal text.
+ */
+function stripMarkdownMarkers(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      const plain = line.replace(/^\s{0,3}#{1,6}\s+/, '').replace(/^\s*[-*•]\s+/, '')
+      return plain
+        .split(/(`[^`]*`)/g)
+        .map((part, index) =>
+          index % 2 === 1
+            ? part.slice(1, -1)
+            : part
+                .replace(/\*\*([^*]+)\*\*/g, '$1')
+                .replace(/\*([^*]+)\*/g, '$1')
+                .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1'),
+        )
+        .join('')
+    })
+    .join('\n')
+}
+
 /** Compact single-line excerpt capped at `maxLen` Unicode code points. */
 export function excerptOf(text: string, maxLen = 200): string {
-  const collapsed = text.replace(/\s+/g, ' ').trim()
+  const collapsed = stripMarkdownMarkers(text).replace(/\s+/g, ' ').trim()
   const chars = Array.from(collapsed)
   if (chars.length <= maxLen) return collapsed
   return maxLen <= 1 ? chars.slice(0, maxLen).join('') : `${chars.slice(0, maxLen - 1).join('')}…`

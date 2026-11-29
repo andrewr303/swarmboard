@@ -54,6 +54,9 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Verify committed UI bundle is fresh
+        run: git diff --exit-code -- src/ui/bundle.ts
+
       - name: Test (unit & integration)
         run: >-
           pnpm exec vitest run --maxWorkers=2

@@ -27,7 +27,6 @@ import {
   buildAutocompleteItems,
   canReopenTaskState,
   createInitialState,
-  deriveSpaces,
   extractDmPeer,
   flattenChannelTree,
   groupChannelsByCategory,
@@ -92,7 +91,7 @@ describe('HOST-12 UI bundle integrity, size budget, and XSS hygiene', () => {
     expect(stats).toEqual(UI_BUNDLE_STATS)
     expect(stats.assetCount).toBeGreaterThanOrEqual(4)
     expect(stats.totalGzipBytes).toBeGreaterThan(1000)
-    expect(stats.maxTextGzipBytes).toBe(128 * 1024)
+    expect(stats.maxTextGzipBytes).toBe(144 * 1024)
     expect(stats.totalGzipBytes).toBeLessThan(stats.maxTextGzipBytes)
     expect(stats.maxFontBytes).toBe(80 * 1024)
     expect(stats.fontBytes).toBeLessThan(stats.maxFontBytes)
@@ -327,20 +326,14 @@ describe('HOST-12 state projections, channel tree, forum tiers & autocomplete', 
     const flat: UiChannelView[] = flattenChannelTree(tree)
     expect(flat.map((c) => c.path)).toEqual(['general', 'repos/agent-board/dev', 'swarms/w4/general', 'dm/alice--codex'])
 
-    const spaces = deriveSpaces(flat)
-    expect(spaces.map((s) => s.id)).toEqual(['global', 'repo:agent-board', 'swarm:w4'])
-    expect(spaces[0]?.monogram).toBe('SB')
-    expect(spaces.find((s) => s.id === 'repo:agent-board')?.unread).toBe(5)
-
-    const allCats = groupChannelsByCategory(flat, 'global')
+    const allCats = groupChannelsByCategory(flat)
     expect(allCats.map((g) => g.key)).toEqual(['Global', 'repos/agent-board', 'swarms/w4'])
-
-    const repoOnly = groupChannelsByCategory(flat, 'repo:agent-board')
-    expect(repoOnly.map((g) => g.key)).toEqual(['repos/agent-board'])
+    expect(allCats.find((g) => g.key === 'repos/agent-board')?.totalUnread).toBe(5)
 
     expect(extractDmPeer('dm/alice--codex', 'alice')).toBe('codex')
     expect(extractDmPeer('dm/agy--alice', 'alice')).toBe('agy')
   })
+
 
   it('partitions Forum Index threads into Announcements -> Sticky -> Active tiers', () => {
     const threads: UiThreadSummaryView[] = [

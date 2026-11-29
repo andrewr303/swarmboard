@@ -705,7 +705,13 @@ async function rvContent(d: UiArtifactDetail, view: string): Promise<Node> {
     const root = mdRender(text, {
       renderFence: (lang, code, line, end) => {
         const dk = lang === 'mermaid' ? 'mermaid' : lang === 'dot' || lang === 'graphviz' ? 'graphviz' : null
-        return dk === null ? null : dgRender(dk, code, { onNodeClick: (n) => rvComment({ type: 'lines', start: line, ...(end > line ? { end } : {}), quote: (n.label || n.id).slice(0, 500) }) })
+        if (dk === null) return null
+        // Nodes become comment buttons only when there is a draft to add the comment to.
+        return dgRender(
+          dk,
+          code,
+          rvTarget() === null ? {} : { onNodeClick: (n) => rvComment({ type: 'lines', start: line, ...(end > line ? { end } : {}), quote: (n.label || n.id).slice(0, 500) }) },
+        )
       },
       imageUrl: anArtifactImageUrl,
     })
@@ -714,9 +720,11 @@ async function rvContent(d: UiArtifactDetail, view: string): Promise<Node> {
     return root
   }
   if ((kind === 'mermaid' || kind === 'graphviz') && view === 'rendered') {
-    const svg = dgRender(kind, text, {
-      onNodeClick: (n) => rvComment({ type: 'node', id: n.id.slice(0, 200), ...(n.label ? { label: n.label.slice(0, 200) } : {}) }),
-    })
+    const svg = dgRender(
+      kind,
+      text,
+      rvTarget() === null ? {} : { onNodeClick: (n) => rvComment({ type: 'node', id: n.id.slice(0, 200), ...(n.label ? { label: n.label.slice(0, 200) } : {}) }) },
+    )
     if (svg !== null) return el('div', { className: 'sb-rv-dg' }, svg)
     if (d.version.rendition !== null) {
       return el('div', {}, rvNote('Showing the stored image of this diagram.'), el('img', { className: 'sb-rv-img', src: rvRaw({ rendition: true }), alt: name }))

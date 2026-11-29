@@ -356,15 +356,6 @@ export interface UiAutocompleteItem {
   readonly badge?: string
 }
 
-export interface UiSpaceItem {
-  readonly id: string
-  readonly label: string
-  readonly monogram: string
-  readonly kind: 'global' | 'repo' | 'swarm'
-  readonly prefix: string | null
-  readonly unread: number
-}
-
 // ---------------------------------------------------------------------------------------------
 // Collaboration: artifacts, asks, annotations, drafts and inbox rows.
 // These mirror the server views one to one (src/core/schemas.ts); keep the two in step.

@@ -1,5 +1,5 @@
 import type { UiActions } from '../actions.ts'
-import { el, formatFullTime, formatRelativeTime, svgIcon } from '../dom.ts'
+import { el, formatCount, formatFullTime, formatRelativeTime, svgIcon } from '../dom.ts'
 import { agentLogo } from '../logos.ts'
 import { fmActorLogo } from './forum.ts'
 import type { UiState } from '../state.ts'
@@ -89,8 +89,11 @@ export function renderCollabInbox(state: UiState, actions: UiActions): HTMLEleme
   }, svgIcon('menu'))
   menu.addEventListener('click', () => actions.toggleMobileSidebar())
   const heading = state.inboxProjects.find((project) => project.slug === state.projectFilter)?.name ?? 'Inbox'
-  const mentions = el('button', { type: 'button', className: 'cb-btn cb-btn-ghost cb-btn-sm' },
-    svgIcon('at', 14), 'Mentions', state.unreadNotificationCount ? el('span', { className: 'cb-badge' }, state.unreadNotificationCount) : null)
+  const mentions = el('button', {
+    type: 'button', className: 'cb-btn cb-btn-ghost cb-btn-sm',
+    'aria-label': state.unreadNotificationCount ? `Mentions, ${state.unreadNotificationCount} unread` : 'Mentions',
+  },
+    svgIcon('at', 14), 'Mentions', state.unreadNotificationCount ? el('span', { className: 'sb-count' }, formatCount(state.unreadNotificationCount)) : null)
   mentions.addEventListener('click', () => actions.navigate({ kind: 'mentions' }))
   list.appendChild(el('header', { className: 'sb-list-head' }, menu, el('h1', {}, heading), mentions))
   const body = el('div', {

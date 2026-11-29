@@ -83,8 +83,8 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.sb-inbox-stopped { color: var(--danger); background: color-mix(in oklch, var(--danger) 12%, transparent); }
-.sb-inbox-holding { color: var(--warning); background: color-mix(in oklch, var(--warning) 16%, transparent); }
+.sb-inbox-stopped { color: var(--danger-ink); background: color-mix(in oklch, var(--danger) 12%, transparent); }
+.sb-inbox-holding { color: var(--warn-ink); background: color-mix(in oklch, var(--warning) 16%, transparent); }
 @container inbox (max-width: 698px) {
   .sb-row { grid-template-columns: minmax(0, 1fr) auto; min-height: 67px; }
   .sb-row-project { grid-column: 1; grid-row: 1; }

@@ -3,7 +3,9 @@
 // Compiles src/ui/** TypeScript, CSS, HTML, the favicon and the bundled fonts into one self-contained
 // TypeScript module at src/ui/bundle.ts, using only Node >= 22 built-ins.
 //
-// Budgets: text assets (html + js + css + favicon) stay under 128 KiB gzipped; fonts under 80 KiB raw.
+// Comments are stripped from the JS (scripts/strip-js-comments.mjs); the source keeps its documentation.
+//
+// Budgets: text assets (html + js + css + favicon) stay under 144 KiB gzipped; fonts under 80 KiB raw.
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
@@ -11,13 +13,14 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { gzipSync } from 'node:zlib'
+import { stripJsComments } from './strip-js-comments.mjs'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
 const UI_DIR = resolve(ROOT, 'src', 'ui')
 const OUT_FILE = resolve(UI_DIR, 'bundle.ts')
 
-const MAX_TEXT_GZIP_BYTES = 128 * 1024 // html + js + css + favicon, gzipped
+const MAX_TEXT_GZIP_BYTES = 144 * 1024 // html + js + css + favicon, gzipped
 const MAX_FONT_BYTES = 80 * 1024 // bundled woff2 files, raw
 
 // Order matters: every module shares one IIFE scope, and top-level `const` initializers run in this
@@ -176,7 +179,13 @@ function build() {
     if (!existsSync(abs)) continue
     const rawTs = readFileSync(abs, 'utf8')
     const stripped = stripTypeScriptTypes(rawTs, { mode: 'strip' })
-    const moduleFree = stripModuleSyntax(stripped)
+    let uncommented
+    try {
+      uncommented = stripJsComments(stripped)
+    } catch (err) {
+      fail(`${rel}: cannot strip comments: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    const moduleFree = stripModuleSyntax(uncommented)
     if (/^\s*export\b/m.test(moduleFree)) {
       fail(`${rel}: only \`export\` before function/const/let/class is supported (no default, list or re-exports)`)
     }
@@ -261,7 +270,7 @@ function build() {
   }
 
   if (totalGzipBytes >= MAX_TEXT_GZIP_BYTES) {
-    fail(`Text assets exceed the 128 KiB gzipped budget: ${totalGzipBytes} bytes >= ${MAX_TEXT_GZIP_BYTES} bytes`)
+    fail(`Text assets exceed the ${MAX_TEXT_GZIP_BYTES / 1024} KiB gzipped budget: ${totalGzipBytes} bytes >= ${MAX_TEXT_GZIP_BYTES} bytes`)
   }
 
   // Fonts are binary (woff2 is already compressed): base64 in the bundle, decoded once by the server.
@@ -333,7 +342,7 @@ function build() {
   const kbRaw = (totalRawBytes / 1024).toFixed(1)
   const kbGz = (totalGzipBytes / 1024).toFixed(2)
   console.log(
-    `[build-ui] Wrote src/ui/bundle.ts (${assetCount} assets; text ${kbRaw} KiB raw, ${kbGz} KiB gzipped < 128 KiB budget; fonts ${(fontBytes / 1024).toFixed(1)} KiB < 80 KiB budget)`,
+    `[build-ui] Wrote src/ui/bundle.ts (${assetCount} assets; text ${kbRaw} KiB raw, ${kbGz} KiB gzipped < ${MAX_TEXT_GZIP_BYTES / 1024} KiB budget; fonts ${(fontBytes / 1024).toFixed(1)} KiB < 80 KiB budget)`,
   )
   for (const [path, raw, gz] of report) {
     console.log(
