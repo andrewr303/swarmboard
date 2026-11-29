@@ -526,11 +526,9 @@ audio.sb-rv-media {
 }
 .sb-rv-dg {
   overflow: auto;
+  padding: 4px 0 8px;
 }
-.sb-rv-dg svg {
-  max-width: 100%;
-  height: auto;
-}
+
 .sb-rv-diff {
   display: flex;
   flex-direction: column;

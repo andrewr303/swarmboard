@@ -35,7 +35,6 @@ import {
   partitionForumThreads,
   resolveEventRootId,
 } from '../../src/ui/state.ts'
-import { ibPreviewText } from '../../src/ui/components/inbox.ts'
 import type { UiChannelTreeNode, UiChannelView, UiMessageView, UiThreadSummaryView } from '../../src/ui/types.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
@@ -92,7 +91,7 @@ describe('HOST-12 UI bundle integrity, size budget, and XSS hygiene', () => {
     expect(stats).toEqual(UI_BUNDLE_STATS)
     expect(stats.assetCount).toBeGreaterThanOrEqual(4)
     expect(stats.totalGzipBytes).toBeGreaterThan(1000)
-    expect(stats.maxTextGzipBytes).toBe(128 * 1024)
+    expect(stats.maxTextGzipBytes).toBe(144 * 1024)
     expect(stats.totalGzipBytes).toBeLessThan(stats.maxTextGzipBytes)
     expect(stats.maxFontBytes).toBe(80 * 1024)
     expect(stats.fontBytes).toBeLessThan(stats.maxFontBytes)
@@ -335,12 +334,6 @@ describe('HOST-12 state projections, channel tree, forum tiers & autocomplete', 
     expect(extractDmPeer('dm/agy--alice', 'alice')).toBe('agy')
   })
 
-  it('strips markdown markers from inbox row previews', () => {
-    expect(ibPreviewText('## Answers - Which invoice layout? B · Total first')).toBe('Answers - Which invoice layout? B · Total first')
-    expect(ibPreviewText('**Q1.** Reindex the archived projects too?')).toBe('Q1. Reindex the archived projects too?')
-    expect(ibPreviewText('• Retry with the same idempotency key')).toBe('Retry with the same idempotency key')
-    expect(ibPreviewText('Plain preview text')).toBe('Plain preview text')
-  })
 
   it('partitions Forum Index threads into Announcements -> Sticky -> Active tiers', () => {
     const threads: UiThreadSummaryView[] = [

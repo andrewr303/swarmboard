@@ -1,0 +1,129 @@
+/* Diagrams drawn by src/ui/review/diagram.ts (Mermaid and Graphviz subsets as inline SVG). */
+
+/* Shrink to fit the pane, but never below 65% of natural size (text stays at least ~8.5px); wider
+   diagrams scroll inside their container instead. --dg-w is the natural width, set by dgRender. */
+.sb-dg {
+  display: block;
+  width: min(var(--dg-w, 100%), max(100%, calc(var(--dg-w, 100%) * 0.65)));
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 13px;
+}
+.sb-dg text {
+  fill: var(--fg);
+  font-size: 13px;
+}
+.sb-dg .sb-dg-shape {
+  fill: var(--card);
+  stroke: color-mix(in oklch, var(--muted-fg) 70%, var(--border));
+  stroke-width: 1.25;
+}
+.sb-dg .sb-dg-detail {
+  fill: none;
+  stroke: color-mix(in oklch, var(--muted-fg) 70%, var(--border));
+  stroke-width: 1.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Mixed in sRGB: in OKLCH the hue path from amber to the blue-violet surfaces runs through magenta. */
+.sb-dg .sb-dg-node-note .sb-dg-shape {
+  fill: color-mix(in srgb, var(--warning) 12%, var(--card));
+}
+.sb-dg .sb-dg-node-note .sb-dg-shape,
+.sb-dg .sb-dg-node-note .sb-dg-detail {
+  stroke: color-mix(in srgb, var(--warning) 55%, var(--card));
+}
+.sb-dg .sb-dg-dot {
+  fill: var(--fg);
+}
+.sb-dg .sb-dg-frame {
+  fill: color-mix(in oklch, var(--muted) 30%, transparent);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.sb-dg-sequence .sb-dg-frame {
+  fill: none;
+  stroke: color-mix(in oklch, var(--muted-fg) 55%, var(--border));
+}
+.sb-dg .sb-dg-tab {
+  fill: var(--raise);
+  stroke: color-mix(in oklch, var(--muted-fg) 55%, var(--border));
+  stroke-width: 1;
+}
+.sb-dg .sb-dg-frame-label {
+  fill: var(--muted-fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sb-dg .sb-dg-edge {
+  fill: none;
+  stroke: var(--muted-fg);
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+.sb-dg .sb-dg-edge-dashed {
+  stroke-dasharray: 5 4;
+}
+.sb-dg .sb-dg-edge-thick {
+  stroke-width: 2.6;
+}
+.sb-dg .sb-dg-life .sb-dg-edge {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+.sb-dg .sb-dg-arrow {
+  fill: var(--muted-fg);
+}
+.sb-dg .sb-dg-cross {
+  fill: none;
+  stroke: var(--muted-fg);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.sb-dg .sb-dg-elabel-bg {
+  fill: var(--raise);
+  stroke: var(--hair);
+}
+.sb-dg .sb-dg-elabel {
+  font-size: 12px;
+}
+.sb-dg .sb-dg-node[tabindex] {
+  cursor: pointer;
+  outline: none;
+}
+.sb-dg .sb-dg-node[tabindex]:hover .sb-dg-shape {
+  stroke: var(--primary);
+}
+.sb-dg .sb-dg-node[tabindex]:focus-visible .sb-dg-shape {
+  stroke: var(--primary);
+  stroke-width: 2.5;
+}
+@media (forced-colors: active) {
+  .sb-dg .sb-dg-shape,
+  .sb-dg .sb-dg-detail,
+  .sb-dg .sb-dg-edge,
+  .sb-dg .sb-dg-cross {
+    stroke: CanvasText;
+  }
+  .sb-dg text,
+  .sb-dg .sb-dg-arrow,
+  .sb-dg .sb-dg-dot {
+    fill: CanvasText;
+  }
+  .sb-dg .sb-dg-shape,
+  .sb-dg .sb-dg-elabel-bg,
+  .sb-dg .sb-dg-tab {
+    fill: Canvas;
+  }
+  .sb-dg .sb-dg-frame {
+    fill: none;
+    stroke: GrayText;
+  }
+  .sb-dg .sb-dg-node[tabindex]:focus-visible .sb-dg-shape {
+    stroke: Highlight;
+  }
+}

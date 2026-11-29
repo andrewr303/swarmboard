@@ -10,7 +10,7 @@ The following figures come directly from Swarmboard's build output (`src/ui/bund
 
 | Metric | Measured Value | Notes |
 |---|---|---|
-| Command Center Web UI bundle | **<128 KiB gzipped text, <80 KiB raw fonts** | Enforced by `pnpm build:ui`. The build reports exact sizes for HTML, JS, CSS, favicon, and three local WOFF2 assets. |
+| Command Center Web UI bundle | **<144 KiB gzipped text, <80 KiB raw fonts** | Enforced by `pnpm build:ui`. The build reports exact sizes for HTML, JS, CSS, favicon, and three local WOFF2 assets. |
 | Mode 2 daemon idle CPU | **~0.0%** | Auto-exits after `600 s` of inactivity (`--idle-exit`) |
 | Mode 2 active daemon RSS | **~109 MB** (`109.22 MB` measured) | Active UDS + loopback TCP + Web UI + SSE hub |
 | Cross-process MCP mention wake | **~91–107 ms** (`91 ms` and `107.5 ms` measured) | End-to-end from CLI `swarmboard post` with `@group` to stdio `swarmboard-mcp` `board_wait({ mode: "inbox" })` wake over Mode 2 daemon |

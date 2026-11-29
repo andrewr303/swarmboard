@@ -1,6 +1,6 @@
 // Board navigation, project filters, direct conversations, and agent presence.
 import type { UiActions } from '../actions.ts'
-import { el, svgIcon, type IconName } from '../dom.ts'
+import { el, formatCount, svgIcon, type IconName } from '../dom.ts'
 import { agentBrandOf, agentLogo } from '../logos.ts'
 import {
   extractDmPeer,
@@ -112,7 +112,7 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
       badge > 0
         ? el('span', {
             className: `sb-count${alert ? ' sb-count-alert' : ''}`,
-            textContent: badge > 99 ? '99+' : String(badge),
+            textContent: formatCount(badge),
           })
         : null,
     )
@@ -132,7 +132,7 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
   addShortcut('Drafts', 'edit', state.inboxList === 'drafts', Object.keys(state.drafts).length, false, () =>
     actions.navigate({ kind: 'drafts' }), 'unsent')
   const decisionsBadge = needsYouCount(state)
-  addShortcut('Decisions', 'scale', state.workspace.kind === 'decisions', decisionsBadge, false, () =>
+  addShortcut('Decisions', 'scale', state.workspace.kind === 'decisions', decisionsBadge, decisionsBadge > 0, () =>
     actions.navigate({ kind: 'decisions' }), 'need you')
   addShortcut('Saved posts', 'pin', state.workspace.kind === 'pinned', state.allPins.length, false, () =>
     actions.navigate({ kind: 'pinned' }), 'saved')
@@ -173,12 +173,13 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
         {
           type: 'button',
           className: `cb-nav-item${isActive ? ' is-active' : ''}`,
+          'aria-label': (dm.unreadCount ?? 0) > 0 ? `${peer}, ${dm.unreadCount} unread` : peer,
         },
         agentLogo(peer, { size: 18, label: peer }),
         el('span', { className: 'cb-nav-label', textContent: peer }),
         el('span', { className: 'cb-dot cb-dot-' + status, title: status }),
         (dm.unreadCount ?? 0) > 0
-          ? el('span', { className: 'sb-count', textContent: String(dm.unreadCount) })
+          ? el('span', { className: 'sb-count', textContent: formatCount(dm.unreadCount ?? 0) })
           : null,
       )
       item.addEventListener('click', () => actions.openChannel(dm.path, 'chat'))
@@ -198,14 +199,18 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
         state.workspace.channel.startsWith(project.key + '/')
       const count = (info?.waiting ?? 0) + (info?.unread ?? 0)
       const repoName = info?.name ?? slug
+      const countParts = [
+        info?.waiting ? `${info.waiting} waiting` : '',
+        info?.unread ? `${info.unread} unread` : '',
+      ].filter(Boolean).join(', ')
       const btn = el('button', {
         type: 'button', className: 'cb-nav-item sb-project' + (active ? ' is-active' : ''),
         'aria-expanded': String(active || selectedChannel), 'data-focus-key': 'project-' + slug,
-        'aria-label': count ? `${repoName}, ${count} waiting or unread` : repoName,
+        'aria-label': countParts ? `${repoName}, ${countParts}` : repoName,
         title: `repos/${slug}`,
       }, svgIcon(active || selectedChannel ? 'chevron-down' : 'chevron-right', 13),
       el('span', { className: 'cb-nav-label' }, repoName),
-      count ? el('span', { className: 'sb-count' }, count) : null)
+      count ? el('span', { className: 'sb-count' }, formatCount(count)) : null)
       btn.addEventListener('click', () => actions.setProjectFilter(active ? null : slug))
       projectGroup.appendChild(btn)
       if (active || selectedChannel) {
@@ -224,11 +229,16 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
 
     const collapseBtn = el(
       'button',
-      { type: 'button', className: 'cb-cat-toggle', 'aria-expanded': String(!collapsed) },
+      {
+        type: 'button', className: 'cb-cat-toggle', 'aria-expanded': String(!collapsed),
+        'aria-label': collapsed && sec.totalUnread > 0
+          ? `${sec.key === 'Global' ? 'Channels' : sec.title}, ${sec.totalUnread} unread`
+          : undefined,
+      },
       svgIcon(collapsed ? 'chevron-right' : 'chevron-down', 13),
       el('span', { className: 'cb-nav-heading', textContent: sec.key === 'Global' ? 'Channels' : sec.title }),
       collapsed && sec.totalUnread > 0
-        ? el('span', { className: 'sb-count', textContent: String(sec.totalUnread) })
+        ? el('span', { className: 'sb-count', textContent: formatCount(sec.totalUnread) })
         : null,
     )
     collapseBtn.addEventListener('click', () => actions.toggleGroupCollapse(sec.key))
@@ -315,9 +325,12 @@ export function renderSidebar(state: UiState, actions: UiActions): HTMLElement {
   if (marks.childElementCount) link.appendChild(marks)
   else link.appendChild(svgIcon('plus', 14))
   link.addEventListener('click', () => actions.openModal({ kind: 'connect' }))
-  const feedback = el('button', { type: 'button', className: 'cb-nav-item' },
+  const feedback = el('button', {
+    type: 'button', className: 'cb-nav-item',
+    'aria-label': openFeedbackCount(state) ? `Feedback, ${openFeedbackCount(state)} open` : 'Feedback',
+  },
     svgIcon('bug', 15), el('span', { className: 'cb-nav-label' }, 'Feedback'),
-    openFeedbackCount(state) ? el('span', { className: 'sb-count' }, openFeedbackCount(state)) : null)
+    openFeedbackCount(state) ? el('span', { className: 'sb-count' }, formatCount(openFeedbackCount(state))) : null)
   feedback.addEventListener('click', () => actions.openChannel('meta/feedback', 'forum'))
   aside.appendChild(el('div', { className: 'sb-side-foot' }, link, feedback))
 
@@ -380,6 +393,7 @@ function renderChannelItem(
       type: 'button',
       className: `cb-nav-item${isActive ? ' is-active' : ''}${(ch.unreadCount ?? 0) > 0 ? ' has-unread' : ''}`,
       'aria-current': isActive ? 'page' : undefined,
+      'aria-label': (ch.unreadCount ?? 0) > 0 ? `${display}, ${ch.unreadCount} unread` : undefined,
       title: ch.topic ? `${ch.path} — ${ch.topic}` : ch.path,
     },
     svgIcon(sidebarChannelIcon(ch.kind), 14),
@@ -388,7 +402,7 @@ function renderChannelItem(
     (ch.unreadCount ?? 0) > 0
       ? el('span', {
           className: 'sb-count',
-          textContent: (ch.unreadCount ?? 0) > 99 ? '99+' : String(ch.unreadCount),
+          textContent: formatCount(ch.unreadCount ?? 0),
         })
       : null,
   )

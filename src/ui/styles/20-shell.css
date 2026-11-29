@@ -90,7 +90,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.cb-online-meta, .sb-side-count { color: var(--muted-fg); font-size: 11px; }
+.cb-online-meta { color: var(--muted-fg); font-size: 11px; }
 .sb-count {
   flex: none;
   display: inline-grid;
@@ -108,7 +108,7 @@
 }
 .sb-count-alert {
   background: color-mix(in oklch, var(--warning) 20%, transparent);
-  color: var(--warning);
+  color: var(--warn-ink);
 }
 .sb-project-channels { padding-left: 15px; }
 .sb-side-foot { flex: none; padding: 8px 3px 3px; }

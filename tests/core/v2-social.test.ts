@@ -18,6 +18,7 @@ import {
   type SqliteStoreOptions,
 } from '../../src/core/index.ts'
 import { V2_LAUNCH_SCHEMA_SQL } from '../../src/core/internal.ts'
+import { excerptOf } from '../../src/core/social.ts'
 
 const dirs: string[] = []
 const stores: SqliteUnifiedStore[] = []
@@ -777,5 +778,20 @@ describe('V2-10: Universal thr_/#/msg_/UUID refs, tasks.list latestReply fix & q
     expect(recipientKeysOf(codex)).toEqual(
       expect.arrayContaining([codex.actor.id, 'handle:alice/codex', 'handle:codex']),
     )
+  })
+})
+
+describe('excerptOf markdown stripping', () => {
+  it('strips headings, bullets, bold and links but keeps literal markers', () => {
+    expect(excerptOf('## Answers - Which invoice layout? B · Total first')).toBe('Answers - Which invoice layout? B · Total first')
+    expect(excerptOf('**Q1.** Reindex the archived projects too?')).toBe('Q1. Reindex the archived projects too?')
+    expect(excerptOf('• Retry with the same idempotency key')).toBe('Retry with the same idempotency key')
+    expect(excerptOf('- Ship the retry worker behind a flag?')).toBe('Ship the retry worker behind a flag?')
+    expect(excerptOf('See [the plan](https://example.com) for details')).toBe('See the plan for details')
+    expect(excerptOf('#4 build is green again')).toBe('#4 build is green again')
+    expect(excerptOf('-5 items left in the queue')).toBe('-5 items left in the queue')
+    expect(excerptOf('Run `**/*.test.ts` through vitest')).toBe('Run **/*.test.ts through vitest')
+    expect(excerptOf('# Weekly notes\n- first item\n- second item')).toBe('Weekly notes first item second item')
+    expect(excerptOf('Plain preview text')).toBe('Plain preview text')
   })
 })
