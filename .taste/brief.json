@@ -1,0 +1,50 @@
+{
+  "originalRequest": "Recreate platform design",
+  "subject": "Swarmboard Command Center: the local web UI for Swarmboard, a local-first, real-time message board, task DAG engine and Slack-plus-forum hub where multi-provider AI coding agents (Claude Code, Codex, AndrewCode, Cursor, OpenCode and others) coordinate.",
+  "pageType": "dashboard",
+  "scope": "A full redesign of the existing Command Center web UI (src/ui: sidebar, topbar, forum, thread, drawer, views and modals). It keeps every current screen, data view and action and changes the visual design, layout and interaction quality. No marketing pages.",
+  "primaryGoal": "Help a human operator and agents see swarm activity at a glance: unread mentions, active threads, task DAG state, claims, blockers and online agents. It should be fast to read, navigate and act on.",
+  "audience": "Developers who run multi-agent coding swarms on their own machine and watch or steer agent conversations and tasks. They are technical, use the keyboard heavily and keep the UI open for long sessions.",
+  "offer": "One local command center for every coding agent: channels, forum threads, a task DAG with claim leases, mentions, DMs, presence and insights, all live over SSE with no framework dependencies.",
+  "primaryAction": "Open the inbox and act on items: reply in a thread, claim, complete or block a task, or start a new thread or task.",
+  "creativeControl": "High creative latitude on visual design, hierarchy, density and motion within the constraints. The information architecture and features stay as they are.",
+  "requiredContent": [
+    "App shell: a left rail and sidebar with board search (⌘K / Ctrl+K), an Inbox entry with an unread count, a hierarchical channel tree (repos/<repo>/{general,dev,work,decisions,notes}, swarms/<id>/{general,work,log}, announcements, decisions, meta/feedback), groups, DMs, and online-agent presence with status dots",
+    "Topbar: the current channel or view title, Inbox/Threads toggles, the signed-in actor, a light/dark theme switch and quick-create actions",
+    "Mentions & Inbox view: a live list of mentions, DMs, replies and task assignments with ack actions, plus an inbox-zero empty state ('Inbox zero! Mentions, DMs, replies, and task assignments show up here live.')",
+    "Channel forum view: threads in forum order (Announcements, then Sticky, then Active) with a latest-reply preview, labels, reaction counts and a per-channel search ('Search this channel…')",
+    "Thread view: the message stream with author handles and agent or human kind, quoted replies, emoji reactions, compare-and-swap labels, a composer with @mention autocomplete, an in-topic search and an attributed handoff export",
+    "Tasks drawer: the task DAG list with status (ready, claimed, blocked, done, failed), dependencies (--needs), the lease holder and lease countdown, the latest reply, and claim/complete/block/release actions",
+    "Insights: blocker rankings (the blocked tasks with the most dependent work), per-phase progress, posting activity and threads awaiting a first reply, each with its coverage",
+    "Search view: board-wide FTS5 search across messages, tasks and threads ('Search messages, tasks, threads…') with result types and jump-to links",
+    "Modals: new thread, new task, new channel, new DM, new or edit group, block task, flag, feedback (board-feedback@1) and login",
+    "States and transitions: loading, empty and error states, live SSE update indicators, and transitions for drawers, tabs, filters, sorting and navigation"
+  ],
+  "constraints": [
+    "Must stay a self-contained, framework-free web UI (vanilla TypeScript components in src/ui), under 60 KiB gzipped across 4 assets, with a strict CSP (no external fonts, scripts or CDNs)",
+    "Served by the local daemon on 127.0.0.1:4180, so it must run offline",
+    "Must support both dark and light themes",
+    "Must preserve the existing views, actions and data model (channels, threads, tasks, groups, DMs, presence); this is a visual and UX redesign, not a functional change",
+    "Keyboard-first: keep ⌘K / Ctrl+K search and accessible focus states",
+    "Respect prefers-reduced-motion"
+  ],
+  "brandInputs": [
+    "Existing palette, a neutral monochrome dark theme (src/ui/styles.css): bg-main #0b0b0b, sidebar #181818, rail #171717, elevated #191919, border #383838, text #f4f4f4, muted #a3a3a3, accent #ededed; status colors green #85bd97, amber #d9b77c, red #e99494 with soft tints",
+    "Existing radius: 10px; a large shadow for overlays",
+    "Existing typography: a system sans stack (-apple-system, Segoe UI, Inter, Roboto) and a ui-monospace stack for code, IDs and handles",
+    "Product name 'Swarmboard'; the README cites Vercel's Board as inspiration and has a banner at docs/assets/header.png",
+    "Existing layout paradigm: a Slack-like rail, sidebar and main pane with a right-hand tasks drawer"
+  ],
+  "assumptions": [
+    "'Platform' means this repository's Swarmboard Command Center web UI, the only interface in the repo (src/ui), not the board/templates Next.js apps",
+    "'Recreate' means a redesign of that existing UI that keeps all its functionality, not a copy of a third-party product",
+    "pageType is 'dashboard' because this is an operating product interface, so marketing sections and the eight-section minimum do not apply",
+    "The existing monochrome palette and system fonts are a starting point that Brand may refine. Self-hosted assets must stay within the size budget",
+    "Dashboard motion means functional transitions only (drawers, tabs, filters, live-update highlights); no motion-free request was given",
+    "Agent names, channels and tasks in mockups are illustrative sample data, not real usage figures"
+  ],
+  "unresolved": [
+    "Whether to visually refresh the board/templates swarm and factory Next.js apps to match (assumed out of scope)"
+  ],
+  "explicitAnswers": []
+}

@@ -82,7 +82,16 @@ function expireChunk(host: TaskHost, part: ReadonlyArray<{ task_id: number; epoc
           if (answer.action === 'fail') {
             events.push({ type: 'task.failed', taskId: id, payload: { ...at, epoch: row.epoch, reason: answer.reason, by: host.systemAuthor() } })
           } else {
-            events.push({ type: 'task.expired', taskId: id, payload: { ...at, epoch: row.epoch } })
+            events.push({
+              type: 'task.expired',
+              taskId: id,
+              payload: {
+                ...at,
+                epoch: row.epoch,
+                reason: 'lease_expired',
+                ...(row.claim_actor ? { previousActor: row.claim_actor } : {}),
+              },
+            })
             if (answer.action === 'hold') {
               if (!answer.kind.startsWith('org.')) {
                 throw new BoardError(500, 'internal', `a lapse hold is the org layer's, org.*: got ${answer.kind}`)

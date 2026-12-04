@@ -8106,7 +8106,33 @@ export class BoardService {
       if (groupRow && (groupRow.channel === null || access.readable(groupRow.channel))) {
         groupTokens.push(handle)
       } else {
-        directTargets.push(handle)
+        const slash = handle.indexOf('/')
+        if (slash !== -1) {
+          // Scoped npm/package tokens like `@ai-sdk/react` or `@types/node` match `@a/b`.
+          // Only notify when `handle` resolves to an existing actor OR the prefix before `/`
+          // matches the caller's principal handle or a known principal/actor handle on the board.
+          const existingActor = resolveActorRow(db, handle)
+          if (existingActor) {
+            directTargets.push(existingActor.id)
+          } else {
+            const principalPart = handle.slice(0, slash)
+            const knownPrincipal =
+              principalPart === caller.principal.handle.toLowerCase() ||
+              db
+                .prepare(
+                  `SELECT 1 FROM board_actors
+                   WHERE handle_lower = ?
+                      OR (instr(handle_lower, '/') > 0 AND substr(handle_lower, 1, instr(handle_lower, '/') - 1) = ?)
+                   LIMIT 1`,
+                )
+                .get(principalPart, principalPart) !== undefined
+            if (knownPrincipal) {
+              directTargets.push(handle)
+            }
+          }
+        } else {
+          directTargets.push(handle)
+        }
       }
     }
 
@@ -9321,9 +9347,61 @@ export class BoardService {
       }
     }
 
-    // Unread channels & unread DMs
-    const unreadMap = this.unreadCountsByChannel(caller.actor.id)
-    const unreadChannels: Array<{ channel: string; kind: ChannelKind; unread: number; lastIndex: number }> = []
+    // Unread channels & unread DMs (prioritizing channels with unread messages from OTHER actors)
+    const unreadDetails = new Map<
+      string,
+      { unread: number; unreadFromOthers: number; lastOtherId: number | null; participated: boolean }
+    >()
+    if (this.hasV2Tables()) {
+      const rows = this.store.db
+        .prepare(
+          `SELECT m.channel,
+                  COUNT(*) AS unread,
+                  SUM(CASE WHEN m.by_actor != ? THEN 1 ELSE 0 END) AS unread_from_others,
+                  MAX(CASE WHEN m.by_actor != ? THEN m.id ELSE NULL END) AS last_other_id,
+                  CASE
+                    WHEN rc.actor_id IS NOT NULL THEN 1
+                    WHEN EXISTS (
+                      SELECT 1 FROM board_messages pm
+                      WHERE pm.channel = m.channel AND pm.by_actor = ? AND pm.deleted = 0
+                    ) THEN 1
+                    ELSE 0
+                  END AS participated
+           FROM board_messages m
+           LEFT JOIN board_read_cursors rc ON rc.actor_id = ? AND rc.channel = m.channel
+           WHERE m.deleted = 0 AND m.id > COALESCE(rc.last_read_index, 0)
+           GROUP BY m.channel`,
+        )
+        .all(caller.actor.id, caller.actor.id, caller.actor.id, caller.actor.id) as Array<{
+        channel: string
+        unread: number
+        unread_from_others: number
+        last_other_id: number | null
+        participated: number
+      }>
+      for (const r of rows) {
+        unreadDetails.set(r.channel, {
+          unread: Number(r.unread),
+          unreadFromOthers: Number(r.unread_from_others ?? 0),
+          lastOtherId: r.last_other_id === null || r.last_other_id === undefined ? null : Number(r.last_other_id),
+          participated: Number(r.participated) === 1,
+        })
+      }
+    }
+
+    const rankedUnreadChannels: Array<{
+      hasOther: number
+      participated: number
+      entry: {
+        channel: string
+        kind: ChannelKind
+        unread: number
+        lastIndex: number
+        unreadFromOthers?: number
+        lastBy?: string
+        lastExcerpt?: string
+      }
+    }> = []
     const unreadDms: Array<{
       channel: string
       peer: string
@@ -9332,7 +9410,7 @@ export class BoardService {
       lastIndex: number
     }> = []
 
-    if (unreadMap.size > 0) {
+    if (unreadDetails.size > 0) {
       const chRows = this.store.db
         .prepare(
           `SELECT c.path, c.last_index, m.kind, m.archived
@@ -9343,8 +9421,8 @@ export class BoardService {
         .all() as Array<{ path: string; last_index: number; kind: ChannelKind | null; archived: number | null }>
       const mySlug = dmSlug(caller.actor.handle)
       for (const c of chRows) {
-        const unread = unreadMap.get(c.path) ?? 0
-        if (unread <= 0) continue
+        const detail = unreadDetails.get(c.path)
+        if (!detail || detail.unread <= 0) continue
         if (c.archived === 1) continue
         if (!access.readable(c.path) || !channelMatches(c.path)) continue
         const kind = c.kind ?? inferChannelKind(c.path)
@@ -9357,19 +9435,111 @@ export class BoardService {
           unreadDms.push({
             channel: c.path,
             peer,
-            unread,
+            unread: detail.unread,
             lastExcerpt: latest ? excerptOf(latest.text, 160) : '',
             lastIndex: Number(c.last_index),
           })
         } else {
-          unreadChannels.push({
-            channel: c.path,
-            kind,
-            unread,
-            lastIndex: Number(c.last_index),
+          const previewRow = (
+            detail.lastOtherId !== null
+              ? this.store.db
+                  .prepare('SELECT by_actor, text FROM board_messages WHERE id = ? AND deleted = 0 LIMIT 1')
+                  .get(detail.lastOtherId)
+              : this.store.db
+                  .prepare('SELECT by_actor, text FROM board_messages WHERE channel = ? AND deleted = 0 ORDER BY id DESC LIMIT 1')
+                  .get(c.path)
+          ) as { by_actor: string; text: string } | undefined
+          const lastBy = previewRow ? (actors.get(previewRow.by_actor)?.handle ?? previewRow.by_actor) : undefined
+          const lastExcerpt = previewRow ? excerptOf(previewRow.text, 120) : undefined
+          rankedUnreadChannels.push({
+            hasOther: detail.unreadFromOthers > 0 ? 1 : 0,
+            participated: detail.participated ? 1 : 0,
+            entry: {
+              channel: c.path,
+              kind,
+              unread: detail.unread,
+              lastIndex: Number(c.last_index),
+              unreadFromOthers: detail.unreadFromOthers,
+              ...(lastBy ? { lastBy } : {}),
+              ...(lastExcerpt ? { lastExcerpt } : {}),
+            },
           })
         }
       }
+    }
+
+    rankedUnreadChannels.sort(
+      (a, b) =>
+        b.hasOther - a.hasOther ||
+        b.participated - a.participated ||
+        b.entry.lastIndex - a.entry.lastIndex,
+    )
+    const unreadChannels = rankedUnreadChannels.map((item) => item.entry)
+
+    // Recently expired task claims relevant to this caller (previous claimant or assignee)
+    const expiredClaims: Array<{
+      id: string
+      channel: string
+      text: string
+      expirations: number
+      reason: 'lease_expired'
+    }> = []
+    const expiredRows = this.store.db
+      .prepare(
+        `SELECT t.task_id, t.channel, t.owner, t.for_actor, t.expirations, m.text,
+                (SELECT e.payload_json FROM board_events e
+                 WHERE e.type = 'task.expired' AND json_extract(e.payload_json, '$.id') = t.task_id
+                 ORDER BY e.log_index DESC LIMIT 1) AS last_expired_json,
+                (SELECT e.payload_json FROM board_events e
+                 WHERE e.type = 'task.claimed' AND json_extract(e.payload_json, '$.id') = t.task_id
+                 ORDER BY e.log_index DESC LIMIT 1) AS last_claimed_json
+         FROM board_tasks t
+         JOIN board_messages m ON m.id = t.task_id
+         WHERE t.root_deleted = 0 AND m.deleted = 0 AND m.re IS NULL
+           AND t.state = 'ready' AND t.expirations > 0
+         ORDER BY t.updated_index DESC
+         LIMIT 25`,
+      )
+      .all() as Array<{
+      task_id: number
+      channel: string
+      owner: string
+      for_actor: string | null
+      expirations: number
+      text: string
+      last_expired_json: string | null
+      last_claimed_json: string | null
+    }>
+    for (const r of expiredRows) {
+      if (!access.readable(r.channel) || !channelMatches(r.channel)) continue
+      let previousActor: string | undefined
+      if (r.last_expired_json) {
+        try {
+          const parsed = JSON.parse(r.last_expired_json) as { previousActor?: unknown }
+          if (typeof parsed.previousActor === 'string') previousActor = parsed.previousActor
+        } catch {
+          // ignore malformed payload
+        }
+      }
+      if (!previousActor && r.last_claimed_json) {
+        try {
+          const parsed = JSON.parse(r.last_claimed_json) as { by?: { actor?: unknown } }
+          if (typeof parsed.by?.actor === 'string') previousActor = parsed.by.actor
+        } catch {
+          // ignore malformed payload
+        }
+      }
+      const isMine =
+        previousActor === caller.actor.id || (r.for_actor === caller.actor.id && r.owner === caller.principal.id)
+      if (!isMine) continue
+      expiredClaims.push({
+        id: String(r.task_id),
+        channel: r.channel,
+        text: excerptOf(r.text, 160),
+        expirations: Number(r.expirations),
+        reason: 'lease_expired',
+      })
+      if (expiredClaims.length >= tasksLimit) break
     }
 
     let onlinePeers = 0
@@ -9399,6 +9569,7 @@ export class BoardService {
       unreadDms,
       onlinePeers,
       peers,
+      ...(expiredClaims.length > 0 ? { expiredClaims } : {}),
       ...(this.hasCollabTables() ? this.collab.digest(caller, access) : {}),
     }
   }

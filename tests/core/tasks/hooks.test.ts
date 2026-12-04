@@ -165,9 +165,9 @@ describe('A8 the hook registry', () => {
     expect(run).toMatchObject({ expired: [Number(plain.id)], held: [Number(failing.id), Number(poisoned.id)], failed: [] })
     expect(taskEventsAfter(b, at).map((e) => [e.type, e.payload])).toEqual([
       ['task.failed', { id: Number(failing.id), thread: failing.thread, epoch: 1, reason: 'stalled: no renew', by: SYSTEM }],
-      ['task.expired', { id: Number(poisoned.id), thread: poisoned.thread, epoch: 1 }],
+      ['task.expired', { id: Number(poisoned.id), thread: poisoned.thread, epoch: 1, reason: 'lease_expired', previousActor: bob.actor.id }],
       ['task.blocked', { id: Number(poisoned.id), thread: poisoned.thread, kind: 'org.poison', reason: 'expired too often', by: SYSTEM }],
-      ['task.expired', { id: Number(plain.id), thread: plain.thread, epoch: 1 }],
+      ['task.expired', { id: Number(plain.id), thread: plain.thread, epoch: 1, reason: 'lease_expired', previousActor: bob.actor.id }],
     ])
     expect(taskOf(b, failing.id)).toMatchObject({ state: 'failed', reason: 'stalled: no renew' })
     expect(taskOf(b, poisoned.id)).toMatchObject({ state: 'blocked', blocked: { kind: 'org.poison' } })

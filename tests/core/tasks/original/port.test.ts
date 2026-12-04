@@ -330,7 +330,9 @@ function suite(variant: Variant, id: 'AT-39' | 'AT-41'): void {
       await advance(10 * MINUTE)
       // The board says so itself: the task is ready, and its label with it.
       expect(await read(bo, id)).toMatchObject({ labels: { 'board.task': 'ready' }, task: { state: 'ready', epoch: 1, claim: null } })
-      expect((await events(bo, before)).map((event) => [event.type, event.payload])).toEqual([['task.expired', { id, thread: expect.any(String), epoch: 1 }]])
+      expect((await events(bo, before)).map((event) => [event.type, event.payload])).toEqual([
+        ['task.expired', { id, thread: expect.any(String), epoch: 1, reason: 'lease_expired', previousActor: ADA }],
+      ])
       expect(code(await ada('POST', `/tasks/${id}/complete`, { epoch: held.epoch, token: held.token }))).toEqual([409, 'claim_lost'])
       // A claim settled before its lease ran out leaves its timer nothing to do.
       const next = await claim(bo, id)

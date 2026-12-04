@@ -27,6 +27,13 @@ const REQUIRED_DIST_FILES = Object.freeze([
 
 const REQUIRED_SKILL_FILES = Object.freeze(['SKILL.md', 'JOIN.md'])
 
+const INSTALLER_FILES = Object.freeze([
+  { filename: 'install.sh', mode: 0o755 },
+  { filename: 'install.ps1', mode: 0o644 },
+  { filename: 'swarmboard-install-update.command', mode: 0o755 },
+  { filename: 'swarmboard-install-update.cmd', mode: 0o644 },
+])
+
 function parseArgs(argv) {
   const opts = {
     outDir: path.join(REPO_ROOT, 'release'),
@@ -129,7 +136,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
       throw new Error(`missing required skill file: ${full}`)
     }
   }
-  for (const rootFile of ['README.md', 'LICENSE']) {
+  for (const rootFile of ['README.md', 'LICENSE', ...INSTALLER_FILES.map((f) => f.filename)]) {
     const full = path.join(REPO_ROOT, rootFile)
     if (!fs.existsSync(full)) {
       throw new Error(`missing required root file: ${full}`)
@@ -286,9 +293,25 @@ export function buildRelease(argv = process.argv.slice(2)) {
       })
     }
 
-    // 7. Write SHA256SUMS.txt
+    // 7. Copy standalone installer/updater entrypoints into release output dir
+    const installers = []
+    for (const item of INSTALLER_FILES) {
+      const src = path.join(REPO_ROOT, item.filename)
+      const dst = path.join(opts.outDir, item.filename)
+      fs.copyFileSync(src, dst)
+      fs.chmodSync(dst, item.mode)
+      installers.push({
+        kind: 'installer',
+        filename: item.filename,
+        path: dst,
+        bytes: fs.statSync(dst).size,
+        sha256: sha256File(dst),
+      })
+    }
+
+    // 8. Write SHA256SUMS.txt (archives + installer scripts)
     const checksumPath = path.join(opts.outDir, 'SHA256SUMS.txt')
-    const checksumLines = artifacts.map((a) => `${a.sha256}  ${a.filename}`).join('\n') + '\n'
+    const checksumLines = [...artifacts, ...installers].map((a) => `${a.sha256}  ${a.filename}`).join('\n') + '\n'
     fs.writeFileSync(checksumPath, checksumLines, { encoding: 'utf8', mode: 0o644 })
 
     const report = {
@@ -297,6 +320,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
       outDir: opts.outDir,
       runtimeDependencies: runtimeDeps,
       artifacts,
+      installers,
       checksumsPath: checksumPath,
     }
 
@@ -307,6 +331,11 @@ export function buildRelease(argv = process.argv.slice(2)) {
       for (const a of artifacts) {
         process.stdout.write(
           `  - ${a.filename} (${formatBytes(a.bytes)}, ${a.entryCount} entries) sha256=${a.sha256.slice(0, 16)}...\n`,
+        )
+      }
+      for (const inst of installers) {
+        process.stdout.write(
+          `  - ${inst.filename} (${formatBytes(inst.bytes)}) sha256=${inst.sha256.slice(0, 16)}...\n`,
         )
       }
       process.stdout.write(`  - SHA256SUMS.txt\n`)

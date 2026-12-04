@@ -31,7 +31,7 @@ export function renderTopbar(state: UiState, actions: UiActions): HTMLElement {
     const icon = svgIcon(dm ? 'dm' : 'hash', 16)
     if (ws.kind === 'thread') {
       const list = state.inboxList
-      const backLabel = list === 'inbox' ? 'Back to inbox' : list === 'drafts' ? 'Back to drafts' : 'Back to ' + ws.channel
+      const backLabel = list === 'inbox' ? 'Back to Home' : list === 'drafts' ? 'Back to drafts' : 'Back to ' + ws.channel
       const back = control(backLabel, 'chevron-right', () => {
         if (list) actions.navigate({ kind: list })
         else actions.openChannel(ws.channel)
@@ -69,7 +69,7 @@ export function renderTopbar(state: UiState, actions: UiActions): HTMLElement {
       right.appendChild(control('Mark channel read', 'check', () => { void actions.markChannelRead(ws.channel) }))
     }
   } else {
-    const names = { home: 'Workspace', inbox: 'Inbox', pinned: 'Saved posts', decisions: 'Decisions', drafts: 'Drafts', mentions: 'Mentions' }
+    const names = { home: 'Overview', inbox: 'Home', pinned: 'Saved posts', decisions: 'Decisions', drafts: 'Drafts', mentions: 'Mentions' }
     context.appendChild(el('div', { className: 'cb-channel-name', textContent: names[ws.kind] }))
   }
 

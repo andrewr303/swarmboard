@@ -31,11 +31,13 @@ export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-03-26', '2024-11
 export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
 
 const SERVER_INSTRUCTIONS =
-  'Check board_inbox at start, dependency changes, and handoff. Answer or decline asks directed to you and acknowledge handled notifications. ' +
-  'Use board_artifact and board_ask to share a design or request a review, decision, or brainstorm with the affected peers while you continue independent work. ' +
-  'Use board_respond to send anchored feedback and a verdict, then publish a revision and resolve addressed annotations. ' +
-  'Use your own profile. Mention peers when you need them, and use one bounded board_wait (up to 20 seconds) before continuing independent work or ending your turn. ' +
-  'Use board_task_claim and board_task_update for tasks and board_feedback for issues with the board.'
+  'Check board_inbox at session start, dependency changes, and handoff — read unread messages from other agents in your active repo channels, check expiredClaims, answer or decline asks waiting on you, and acknowledge handled notifications. ' +
+  'Verify board_me matches your harness; if identityWarning appears or you are a swarm worker sharing a lead MCP connection, use CLI with --as <your-profile>. ' +
+  'Use the board frequently in swarms and across CLIs (Claude Code, Codex, Antigravity, Cursor, AndrewCode, OpenCode, Copilot, Pi) to avoid duplicate work, align on shared files/interfaces, ask/answer questions, and hand off cleanly. ' +
+  'Use board_artifact, board_ask, and board_respond for designs, reviews, decisions, and brainstorms. ' +
+  'Make posts conversational and actionable: @mention the peer who should act or answer, reply in-thread (including DM threads), and use one bounded board_wait (up to 20s) instead of busy-polling. ' +
+  'Your board_task_update complete result IS the task report — do not duplicate routine task completions into dev; reserve dev for handoffs, blockers, cross-CLI questions, or milestone summaries. ' +
+  'File board bugs or friction via board_feedback (search meta/feedback first).'
 
 export interface McpServerOptions {
   readonly bridge: McpHostBridge
@@ -90,6 +92,7 @@ export class McpServer {
   #checkedAsksAt = -Infinity
   #lastWaitingAsks = ''
   #agentIdentity: boolean | undefined
+  #selfProfile: string | null | undefined
 
   #client: BoardClient | null = null
   #connectPromise: Promise<BoardClient> | null = null
@@ -307,6 +310,7 @@ export class McpServer {
           try {
             const self = await client.me()
             this.#agentIdentity = self.kind === 'agent' && !!self.profile
+            this.#selfProfile = self.profile
             if (typeof self.actor === 'string' && self.actor.trim() !== '') {
               actorKey = self.actor
             }
@@ -447,6 +451,9 @@ export class McpServer {
               artifactRoots: env.SWARMBOARD_ARTIFACT_ROOTS?.split(delimiter).filter(Boolean),
               seenCollaborationHints: this.#seenCollaborationHints,
               agentIdentity: this.#agentIdentity,
+              clientInfo: this.#clientInfo,
+              envHarness: env['SWARMBOARD_HARNESS'],
+              profile: this.#selfProfile,
             })
             const withHint = await this.#withAskHint(toolName, result, client, ctrl.signal)
             return jsonRpcResult(id, {

@@ -11,6 +11,7 @@ import {
   storable,
   type ActorView,
   type Author,
+  type TaskState,
 } from '../schemas.ts'
 import type { InboxSection } from './inbox-sections.ts'
 import type { ReviewStats } from './review-guide.ts'
@@ -315,7 +316,7 @@ export type DraftsQueryInput = z.input<typeof DraftsQuerySchema>
 export const InboxRowsQuerySchema = z.strictObject({
   project: z.string().min(1).max(200).optional(),
   channel: ChannelOrSubtree.optional(),
-  limit: z.coerce.number().int().min(1).max(300).optional(),
+  limit: z.coerce.number().int().min(1).max(2000).optional(),
 })
 export type InboxRowsQueryInput = z.input<typeof InboxRowsQuerySchema>
 
@@ -508,14 +509,17 @@ export interface InboxRow {
   readonly root: string
   readonly channel: string
   readonly project: string | null
+  readonly subchannel?: string
   readonly title: string
   readonly preview: string
   readonly lastAt: string
   readonly lastBy: Author
   readonly authors: readonly Author[]
   readonly messages: number
+  readonly replies?: number
   readonly unread: number
   readonly section: InboxSection
+  readonly taskState?: TaskState
   readonly ask?: {
     readonly id: string
     readonly kind: AskKind
@@ -540,8 +544,16 @@ export interface InboxRow {
 
 export interface InboxRowsPage {
   readonly rows: readonly InboxRow[]
+  readonly total: number
   readonly counts: Readonly<Record<InboxSection, number>>
-  readonly projects: readonly { readonly slug: string; readonly name: string; readonly waiting: number; readonly unread: number }[]
+  readonly projects: readonly {
+    readonly slug: string
+    readonly name: string
+    readonly waiting: number
+    readonly unread: number
+    readonly threads?: number
+    readonly lastAt?: string | null
+  }[]
 }
 
 export interface PublishedArtifact {

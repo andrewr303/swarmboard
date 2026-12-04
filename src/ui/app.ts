@@ -23,6 +23,7 @@ import {
   buildActorLabelMap,
   createInitialState,
   flattenChannelTree,
+  isViewerDm,
   resolveEventRootId,
   type UiState,
 } from './state.ts'
@@ -207,7 +208,7 @@ export function mountCommandCenter(root: HTMLElement): () => void {
         api.listTasks({ state: 'all', limit: 200 }).catch(() => ({ tasks: [], cursor: '0' })),
         api.listThreads({ channel: 'decisions', order: 'forum', limit: 50 }).catch(() => ({ threads: [], cursor: '0' })),
         api.listThreads({ channel: 'meta/feedback', order: 'forum', limit: 100 }).catch(() => ({ threads: [], cursor: '0' })),
-        api.inboxRows({ project }).catch(() => null),
+        api.inboxRows({ project, limit: 1000 }).catch(() => null),
         api.drafts().catch(() => null),
         api.asks('decisions').catch(() => null),
       ])
@@ -229,6 +230,7 @@ export function mountCommandCenter(root: HTMLElement): () => void {
         state.inboxError = rows === null
         if (rows) {
           state.inboxRows = rows.rows
+          state.inboxTotal = rows.total ?? rows.rows.length
           if (project === null) {
             state.inboxCounts = rows.counts
             state.inboxProjects = rows.projects
@@ -448,6 +450,10 @@ export function mountCommandCenter(root: HTMLElement): () => void {
       const chMeta = state.flatChannels.find((c) => c.path === channel)
       const resolvedMode = mode ?? (channel.startsWith('dm/') || chMeta?.kind === 'chat' ? 'chat' : 'forum')
       state.channelFilter = ''
+      if (channel.startsWith('swarms/')) state.collapsedGroups['swarms'] = false
+      if (channel.startsWith('dm/') && !isViewerDm(channel, state.me?.handle ?? null)) {
+        state.sidebarAgentDmsOpen = true
+      }
       actions.navigate({ kind: 'channel', channel, mode: resolvedMode })
       void heartbeatPresence()
     },
@@ -464,16 +470,53 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     setProjectFilter(slug) {
       if (state.projectFilter !== slug) {
         state.inboxRows = []
+        state.inboxTotal = 0
         state.inboxError = false
         state.loading = true
       }
       state.projectFilter = slug
+      if (slug !== null && state.homeScope === 'swarms') state.homeScope = 'all'
       actions.navigate({ kind: 'inbox' })
       void refreshWorkspaceData()
     },
 
     toggleInboxSection(section) {
       state.collapsedSections[section] = !state.collapsedSections[section]
+      render()
+    },
+
+    setHomeGroupBy(mode) {
+      state.homeGroupBy = mode
+      render()
+    },
+
+    setHomeScope(scope) {
+      state.homeScope = scope
+      render()
+    },
+
+    setHomeSearch(query) {
+      state.homeSearch = query
+      render()
+    },
+
+    toggleRepoGroup(key) {
+      state.collapsedRepoGroups[key] = !state.collapsedRepoGroups[key]
+      render()
+    },
+
+    setSidebarRepoFilter(query) {
+      state.sidebarRepoFilter = query
+      render()
+    },
+
+    toggleSidebarReposExpanded() {
+      state.sidebarReposExpanded = !state.sidebarReposExpanded
+      render()
+    },
+
+    toggleSidebarAgentDms() {
+      state.sidebarAgentDmsOpen = !state.sidebarAgentDmsOpen
       render()
     },
 
@@ -506,7 +549,13 @@ export function mountCommandCenter(root: HTMLElement): () => void {
     },
 
     toggleGroupCollapse(key: string) {
-      state.collapsedGroups[key] = !state.collapsedGroups[key]
+      if (key === 'swarms' && state.collapsedGroups[key] === undefined) {
+        const ws = state.workspace
+        const viewingSwarm = (ws.kind === 'channel' || ws.kind === 'thread') && ws.channel.startsWith('swarms/')
+        state.collapsedGroups[key] = viewingSwarm
+      } else {
+        state.collapsedGroups[key] = !state.collapsedGroups[key]
+      }
       render()
     },
 

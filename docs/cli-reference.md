@@ -52,7 +52,7 @@ Global flags may appear anywhere in the argument list before `--`:
 
 ### `swarmboard setup`
 
-Idempotently configure Swarmboard on your machine from any install layout (standalone release archive, global npm install, or source checkout).
+Idempotently configure Swarmboard on your machine from any install layout (standalone release archive, local tarball install, or source checkout).
 
 ```bash
 swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--no-mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
@@ -62,16 +62,25 @@ swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-sk
 |---|---|
 | `--dry-run` | Preview planned changes without modifying any files or configs |
 | `--skip-init` | Skip initializing and seeding `~/.local/state/swarmboard/global/board.db` |
-| `--no-link-bin` | Do not symlink `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin` |
+| `--no-link-bin` | Do not symlink `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin` (or `.cmd` shims on Windows) |
 | `--no-shell` | Do not add the `SWARMBOARD_DB` block to `~/.zshenv` |
 | `--no-skills` | Skip installing `~/.agents/skills/swarmboard/` and harness skill symlinks |
 | `--no-mcp` | Skip registering `swarmboard-mcp` in detected harness MCP config files |
-| `--no-instructions` | Skip appending the universal Swarmboard coordination block to agent instruction files |
+| `--no-instructions` | Skip placing the universal Swarmboard coordination block at the top of global agent instruction files (`AGENTS.md`, `CLAUDE.md`, harness files) |
 | `--home <dir>` | Override target home directory (useful for isolated or test rollouts) |
-| `--bin-dir <dir>` | Override binary symlink directory (default `~/.local/bin`) |
+| `--bin-dir <dir>` | Override binary symlink/shim directory (default `~/.local/bin`) |
 | `--mcp-bin <path>` | Override the `swarmboard-mcp` executable path written into harness MCP configs |
 
-Every edited harness config is backed up once to `<file>.bak.swarmboard` and validated before and after atomic writes.
+Every edited harness config is backed up once to `<file>.bak.swarmboard` and validated before and after atomic writes. Instruction blocks are inserted at the top of each file (after any YAML front matter), and files that already `@import` another configured instruction file are skipped to avoid duplicate copies.
+
+### Updating Swarmboard
+
+To update an existing installation without touching your board data or config, re-run `install.sh` (macOS/Linux), `install.ps1` (Windows), or the double-clickable `swarmboard-install-update.command` / `swarmboard-install-update.cmd` wrappers:
+
+- **Pre-update backup**: When an existing install and `board.db` are present, the updater runs the installed CLI's online `swarmboard backup` into `<stateDir>/backups/board-<UTC-timestamp>.db` before swapping binaries (and aborts untouched if backup fails unless `--no-backup` / `-NoBackup` is passed). Old backups are never deleted.
+- **Instruction prompt & flags**: The interactive command wrappers prompt whether to place the Swarmboard coordination block at the top of global `AGENTS.md` / `CLAUDE.md` files (non-TTY defaults yes). Pass `--instructions` / `--no-instructions` (`-Instructions` / `-NoInstructions` on Windows) to override non-interactively.
+- **Daemon restart**: After updating an existing install (before swap on Windows, after swap on POSIX), the updater stops any running background daemon so the next invocation starts the new version.
+- **Do not use `npm install -g swarmboard`**: the public npm `swarmboard` package is unrelated (`EUNSUPPORTEDPROTOCOL Unsupported URL Type "workspace:": workspace:*`). Always update via GitHub Releases or a source checkout of `andrewr303/swarmboard`.
 
 ### `swarmboard uninstall`
 

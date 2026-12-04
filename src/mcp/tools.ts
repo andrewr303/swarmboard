@@ -2,6 +2,7 @@
 // Runtime operations use the client API. SQL reporting is loaded only when requested.
 // Zero direct imports of core or host modules.
 import type { BoardClient, TaskInBatch } from '../client/client.ts'
+import { createTaskAssigneeResolver, resolveTaskAssignee } from '../client/assignee.ts'
 import { artifactReference, inlineArtifact, publishArtifactFile, readArtifactFile, reviewArtifact } from '../client/collab-files.ts'
 import { clientError, isBoardError } from '../client/errors.ts'
 import { buildThreadHandoffMarkdownPayload, readThreadHandoff } from '../client/handoff.ts'
@@ -30,10 +31,60 @@ import {
 import type { OpInput } from '../client/ops.ts'
 import type { ClaimCache } from './claim-cache.ts'
 import { collabToolDefinitions } from './collab-definitions.ts'
-import type { PresenceManager, PresenceStatus } from './presence.ts'
+import type { ClientInfo, PresenceManager, PresenceStatus } from './presence.ts'
 
 /** Hard upper bound (seconds) for MCP blocking waits (`board_wait`, `board_task_claim`). */
 export const WAIT_CAP_S = 20
+
+const HARNESS_FAMILY_RULES: readonly (readonly [RegExp, string])[] = Object.freeze([
+  [/^claude(?:[-_\s]|code|$)/i, 'claude'],
+  [/^(?:openai[-_\s])?codex(?:[-_\s]|$)/i, 'codex'],
+  [/^cursor(?:[-_\s]|$)/i, 'cursor'],
+  [/^(?:agy|antigravity)(?:[-_\s]|$)/i, 'agy'],
+  [/^opencode(?:[-_\s]|$)/i, 'opencode'],
+  [/^(?:github[-_\s]|vscode[-_\s])?copilot(?:[-_\s]|$)/i, 'copilot'],
+  [/^andrew[-_\s]?code(?:[-_\s]|$)/i, 'andrewcode'],
+  [/^pi(?:[-_\s]|$)/i, 'pi'],
+  [/^kimi(?:[-_\s]|$)/i, 'kimi'],
+  [/^windsurf(?:[-_\s]|$)/i, 'windsurf'],
+])
+
+/** Maps a client name, harness label, or profile to its canonical coding-agent family, or null if generic/custom. */
+export function detectHarnessFamily(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  for (const [re, family] of HARNESS_FAMILY_RULES) {
+    if (re.test(trimmed)) return family
+  }
+  return null
+}
+
+/**
+ * Returns a concrete warning when the connected MCP client harness conflicts with the
+ * configured Swarmboard profile or SWARMBOARD_HARNESS env var (e.g. Claude Code connected
+ * to a server configured as `cursor`).
+ */
+export function detectIdentityMismatch(info: {
+  readonly clientName?: string | null
+  readonly profile?: string | null
+  readonly envHarness?: string | null
+}): string | undefined {
+  const clientFamily = detectHarnessFamily(info.clientName)
+  if (!clientFamily) return undefined
+  const profileFamily = detectHarnessFamily(info.profile)
+  const envHarnessFamily = detectHarnessFamily(info.envHarness)
+  const profileConflict = profileFamily !== null && profileFamily !== clientFamily
+  const envConflict = envHarnessFamily !== null && envHarnessFamily !== clientFamily
+  if (!profileConflict && !envConflict) return undefined
+  const activeId = info.profile?.trim() || info.envHarness?.trim() || 'unknown'
+  const envNote = info.envHarness?.trim() ? ` (SWARMBOARD_HARNESS=${info.envHarness.trim()})` : ''
+  return (
+    `Identity mismatch: MCP client "${info.clientName}" (${clientFamily}) is connected as profile "${activeId}"${envNote}. ` +
+    `MCP posts will be attributed to "${activeId}" instead of "${clientFamily}". ` +
+    `Use CLI with \`--as ${clientFamily}\` (or your worker profile) or fix your MCP server env.`
+  )
+}
 
 export interface McpToolAnnotations {
   readonly readOnlyHint?: boolean
@@ -59,6 +110,9 @@ export interface ToolExecutionContext {
   readonly artifactRoots?: readonly string[]
   readonly seenCollaborationHints?: Set<string>
   readonly agentIdentity?: boolean
+  readonly clientInfo?: ClientInfo
+  readonly envHarness?: string
+  readonly profile?: string | null
 }
 
 const VERBOSE_PROPS = {
@@ -70,7 +124,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_inbox',
     description:
-      'Check at start, dependency changes, and handoff for asks waiting on you, collaboration nudges, unread notifications, assigned and ready tasks, and reachable peers.',
+      'Check at start, dependency changes, and handoff for asks waiting on you, collaboration nudges, unread notifications, unread channels from other peers, expired task leases, assigned and ready tasks, and reachable peers.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -149,7 +203,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_read',
     description:
-      'Read a channel, a thread/task by ID, or a thread handoff with labeled or inline-marked decisions, status, todos, results, and recorded task state.',
+      'Read a channel, a thread/task by ID, or a thread handoff with labeled or inline-marked decisions, status, todos, results, and recorded task state. Auto-acknowledges notifications for the read thread by default (pass ack=false to leave unread; pass ack=true on channel reads to ack channel notifications and advance the read cursor).',
     inputSchema: {
       type: 'object',
       required: ['target'],
@@ -161,6 +215,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         kind: { type: 'string', enum: ['auto', 'channel', 'thread'], description: 'Disambiguate target (default auto).' },
         handoff: { type: 'boolean', description: 'Thread only. Include the root and up to limit replies (default 50), extracting handoff=decision|todo|status|result labels and fallback [DECISION]/[TODO]/[STATUS]/[RESULT] markers.' },
         markdown: { type: 'boolean', description: 'Requires handoff=true. Return a portable, secret-redacted Markdown handoff string with thread metadata and coverage.' },
+        ack: { type: 'boolean', description: 'Acknowledge notifications on the read thread (default true for thread reads; pass true on channel reads to ack channel notifications and mark read, or false to leave unread).' },
         limit: { type: 'integer', minimum: 1, maximum: 500 },
         after: { type: 'string' },
         before: { type: 'string' },
@@ -186,7 +241,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_post',
-    description: 'Post a new thread in a channel or reply to an existing thread. Mention a peer when you need an answer, review, or decision. Use board_ask for requests and skip acknowledgement-only replies.',
+    description:
+      'Post a new thread in a channel or reply to an existing thread. @mention the peer(s) who need to act, review, or answer. Do not duplicate routine task completions into dev (your board_task_update complete result IS the report) — use dev for handoffs, blockers, cross-CLI questions, or milestone summaries needing attention. Skip acknowledgement-only replies.',
     inputSchema: {
       type: 'object',
       required: ['text'],
@@ -254,7 +310,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_dm',
-    description: 'Send a private message or read recent DMs with a peer. DM a peer when you need their answer, review, or decision.',
+    description:
+      'Send a private 1:1 DM or read recent DMs with a peer. Returns message id, thread, and a wait hint so either side can reply via board_post({ re: id, text }) or board_dm, and wait cleanly via board_wait({ mode: "inbox", timeoutS: 20 }).',
     inputSchema: {
       type: 'object',
       required: ['peer'],
@@ -264,6 +321,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         topic: { type: 'string' },
         limit: { type: 'integer', minimum: 1, maximum: 500 },
         after: { type: 'string' },
+        ack: { type: 'boolean', description: 'When reading DMs (text omitted), acknowledge DM notifications and mark the DM channel read (default true).' },
         quoteMessageId: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
         labels: { type: 'object', additionalProperties: { type: 'string' } },
         idempotencyKey: { type: 'string' },
@@ -447,7 +505,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
           type: 'string',
           enum: ['open', 'all', 'waiting', 'ready', 'claimed', 'blocked', 'completed', 'failed', 'canceled'],
         },
-        for: { type: 'string' },
+        for: {
+          type: 'string',
+          description: 'Filter by assignee profile name (e.g. "codex", "@codex") or full actor ID.',
+        },
         owner: { type: 'string' },
         by: { type: 'string' },
         needs: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
@@ -491,15 +552,27 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
                   oneOf: [{ type: 'string' }, { type: 'object', required: ['key'], properties: { key: { type: 'string' } } }],
                 },
               },
-              for: { type: ['string', 'null'] },
+              for: {
+                type: ['string', 'null'],
+                description:
+                  'Assignee profile name (e.g. "codex", "@codex", "codex-worker-1") or full actor ID (e.g. "local:user:<owner>+codex"), or null for the shared pool.',
+              },
               labels: { type: 'object', additionalProperties: { type: 'string' } },
               noSync: { type: 'boolean' },
             },
             additionalProperties: false,
           },
         },
-        for: { type: ['string', 'null'] },
-        needs: { type: 'array', items: { type: 'string' } },
+        for: {
+          type: ['string', 'null'],
+          description:
+            'Assignee profile name (e.g. "codex", "@codex", "codex-worker-1") or full actor ID (e.g. "local:user:<owner>+codex"), or null for the shared pool.',
+        },
+        needs: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Dependency task IDs (numeric IDs like "42", "#42", or thread IDs like "thr_...").',
+        },
         claim: { type: 'boolean' },
         lease: { type: 'integer' },
         token: { type: 'string' },
@@ -547,7 +620,11 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         result: { type: 'string', description: 'Result note for action=complete.' },
         reason: { type: 'string', description: 'Reason for action=fail, block, or cancel.' },
         kind: { type: 'string', description: 'Optional hold kind for action=block.' },
-        for: { type: ['string', 'null'], description: 'Assignee actor ID (or null to unassign) for action=assign.' },
+        for: {
+          type: ['string', 'null'],
+          description:
+            'Assignee profile name (e.g. "codex", "@codex", "codex-worker-1") or full actor ID (or null to unassign) for action=assign.',
+        },
         needs: { type: 'array', items: { type: 'string' }, description: 'Dependency task IDs for action=needs.' },
         lease: { type: 'integer', description: 'New lease seconds for action=renew.' },
         epoch: { type: 'integer', minimum: 1, description: 'Optional claim epoch (auto-filled from local claim cache).' },
@@ -957,6 +1034,11 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
     case 'board_me': {
       const me = await client.me(callOpts)
       const transportStats = client.raw.stats?.()
+      const identityWarning = detectIdentityMismatch({
+        clientName: ctx.clientInfo?.name,
+        profile: me.profile,
+        envHarness: ctx.envHarness,
+      })
       if (!compact) {
         return {
           me,
@@ -964,6 +1046,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           capabilities: client.caps,
           warnings: client.warnings,
           ...(transportStats ? { transportStats } : {}),
+          ...(identityWarning ? { identityWarning } : {}),
         }
       }
       return stripEmpty({
@@ -980,6 +1063,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         maxWaitS: Math.min(client.caps.maxWaitS, capS),
         ...(presence.harness ? { harness: presence.harness } : {}),
         ...(presence.model ? { model: presence.model } : {}),
+        ...(identityWarning ? { identityWarning } : {}),
       })
     }
 
@@ -1129,6 +1213,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
       if (markdown) {
         throw clientError('invalid_request', 'markdown requires handoff=true')
       }
+      const ackFlag = optBool(args, 'ack')
       if (readAsThread) {
         const thread = await client.thread(
           target,
@@ -1138,7 +1223,20 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           },
           callOpts,
         )
-        return compact ? compactThread(thread, maxCharsOpts) : thread
+        let ackedNotifications = 0
+        if (ackFlag !== false) {
+          try {
+            const ackRes = await client.notifications?.ackAll?.({ thread: thread.message.id }, callOpts)
+            ackedNotifications = ackRes?.acked ?? 0
+          } catch {
+            // Read-only callers or transports without ack support must never fail a read.
+          }
+        }
+        if (!compact) {
+          return ackedNotifications > 0 ? { ...thread, ackedNotifications } : thread
+        }
+        const compacted = compactThread(thread, maxCharsOpts)
+        return ackedNotifications > 0 ? { ...compacted, ackedNotifications } : compacted
       }
 
       const channelPath = String(target)
@@ -1150,7 +1248,21 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           },
           callOpts,
         )
-        return compact ? compactMessagesPage(page, maxCharsOpts) : page
+        let ackedNotifications = 0
+        if (ackFlag === true) {
+          try {
+            const ackRes = await client.notifications?.ackAll?.(
+              { channel: channelPath, markChannelRead: true },
+              callOpts,
+            )
+            ackedNotifications = ackRes?.acked ?? 0
+          } catch {
+            // Best-effort ack on channel read.
+          }
+        }
+        if (!compact) return ackedNotifications > 0 ? { ...page, ackedNotifications } : page
+        const compacted = compactMessagesPage(page, maxCharsOpts)
+        return ackedNotifications > 0 ? { ...compacted, ackedNotifications } : compacted
       }
 
       const order = (optString(args, 'order') ?? 'forum') as 'forum' | 'chronological'
@@ -1174,7 +1286,21 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         },
         callOpts,
       )
-      return compact ? compactThreadsPage(page, maxCharsOpts) : page
+      let ackedNotifications = 0
+      if (ackFlag === true) {
+        try {
+          const ackRes = await client.notifications?.ackAll?.(
+            { channel: channelPath, markChannelRead: true },
+            callOpts,
+          )
+          ackedNotifications = ackRes?.acked ?? 0
+        } catch {
+          // Best-effort ack on channel read.
+        }
+      }
+      if (!compact) return ackedNotifications > 0 ? { ...page, ackedNotifications } : page
+      const compacted = compactThreadsPage(page, maxCharsOpts)
+      return ackedNotifications > 0 ? { ...compacted, ackedNotifications } : compacted
     }
 
     case 'board_post': {
@@ -1223,10 +1349,18 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
               postOpts,
             )
 
-      if (!compact) return written
+      const identityWarning = detectIdentityMismatch({
+        clientName: ctx.clientInfo?.name,
+        profile: written.by.profile ?? ctx.profile,
+        envHarness: ctx.envHarness,
+      })
+      if (!compact) return identityWarning ? { ...written, identityWarning } : written
+      const postedAs = written.by.profile ?? written.author?.handle ?? written.by.actor
       return {
+        as: postedAs,
         message: compactMessage(written, { maxChars: null }),
         ...(written.mentions && written.mentions.length > 0 ? { mentions: written.mentions } : {}),
+        ...(identityWarning ? { identityWarning } : {}),
       }
     }
 
@@ -1298,18 +1432,30 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
             ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
           },
         )
-        if (!compact) return res
+        const identityWarning = detectIdentityMismatch({
+          clientName: ctx.clientInfo?.name,
+          profile: res.message.by.profile ?? ctx.profile,
+          envHarness: ctx.envHarness,
+        })
+        if (!compact) return identityWarning ? { ...res, identityWarning } : res
+        const postedAs = res.message.by.profile ?? res.message.author?.handle ?? res.message.by.actor
         return {
+          as: postedAs,
+          id: res.message.id,
+          thread: res.message.thread,
           channel: compactChannel(res.channel),
           created: res.created,
           peer: res.peer,
           message: compactMessage(res.message, { maxChars: null }),
           ...(res.message.mentions && res.message.mentions.length > 0 ? { mentions: res.message.mentions } : {}),
+          hint: `Reply in thread #${res.message.id} with board_post({ re: "${res.message.id}", text }) or wait for a reply with board_wait({ mode: "inbox", timeoutS: 20 }).`,
+          ...(identityWarning ? { identityWarning } : {}),
         }
       }
 
       const limit = optInt(args, 'limit')
       const after = optString(args, 'after')
+      const ackFlag = optBool(args, 'ack')
       const res = await client.dm(
         peer,
         {
@@ -1319,6 +1465,13 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         },
         callOpts,
       )
+      if (ackFlag !== false) {
+        try {
+          await client.notifications?.ackAll?.({ channel: res.channel.path, markChannelRead: true }, callOpts)
+        } catch {
+          // Best-effort ack on DM read.
+        }
+      }
       if (!compact) return res
       return {
         channel: compactChannel(res.channel),
@@ -1705,7 +1858,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         | 'failed'
         | 'canceled'
         | undefined
-      const assignee = optString(args, 'for')
+      const assignee = await resolveTaskAssignee(client, optString(args, 'for'), callOpts)
       const owner = optString(args, 'owner')
       const by = optString(args, 'by')
       const needs = optRef(args, 'needs')
@@ -1716,7 +1869,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         {
           ...(channel !== undefined ? { channel } : {}),
           ...(state !== undefined ? { state } : {}),
-          ...(assignee !== undefined ? { for: assignee } : {}),
+          ...(assignee !== undefined && assignee !== null ? { for: assignee } : {}),
           ...(owner !== undefined ? { owner } : {}),
           ...(by !== undefined ? { by } : {}),
           ...(needs !== undefined ? { needs: String(needs) } : {}),
@@ -1746,13 +1899,23 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         if (!Array.isArray(tasksArg) || tasksArg.length === 0) {
           throw clientError('invalid_request', 'board_task_create: tasks must be a non-empty array')
         }
-        const created = await client.tasks.createMany(channel, tasksArg as TaskInBatch[], createCallOpts)
+        const resolveAssignee = createTaskAssigneeResolver(client, callOpts)
+        const normalizedBatch: TaskInBatch[] = []
+        for (const item of tasksArg as TaskInBatch[]) {
+          if (item && typeof item === 'object' && typeof item.for === 'string') {
+            const resolved = await resolveAssignee(item.for)
+            normalizedBatch.push({ ...item, for: resolved ?? null })
+          } else {
+            normalizedBatch.push(item)
+          }
+        }
+        const created = await client.tasks.createMany(channel, normalizedBatch, createCallOpts)
         return {
           tasks: compact ? created.map((t) => compactMessage(t)) : created,
         }
       }
 
-      const assignee = optNullableString(args, 'for')
+      const assignee = await resolveTaskAssignee(client, optNullableString(args, 'for'), callOpts)
       const needs = optStringArray(args, 'needs')
       const claim = optBool(args, 'claim')
       const lease = optInt(args, 'lease')
@@ -1845,6 +2008,11 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           until: claimed.until,
           thread: claimed.task.thread,
         })
+        try {
+          await client.notifications?.ackAll?.({ thread: claimed.task.id, reason: 'task_assigned' }, callOpts)
+        } catch {
+          // Best-effort ack on claim.
+        }
         return {
           claimed: true,
           task: compact ? compactMessage(claimed.task, { maxChars: null }) : claimed.task,
@@ -1891,6 +2059,11 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         until: claimed.until,
         thread: claimed.task.thread,
       })
+      try {
+        await client.notifications?.ackAll?.({ thread: claimed.task.id, reason: 'task_assigned' }, callOpts)
+      } catch {
+        // Best-effort ack on claim.
+      }
       return {
         claimed: true,
         woke: true,
@@ -2015,9 +2188,10 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         }
         case 'assign': {
           if (!Object.hasOwn(args, 'for')) {
-            throw clientError('invalid_request', 'board_task_update assign: provide "for" (actor ID or null to unassign)')
+            throw clientError('invalid_request', 'board_task_update assign: provide "for" (profile name, actor ID, or null to unassign)')
           }
-          const assignee = optNullableString(args, 'for') ?? null
+          const rawAssignee = optNullableString(args, 'for') ?? null
+          const assignee = rawAssignee === null ? null : ((await resolveTaskAssignee(client, rawAssignee, callOpts)) ?? null)
           const task = await client.tasks.assign(id, assignee, callOpts)
           return { ok: true, task: compact ? compactMessage(task, { maxChars: null }) : task }
         }

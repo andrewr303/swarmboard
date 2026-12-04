@@ -49,7 +49,18 @@ export function claiming(
   const epoch = row.epoch + 1
   const until = isoOf(now + leaseMs(lease))
   const events: PlannedTaskEvent[] = []
-  if (row.state === 'claimed') events.push({ type: 'task.expired', taskId: row.task_id, payload: { ...at, epoch: row.epoch } })
+  if (row.state === 'claimed') {
+    events.push({
+      type: 'task.expired',
+      taskId: row.task_id,
+      payload: {
+        ...at,
+        epoch: row.epoch,
+        reason: 'lease_expired',
+        ...(row.claim_actor ? { previousActor: row.claim_actor } : {}),
+      },
+    })
+  }
   events.push({
     type: 'task.claimed',
     taskId: row.task_id,

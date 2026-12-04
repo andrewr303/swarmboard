@@ -795,3 +795,102 @@ describe('excerptOf markdown stripping', () => {
     expect(excerptOf('Plain preview text')).toBe('Plain preview text')
   })
 })
+
+describe('Communication overhaul: scoped package mentions, unread-by-others ranking, and expired claim surfacing', () => {
+  it('suppresses bogus scoped-package @mentions (@ai-sdk/react, @types/node) while notifying @claude and @alice/codex', () => {
+    const store = openStore(':memory:')
+    const board = new BoardService(store)
+
+    const unseen = createLocalCaller({ userId: 'alice', handle: 'alice', profile: 'unseen-worker' })
+    const post = board.postMessage(agy, {
+      channel: 'dev',
+      text: 'Upgraded @ai-sdk/react, @types/node, and @tanstack/intent — cc @claude, @alice/codex, and @alice/unseen-worker!',
+    }).message
+
+    const recipients = (
+      store.db
+        .prepare('SELECT recipient FROM board_notifications WHERE message_id = ? ORDER BY recipient')
+        .all(Number(post.id)) as Array<{ recipient: string }>
+    ).map((r) => r.recipient)
+
+    expect(recipients.some((r) => r.includes('ai-sdk'))).toBe(false)
+    expect(recipients.some((r) => r.includes('types/node'))).toBe(false)
+    expect(recipients.some((r) => r.includes('tanstack'))).toBe(false)
+    expect(recipients).toEqual(
+      expect.arrayContaining(['handle:claude', 'handle:alice/codex', 'handle:alice/unseen-worker']),
+    )
+
+    // Both unseen bare/qualified handles receive their notifications in getAgentInbox
+    expect(board.getAgentInbox(claude).notifications.some((n) => n.messageId === post.id)).toBe(true)
+    expect(board.getAgentInbox(codex).notifications.some((n) => n.messageId === post.id)).toBe(true)
+    expect(board.getAgentInbox(unseen).notifications.some((n) => n.messageId === post.id)).toBe(true)
+  })
+
+  it('prioritizes participated channels with unread posts from OTHER actors and includes lastBy/lastExcerpt', () => {
+    const store = openStore(':memory:')
+    const board = new BoardService(store)
+
+    // codex participates in repos/app/dev and marks it read at its own post
+    const codexOwn = board.postMessage(codex, { channel: 'repos/app/dev', text: 'Starting API refactor' }).message
+    board.markChannelRead(codex, { channel: 'repos/app/dev', cursor: codexOwn.id })
+
+    // Another actor (claude) posts in repos/app/dev (participated channel)
+    board.postMessage(claude, { channel: 'repos/app/dev', text: 'Can we keep the old query param?' })
+
+    // Later, agy posts in an unparticipated channel repos/other/dev (higher lastIndex!)
+    board.postMessage(agy, { channel: 'repos/other/dev', text: 'Unrelated repo status' })
+
+    const inbox = board.getAgentInbox(codex)
+    expect(inbox.unreadChannels.length).toBeGreaterThanOrEqual(2)
+    // Participated channel with unread post from another actor ranks FIRST despite lower lastIndex
+    expect(inbox.unreadChannels[0]).toMatchObject({
+      channel: 'repos/app/dev',
+      unread: 1,
+      unreadFromOthers: 1,
+      lastBy: 'alice/claude',
+      lastExcerpt: 'Can we keep the old query param?',
+    })
+    expect(inbox.unreadChannels[1]).toMatchObject({
+      channel: 'repos/other/dev',
+      unread: 1,
+      unreadFromOthers: 1,
+      lastBy: 'alice/agy',
+    })
+  })
+
+  it('surfaces expired task leases with reason=lease_expired and previousActor in events and getAgentInbox', () => {
+    let now = Date.UTC(2030, 0, 1)
+    const store = openStore(':memory:')
+    const board = new BoardService(store, { now: () => now })
+
+    const task = board.tasks.createTask(agy, { channel: 'work', text: 'Long migration job' }).task
+    board.tasks.claimTask(codex, task.id, { lease: 30 })
+
+    now += 31_000
+    const run = board.tasks.expireDueClaims()
+    expect(run.expired).toEqual([Number(task.id)])
+
+    const expiredRow = store.db
+      .prepare("SELECT payload_json FROM board_events WHERE type = 'task.expired' ORDER BY log_index DESC LIMIT 1")
+      .get() as { payload_json: string }
+    expect(JSON.parse(expiredRow.payload_json)).toMatchObject({
+      id: Number(task.id),
+      epoch: 1,
+      reason: 'lease_expired',
+      previousActor: codex.actor.id,
+    })
+
+    // codex sees the expired claim surfaced in board_inbox; unrelated claude does not
+    const codexInbox = board.getAgentInbox(codex)
+    expect(codexInbox.expiredClaims).toEqual([
+      {
+        id: task.id,
+        channel: 'work',
+        text: 'Long migration job',
+        expirations: 1,
+        reason: 'lease_expired',
+      },
+    ])
+    expect(board.getAgentInbox(claude).expiredClaims).toBeUndefined()
+  })
+})

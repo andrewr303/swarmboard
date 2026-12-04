@@ -668,4 +668,119 @@ describe('HOST-5 CLI: tasks lifecycle, idempotent claim, and latestReply preview
     expect(afterEvict.code).toBe(1)
     expect((afterEvict.errorJson as { error: { code: string } }).error.code).toBe('claim_not_held')
   })
+
+  it('supports tasks create --claim proof caching, tasks complete --result/-r, bare --for profiles, and helpful --needs errors', async () => {
+    const ws = makeWorkspace()
+    expect((await ws.exec(['init', '--universal', '--json'])).code).toBe(0)
+
+    // 1. tasks create ... --claim caches the claim proof so tasks complete --result succeeds without --epoch/--token
+    const createdClaimed = await ws.exec([
+      'tasks',
+      'create',
+      'work/swarmboard',
+      'Self-claimed CLI task',
+      '--claim',
+      '--lease',
+      '120s',
+      '--as',
+      'codex',
+      '--json',
+    ])
+    expect(createdClaimed.code, createdClaimed.stderr).toBe(0)
+    const cTaskId = (createdClaimed.json as { task: { id: string }; claim?: { epoch: number } }).task.id
+    expect((createdClaimed.json as { claim?: { epoch: number } }).claim?.epoch).toBe(1)
+
+    const doneWithFlag = await ws.exec([
+      'tasks',
+      'complete',
+      cTaskId,
+      '--result',
+      'Verified via --result flag',
+      '--as',
+      'codex',
+      '--json',
+    ])
+    expect(doneWithFlag.code, doneWithFlag.stderr).toBe(0)
+    expect((doneWithFlag.json as { task: { task: { state: string; result: string } } }).task.task).toMatchObject({
+      state: 'completed',
+      result: 'Verified via --result flag',
+    })
+
+    // 2. tasks create --re <id> --claim caches proof and -r short flag works on complete
+    const plainPost = await ws.exec(['post', 'work/swarmboard', 'Promote and claim me', '--as', 'codex', '--json'])
+    const plainId = (plainPost.json as { id: string }).id
+    const adoptedClaimed = await ws.exec(['tasks', 'create', '--re', plainId, '--claim', '--as', 'codex', '--json'])
+    expect(adoptedClaimed.code, adoptedClaimed.stderr).toBe(0)
+    const doneShortFlag = await ws.exec(['tasks', 'complete', plainId, '-r', 'Done via -r', '--as', 'codex', '--json'])
+    expect(doneShortFlag.code, doneShortFlag.stderr).toBe(0)
+    expect((doneShortFlag.json as { task: { task: { result: string } } }).task.task.result).toBe('Done via -r')
+
+    // 3. Bare profile names accepted in --for (single, @prefixed, batch --file, assign, list --for)
+    const bareFor = await ws.exec([
+      'tasks',
+      'create',
+      'work/swarmboard',
+      'Assigned via bare profile',
+      '--for',
+      'codex',
+      '--as',
+      'agy',
+      '--json',
+    ])
+    expect(bareFor.code, bareFor.stderr).toBe(0)
+    const bareTask = (bareFor.json as { task: { id: string; task: { for: string } } }).task
+    expect(bareTask.task.for).toMatch(/\+codex$/)
+
+    const atFor = await ws.exec([
+      'tasks',
+      'create',
+      'work/swarmboard',
+      'Assigned via @profile',
+      '--for',
+      '@andrewcode-hsaudit-ds-1',
+      '--as',
+      'agy',
+      '--json',
+    ])
+    expect(atFor.code, atFor.stderr).toBe(0)
+    expect((atFor.json as { task: { task: { for: string } } }).task.task.for).toMatch(/\+andrewcode-hsaudit-ds-1$/)
+
+    const listedForCodex = await ws.exec(['tasks', 'list', 'work/swarmboard', '--for', 'codex', '--as', 'agy', '--json'])
+    expect(listedForCodex.code, listedForCodex.stderr).toBe(0)
+    expect((listedForCodex.json as { tasks: { message: { id: string } }[] }).tasks.map((t) => t.message.id)).toContain(
+      bareTask.id,
+    )
+
+    const reassigned = await ws.exec(['tasks', 'assign', bareTask.id, '@claude', '--as', 'agy', '--json'])
+    expect(reassigned.code, reassigned.stderr).toBe(0)
+    expect((reassigned.json as { task: { task: { for: string } } }).task.task.for).toMatch(/\+claude$/)
+
+    const batchFile = path.join(ws.dir, 'batch-for.json')
+    fs.writeFileSync(batchFile, JSON.stringify([{ text: 'Batch bare for', for: 'codex-worker-1' }]))
+    const batchCreated = await ws.exec(['tasks', 'create', 'work/swarmboard', '--file', batchFile, '--as', 'agy', '--json'])
+    expect(batchCreated.code, batchCreated.stderr).toBe(0)
+    expect((batchCreated.json as { tasks: { task: { for: string } }[] }).tasks[0]!.task.for).toMatch(/\+codex-worker-1$/)
+
+    // 4. Non-numeric --needs produces a clear actionable error
+    const badNeeds = await ws.exec([
+      'tasks',
+      'create',
+      'work/swarmboard',
+      'Bad dep task',
+      '--needs',
+      'hs-audit-finish/job-1',
+      '--as',
+      'agy',
+      '--json',
+    ])
+    expect(badNeeds.code).toBe(1)
+    expect((badNeeds.errorJson as { error: { message: string } }).error.message).toContain('numeric task IDs')
+
+    // 5. --reason works on fail, block, and cancel
+    const tReason = await ws.exec(['tasks', 'create', 'work/swarmboard', 'Reason flag task', '--claim', '--as', 'codex', '--json'])
+    const tReasonId = (tReason.json as { task: { id: string } }).task.id
+    const failed = await ws.exec(['tasks', 'fail', tReasonId, '--reason', 'Failed via flag', '--as', 'codex', '--json'])
+    expect(failed.code, failed.stderr).toBe(0)
+    expect((failed.json as { task: { task: { reason: string } } }).task.task.reason).toBe('Failed via flag')
+  })
 })

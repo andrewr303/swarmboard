@@ -1,9 +1,12 @@
 #!/bin/sh
-# Swarmboard one-line installer & uninstaller.
+# Swarmboard one-line installer, updater & uninstaller.
 # Requires ONLY Node.js >= 22.18 (no git, pnpm, or npm install needed).
 #
-# Quick install:
+# Quick install / update:
 #   curl -fsSL https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.sh | sh
+#
+# Updates preserve existing board data and create an online SQLite backup under
+# ~/.local/state/swarmboard/backups/ before swapping binaries (use --no-backup to skip).
 #
 # Options (pass via `sh -s -- <flags>` or direct `sh install.sh <flags>`):
 #   --version <vX.Y.Z|latest>   Install a specific release tag (default: latest)
@@ -11,6 +14,9 @@
 #   --bin-dir <path>            Binary symlink dir (default: ~/.local/bin)
 #   --home <path>               Override target HOME directory (useful for isolated installs)
 #   --tarball <path>            Install from a local standalone .tar.gz archive (offline/CI)
+#   --no-backup                 Skip pre-update database backup
+#   --instructions              Add Swarmboard guidance at top of global AGENTS.md/CLAUDE.md (default)
+#   --no-instructions           Skip editing global agent instruction files during setup
 #   --no-setup                  Extract and link binaries only; skip `swarmboard setup`
 #   --dry-run                   Preview actions without modifying files
 #   --uninstall                 Uninstall Swarmboard (preserves DB unless --purge-data)
@@ -26,13 +32,15 @@ INSTALL_DIR="${SWARMBOARD_INSTALL_DIR:-}"
 BIN_DIR="${SWARMBOARD_BIN_DIR:-}"
 TARBALL_PATH=""
 RUN_SETUP=1
+DO_BACKUP=1
+CONFIGURE_INSTRUCTIONS=1
 DRY_RUN=0
 DO_UNINSTALL=0
 PURGE_DATA=0
 
 usage() {
   cat <<'EOF'
-Swarmboard Installer
+Swarmboard Installer & Updater
 
 Usage:
   curl -fsSL https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.sh | sh
@@ -44,6 +52,9 @@ Options:
   --bin-dir <path>            Binary symlink dir (default: $HOME/.local/bin)
   --home <path>               Override HOME directory
   --tarball <path>            Install from a local swarmboard-v*.tar.gz file
+  --no-backup                 Skip pre-update database backup
+  --instructions              Add Swarmboard guidance at top of global AGENTS.md/CLAUDE.md (default)
+  --no-instructions           Skip editing global agent instruction files during setup
   --no-setup                  Skip `swarmboard setup` (only install binaries)
   --dry-run                   Preview without writing changes
   --uninstall                 Uninstall Swarmboard (preserves DB by default)
@@ -108,6 +119,18 @@ while [ "$#" -gt 0 ]; do
       ;;
     --tarball=*)
       TARBALL_PATH="${1#--tarball=}"
+      shift
+      ;;
+    --no-backup)
+      DO_BACKUP=0
+      shift
+      ;;
+    --instructions)
+      CONFIGURE_INSTRUCTIONS=1
+      shift
+      ;;
+    --no-instructions)
+      CONFIGURE_INSTRUCTIONS=0
       shift
       ;;
     --no-setup)
@@ -216,7 +239,7 @@ compute_sha256() {
 if [ "$DO_UNINSTALL" -eq 1 ]; then
   check_node
   CLI_CANDIDATE=""
-  if [ -x "${INSTALL_DIR}/dist/bin/swarmboard.mjs" ]; then
+  if [ -f "${INSTALL_DIR}/dist/bin/swarmboard.mjs" ]; then
     CLI_CANDIDATE="${INSTALL_DIR}/dist/bin/swarmboard.mjs"
   elif [ -x "${BIN_DIR}/swarmboard" ]; then
     CLI_CANDIDATE="${BIN_DIR}/swarmboard"
@@ -317,13 +340,111 @@ for candidate in "${EXTRACT_DIR}"/*; do
 done
 [ -n "$EXTRACTED_ROOT" ] || die "extracted archive does not contain a valid Swarmboard standalone layout"
 
+# Detect existing install and board database for pre-update backup & daemon restart
+IS_UPDATE=0
+EXISTING_CLI=""
+EXISTING_CLI_MODE=""
+if [ -f "${INSTALL_DIR}/dist/bin/swarmboard.mjs" ]; then
+  IS_UPDATE=1
+  EXISTING_CLI="${INSTALL_DIR}/dist/bin/swarmboard.mjs"
+  EXISTING_CLI_MODE="node"
+elif [ -e "${BIN_DIR}/swarmboard" ]; then
+  IS_UPDATE=1
+  EXISTING_CLI="${BIN_DIR}/swarmboard"
+  if [ -x "${BIN_DIR}/swarmboard" ]; then
+    EXISTING_CLI_MODE="exec"
+  else
+    EXISTING_CLI_MODE="node"
+  fi
+fi
+
+EXISTING_DB=""
+STATE_DIR=""
+if [ -n "${XDG_STATE_HOME:-}" ]; then
+  case "$XDG_STATE_HOME" in
+    /*)
+      if [ -f "${XDG_STATE_HOME}/swarmboard/global/board.db" ]; then
+        EXISTING_DB="${XDG_STATE_HOME}/swarmboard/global/board.db"
+        STATE_DIR="${XDG_STATE_HOME}/swarmboard"
+      fi
+      ;;
+  esac
+fi
+if [ -z "$EXISTING_DB" ] && [ -f "${HOME_DIR}/.local/state/swarmboard/global/board.db" ]; then
+  EXISTING_DB="${HOME_DIR}/.local/state/swarmboard/global/board.db"
+  STATE_DIR="${HOME_DIR}/.local/state/swarmboard"
+fi
+
+compute_backup_path() {
+  backup_ts="$(date -u '+%Y%m%dT%H%M%SZ')"
+  backup_dir="${STATE_DIR}/backups"
+  candidate="${backup_dir}/board-${backup_ts}.db"
+  if [ -e "$candidate" ]; then
+    seq_n=1
+    while [ -e "${backup_dir}/board-${backup_ts}-${seq_n}.db" ]; do
+      seq_n=$((seq_n + 1))
+    done
+    candidate="${backup_dir}/board-${backup_ts}-${seq_n}.db"
+  fi
+  printf '%s' "$candidate"
+}
+
+run_existing_cli() {
+  if [ "$EXISTING_CLI_MODE" = "node" ]; then
+    HOME="$HOME_DIR" SWARMBOARD_DB="" SWARMBOARD_DIR="" SWARMBOARD_URL="" BOARD_URL="" \
+      node "$EXISTING_CLI" "$@"
+  else
+    HOME="$HOME_DIR" SWARMBOARD_DB="" SWARMBOARD_DIR="" SWARMBOARD_URL="" BOARD_URL="" \
+      "$EXISTING_CLI" "$@"
+  fi
+}
+
 if [ "$DRY_RUN" -eq 1 ]; then
+  if [ "$IS_UPDATE" -eq 1 ] && [ -n "$EXISTING_DB" ]; then
+    if [ "$DO_BACKUP" -eq 1 ]; then
+      PREVIEW_BACKUP="$(compute_backup_path)"
+      log "[dry-run] would back up ${EXISTING_DB} to ${PREVIEW_BACKUP}"
+    else
+      log "[dry-run] would skip pre-update backup (--no-backup)"
+    fi
+  fi
   log "[dry-run] would install standalone app into ${INSTALL_DIR}"
   log "[dry-run] would link binaries into ${BIN_DIR}"
+  if [ "$IS_UPDATE" -eq 1 ] && [ -n "$EXISTING_DB" ]; then
+    log "[dry-run] would stop running Swarmboard daemon after swap"
+  fi
   if [ "$RUN_SETUP" -eq 1 ]; then
-    HOME="$HOME_DIR" node "${EXTRACTED_ROOT}/dist/bin/swarmboard.mjs" setup --dry-run --home "$HOME_DIR" --bin-dir "$BIN_DIR"
+    set -- setup --dry-run --home "$HOME_DIR" --bin-dir "$BIN_DIR"
+    [ "$CONFIGURE_INSTRUCTIONS" -eq 0 ] && set -- "$@" --no-instructions
+    HOME="$HOME_DIR" node "${EXTRACTED_ROOT}/dist/bin/swarmboard.mjs" "$@"
   fi
   exit 0
+fi
+
+# Pre-update backup before touching the existing install (never delete/prune old backups)
+BACKUP_CREATED_PATH=""
+if [ "$IS_UPDATE" -eq 1 ] && [ -n "$EXISTING_DB" ]; then
+  if [ "$DO_BACKUP" -eq 0 ]; then
+    log "Skipping pre-update backup (--no-backup)"
+  else
+    BACKUP_PATH="$(compute_backup_path)"
+    BACKUP_DIR="$(dirname "$BACKUP_PATH")"
+    log "Backing up existing board database before update..."
+    if ! mkdir -p "$BACKUP_DIR"; then
+      die "failed to create backup directory ${BACKUP_DIR}; aborting update and leaving existing install untouched (re-run with --no-backup to skip backup)"
+    fi
+    if ! run_existing_cli backup "$BACKUP_PATH" --db "$EXISTING_DB"; then
+      die "pre-update backup of ${EXISTING_DB} failed; aborting update and leaving existing install untouched (re-run with --no-backup to skip backup)"
+    fi
+    if [ ! -s "$BACKUP_PATH" ]; then
+      die "pre-update backup did not produce a valid snapshot at ${BACKUP_PATH}; aborting update and leaving existing install untouched (re-run with --no-backup to skip backup)"
+    fi
+    BACKUP_CREATED_PATH="$BACKUP_PATH"
+    log "Backed up board database to ${BACKUP_CREATED_PATH}"
+    if [ -n "${SWARMBOARD_BACKUP_META_FILE:-}" ]; then
+      printf '%s\n' "$BACKUP_CREATED_PATH" > "$SWARMBOARD_BACKUP_META_FILE" || true
+    fi
+  fi
 fi
 
 chmod 755 \
@@ -357,12 +478,37 @@ for name in swarmboard swarmboard-mcp swarmboard-daemon; do
   ln -sf "${INSTALL_DIR}/dist/bin/${name}.mjs" "${BIN_DIR}/${name}"
 done
 
-log "Installed Swarmboard app to ${INSTALL_DIR}"
+INSTALLED_VER="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "${INSTALL_DIR}/package.json" 2>/dev/null || true)"
+if [ "$IS_UPDATE" -eq 1 ]; then
+  if [ -n "$INSTALLED_VER" ]; then
+    log "Updated Swarmboard app to v${INSTALLED_VER} in ${INSTALL_DIR}"
+  else
+    log "Updated Swarmboard app in ${INSTALL_DIR}"
+  fi
+  # Stop any running background daemon so the next invocation launches the updated code
+  if [ -n "$EXISTING_DB" ]; then
+    HOME="$HOME_DIR" SWARMBOARD_DB="" SWARMBOARD_DIR="" SWARMBOARD_URL="" BOARD_URL="" \
+      node "${INSTALL_DIR}/dist/bin/swarmboard.mjs" daemon stop --db "$EXISTING_DB" >/dev/null 2>&1 || true
+    log "Stopped any running Swarmboard daemon (next command starts the updated version)"
+  fi
+else
+  if [ -n "$INSTALLED_VER" ]; then
+    log "Installed Swarmboard v${INSTALLED_VER} app to ${INSTALL_DIR}"
+  else
+    log "Installed Swarmboard app to ${INSTALL_DIR}"
+  fi
+fi
 
 if [ "$RUN_SETUP" -eq 1 ]; then
-  HOME="$HOME_DIR" "${BIN_DIR}/swarmboard" setup --home "$HOME_DIR" --bin-dir "$BIN_DIR"
+  set -- setup --home "$HOME_DIR" --bin-dir "$BIN_DIR"
+  [ "$CONFIGURE_INSTRUCTIONS" -eq 0 ] && set -- "$@" --no-instructions
+  HOME="$HOME_DIR" node "${INSTALL_DIR}/dist/bin/swarmboard.mjs" "$@"
 else
   log "Skipped setup (--no-setup). Run \`${BIN_DIR}/swarmboard setup\` later to configure harnesses and the global board."
+fi
+
+if [ -n "$BACKUP_CREATED_PATH" ]; then
+  log "Pre-update backup saved at: ${BACKUP_CREATED_PATH}"
 fi
 
 case ":${PATH:-}:" in

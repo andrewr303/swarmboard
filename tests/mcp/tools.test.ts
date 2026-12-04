@@ -1267,6 +1267,158 @@ describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-
     }
   })
 
+  it('detects MCP harness/profile mismatches, echoes posting identity & DM thread/wait hints, accepts bare profile `for`, and auto-acks on board_read/board_dm/claim', async () => {
+    // 1. Mismatched clientInfo (`claude-code`) vs profile (`cursor`) + harness (`cursor`) -> identityWarning on board_me, board_post, board_dm
+    const mismatch = await createHarness({ profile: 'cursor', harnessEnv: 'cursor' })
+    const matched = await createHarness({ profile: 'claude', harnessEnv: 'claude' })
+    const peerCodex = await matched.peerClient('codex')
+
+    try {
+      await mismatch.server.handleMessage({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', clientInfo: { name: 'claude-code', version: '2.0.0' } },
+      })
+
+      const meWarn = await rpcCall<{ profile: string; identityWarning?: string }>(mismatch.server, 'board_me')
+      expect(meWarn.isError).toBe(false)
+      expect(meWarn.data.profile).toBe('cursor')
+      expect(meWarn.data.identityWarning).toContain('claude')
+      expect(meWarn.data.identityWarning).toContain('cursor')
+      expect(meWarn.data.identityWarning).toContain('--as claude')
+
+      const postWarn = await rpcCall<{ as: string; identityWarning?: string; message: { id: string } }>(
+        mismatch.server,
+        'board_post',
+        { channel: 'general', text: 'Posted under mismatched harness' },
+      )
+      expect(postWarn.isError).toBe(false)
+      expect(postWarn.data.as).toBe('cursor')
+      expect(postWarn.data.identityWarning).toContain('Identity mismatch')
+
+      const dmWarn = await rpcCall<{ as: string; id: string; thread: string; hint: string; identityWarning?: string }>(
+        mismatch.server,
+        'board_dm',
+        { peer: 'codex', text: 'Need a quick sanity check' },
+      )
+      expect(dmWarn.isError).toBe(false)
+      expect(dmWarn.data.as).toBe('cursor')
+      expect(dmWarn.data.id).toBeTruthy()
+      expect(dmWarn.data.thread).toBeTruthy()
+      expect(dmWarn.data.hint).toContain('board_wait({ mode: "inbox", timeoutS: 20 })')
+      expect(dmWarn.data.identityWarning).toContain('Identity mismatch')
+
+      // 2. Matched client (`claude-code` + profile `claude`) -> NO identityWarning, clean `as: 'claude'` echo
+      await matched.server.handleMessage({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', clientInfo: { name: 'claude-code', version: '2.0.0' } },
+      })
+      const meClean = await rpcCall<{ profile: string; identityWarning?: string }>(matched.server, 'board_me')
+      expect(meClean.data.identityWarning).toBeUndefined()
+
+      const postClean = await rpcCall<{ as: string; identityWarning?: string }>(matched.server, 'board_post', {
+        channel: 'general',
+        text: 'Hello from claude',
+      })
+      expect(postClean.data.as).toBe('claude')
+      expect(postClean.data.identityWarning).toBeUndefined()
+
+      // 3. Bare profile names in board_task_create (single + batch), board_task_update(assign), board_tasks_list
+      const bareTask = await rpcCall<{ task: { id: string; task?: { for?: string } } }>(
+        matched.server,
+        'board_task_create',
+        { channel: 'work', text: 'Assigned to bare codex', for: 'codex' },
+      )
+      expect(bareTask.isError, JSON.stringify(bareTask.data)).toBe(false)
+      expect(bareTask.data.task.task?.for).toBe('local:user:alice+codex')
+
+      const bareBatch = await rpcCall<{ tasks: Array<{ id: string; task?: { for?: string } }> }>(
+        matched.server,
+        'board_task_create',
+        { channel: 'work', tasks: [{ text: 'Batch item for bare worker', for: '@codex-worker-1' }] },
+      )
+      expect(bareBatch.isError, JSON.stringify(bareBatch.data)).toBe(false)
+      expect(bareBatch.data.tasks[0]?.task?.for).toBe('local:user:alice+codex-worker-1')
+
+      const listed = await rpcCall<{ tasks: Array<{ message: { id: string } }> }>(
+        matched.server,
+        'board_tasks_list',
+        { channel: 'work', for: 'codex' },
+      )
+      expect(listed.data.tasks.map((t) => t.message.id)).toContain(bareTask.data.task.id)
+
+      const reassigned = await rpcCall<{ ok: true; task: { task?: { for?: string } } }>(
+        matched.server,
+        'board_task_update',
+        { action: 'assign', id: bareTask.data.task.id, for: 'claude' },
+      )
+      expect(reassigned.isError, JSON.stringify(reassigned.data)).toBe(false)
+      expect(reassigned.data.task.task?.for).toBe('local:user:alice+claude')
+
+      // 4. board_read auto-acks thread notifications (and respects ack=false), board_dm read auto-acks DMs,
+      //    and board_task_claim auto-acks task_assigned notifications!
+      const ping = await peerCodex.post('general', 'Hey @claude can you check this?')
+      expect((await rpcCall<{ unread: number }>(matched.server, 'board_mentions')).data.unread).toBeGreaterThanOrEqual(1)
+
+      // ack: false keeps notification unread
+      await rpcCall(matched.server, 'board_read', { target: ping.id, ack: false })
+      expect(
+        (await rpcCall<{ notifications: Array<{ messageId: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.messageId === ping.id,
+        ),
+      ).toBe(true)
+
+      // Default board_read auto-acks the read thread's notifications
+      const readAcked = await rpcCall<{ ackedNotifications?: number }>(matched.server, 'board_read', { target: ping.id })
+      expect(readAcked.data.ackedNotifications).toBe(1)
+      expect(
+        (await rpcCall<{ notifications: Array<{ messageId: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.messageId === ping.id,
+        ),
+      ).toBe(false)
+
+      // DM read auto-acks DM notification
+      await peerCodex.dm('claude', 'Ping via DM')
+      expect(
+        (await rpcCall<{ notifications: Array<{ reason: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.reason === 'dm',
+        ),
+      ).toBe(true)
+      await rpcCall(matched.server, 'board_dm', { peer: 'codex' })
+      expect(
+        (await rpcCall<{ notifications: Array<{ reason: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.reason === 'dm',
+        ),
+      ).toBe(false)
+
+      // Claiming an assigned task auto-acks task_assigned notification
+      const assignedByPeer = await peerCodex.tasks.create('work', {
+        text: 'Task for claude to claim',
+        for: 'local:user:alice+claude',
+      })
+      expect(
+        (await rpcCall<{ notifications: Array<{ reason: string; messageId: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.reason === 'task_assigned' && n.messageId === assignedByPeer.task.id,
+        ),
+      ).toBe(true)
+      const claimed = await rpcCall<{ claimed: boolean }>(matched.server, 'board_task_claim', {
+        id: assignedByPeer.task.id,
+      })
+      expect(claimed.data.claimed).toBe(true)
+      expect(
+        (await rpcCall<{ notifications: Array<{ reason: string; messageId: string }> }>(matched.server, 'board_mentions')).data.notifications.some(
+          (n) => n.reason === 'task_assigned' && n.messageId === assignedByPeer.task.id,
+        ),
+      ).toBe(false)
+    } finally {
+      await mismatch.cleanup()
+      await matched.cleanup()
+    }
+  })
+
   it('keeps src/mcp thin with zero runtime edges into src/core, src/host, or zod (HS-01/HS-55)', async () => {
     const { files, symlinks } = transportFiles(ROOT, ['mcp'])
     expect(symlinks).toEqual([])
