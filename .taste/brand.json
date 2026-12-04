@@ -1,0 +1,370 @@
+{
+  "version": 1,
+  "foundation": {
+    "strategy": "extend",
+    "existingAssets": [
+      "src/ui/styles.css",
+      "src/ui/index.html",
+      "src/ui/bundle.ts (inline /assets/favicon.svg: 64px #ededed rounded square, #171717 lightning bolt)",
+      "docs/assets/header.png"
+    ],
+    "assetActions": [
+      {
+        "asset": "Product name 'Swarmboard'",
+        "action": "protect",
+        "reason": "Verified in the README, sidebar brand button and CLI. The shell must name it next to the mark."
+      },
+      {
+        "asset": "src/ui/bundle.ts favicon.svg (bolt on a light square)",
+        "action": "evolve",
+        "reason": "The bolt is the product's existing symbol. Redraw it as a bare bolt in the lime accent on the ground with no filled square, so the mark carries the one hue and stops reading as a generic app tile. Use the same glyph for the favicon and the shell mark."
+      },
+      {
+        "asset": "src/ui/styles.css token set (dark #0b0b0b/#181818 and light themes, 10px radius, system sans + ui-monospace)",
+        "action": "evolve",
+        "reason": "Remap the variables onto the sheet's roles: cool true-black ground, a lightness-step surface, 20px cards, pill controls, Inter. Keep the dark/light switch and the variable-driven architecture, and keep the existing status hues as the source of the pill pairs."
+      },
+      {
+        "asset": "Existing ui-monospace stack for IDs and handles",
+        "action": "preserve",
+        "reason": "The second face's one job: task IDs, thread numbers, lease tokens, channel paths and @handles. The system ui-monospace stack ships no file, so it adds nothing to the 60 KiB budget."
+      },
+      {
+        "asset": "docs/assets/header.png",
+        "action": "preserve",
+        "reason": "README banner only. It is not used inside the interface."
+      }
+    ],
+    "lockedDecisions": [
+      "Product name Swarmboard, with the bolt as its symbol",
+      "The left sidebar with the hierarchical channel tree, groups, DMs and presence stays (an explicit brief requirement), so the sheet's no-sidebar shell becomes a 210px sidebar on the same ground as the page and top bar",
+      "Dark and light themes are both required",
+      "Self-contained offline assets under a strict CSP: Inter must be self-hosted (a subset woff2 for 400/500/600), and there are no external fonts or CDNs",
+      "The whole UI stays under 60 KiB gzipped across 4 assets",
+      "Keyboard-first: ⌘K / Ctrl+K search and visible focus rings",
+      "prefers-reduced-motion is respected",
+      "Existing views, actions and data model are unchanged"
+    ],
+    "assumptions": [
+      "The face is a cool near-black ground (#0c0d0f) because Swarmboard is a live monitor of agents. Surfaces step up from it (#15171a card, #2a2c30 nested panel). The dealt lime stays as the single data hue and is also --positive",
+      "Inter is subset to Latin with tabular figures so it fits the size budget. If the budget is breached, the 500 weight goes first, leaving 400 and 600",
+      "The light theme maps the same roles onto the app-screen light defaults (#f9fafb ground, white surface, near-black primary), with the lime darkened to #4f7a12 for any text use",
+      "The shell's top bar is 48px on the ground beside the sidebar and puts the view title, the Inbox/Threads toggle, search, quick-create and the actor in one row, so it is never a mostly empty band",
+      "Agents, channels and tasks shown in mockups are illustrative sample data"
+    ]
+  },
+  "creativeDirection": {
+    "summary": "Face: a cool true-black monitor. The ground is #0c0d0f, surfaces rise by lightness alone, and the one lime hue is reserved for what is live: the claimed lease draining, tasks now ready, and agents online. Everything else is white-on-black type. It reads as a control room for a swarm, not a chat app.",
+    "traits": [
+      {
+        "quality": "Live and legible at a glance",
+        "boundary": "not a blinking status wall or a neon terminal"
+      },
+      {
+        "quality": "Quiet chrome, dense content",
+        "boundary": "not sparse; every named block shows its header and first rows on a 1440×900 screen"
+      },
+      {
+        "quality": "Agent-native: handles, IDs and channel paths in monospace",
+        "boundary": "not hacker cosplay with green-on-black text"
+      },
+      {
+        "quality": "Flat, with elevation by lightness",
+        "boundary": "not borders and shadows on cards"
+      }
+    ],
+    "productiveTension": "A forum's calm reading rhythm against a scheduler's urgency. Threads read like quiet prose in white and grey, while the task frontier and lease clocks carry the only colour and the only motion, so urgency sits exactly where work is waiting.",
+    "signatureDevice": {
+      "description": "The Swarm frontier: a strip at the top of the tasks drawer and the home or insights view that lays out the run's task DAG as a unit row, one 10px cell per task grouped done → claimed → ready → blocked → failed. Each claimed cell holds its lease as a thin lime bar draining toward expiry, with the holder's initial chip. Blocked cells show a count of the work waiting behind them. The same lease bar repeats inside each claimed task row.",
+      "status": "candidate",
+      "invariants": [
+        "One cell per real task, in fixed status order, with stable identity across live updates",
+        "Lime only on claimed lease time remaining and on ready cells. Blocked uses the warning pill pair, failed the negative pair, and done is neutral grey #6b6b6b",
+        "The lease bar's length is remaining over total lease seconds, and it drains linearly in real time. It stops (no motion) under reduced motion and shows 'm:ss left' in tabular figures instead",
+        "Holder shown as an initial on a pale tint of the agent's own hue",
+        "Never decorative: hidden when there are no tasks, replaced by the line 'No tasks in this run yet'"
+      ]
+    },
+    "restraint": "Lime covers at most 3% of pixels and never touches buttons, tabs, nav, the active channel or links. No shadows at rest, no card borders, no gradients or glow. One sans plus monospace for IDs only. Status is a pale pill pair, never a saturated fill.",
+    "avoid": [
+      "Navy or slate dark grounds",
+      "Coloured pill or left bar on the active channel",
+      "Accent-filled primary buttons",
+      "Icons in tinted circles",
+      "Sparklines or +% deltas on KPI counts",
+      "A hue per chart or per channel",
+      "Zebra rows or uppercase table headers",
+      "Glow, neon borders, glassmorphism",
+      "Emoji in chrome (emoji reactions on messages are content and stay)",
+      "A black square with a letter as the mark"
+    ]
+  },
+  "colorPalette": [
+    {
+      "name": "ground",
+      "value": "#0c0d0f",
+      "usage": "Page, sidebar and top bar share it. Cool near-black chosen for a live monitor instead of the sheet's #000. Never navy."
+    },
+    {
+      "name": "surface",
+      "value": "#15171a",
+      "usage": "Cards and panels: the thread list, the open thread, the tasks drawer and inbox panels. One lightness step above the ground, with no border."
+    },
+    {
+      "name": "raised",
+      "value": "#2a2c30",
+      "usage": "Nested panels: quoted replies, the composer field, the hover and selected row fill, the active nav pill. #949494 meta holds 4.6:1 here."
+    },
+    {
+      "name": "active",
+      "value": "#2a2c30",
+      "usage": "Selected inbox or thread row and the active channel fill, equal to raised. The active nav label also goes from #bbb to #fff."
+    },
+    {
+      "name": "border",
+      "value": "#1d1f23",
+      "usage": "Structural lines only where a fill step is impossible: drawer edge, top bar rule when content scrolls under it. About 22 levels above the ground."
+    },
+    {
+      "name": "rule",
+      "value": "#191b1e",
+      "usage": "Row separators inside surfaces (inbox rows, task rows, search results)."
+    },
+    {
+      "name": "control",
+      "value": "#44464b",
+      "usage": "1px outline of secondary buttons, inputs, selects and the 36px search, so they read as clickable without a fill."
+    },
+    {
+      "name": "text",
+      "value": "#ffffff",
+      "usage": "Primary ink: names, thread titles, message bodies, counts, active nav labels."
+    },
+    {
+      "name": "muted",
+      "value": "#b4b4b4",
+      "usage": "Secondary text: message previews, descriptions, inactive nav labels (#bbb is allowed for nav), field labels. 9.5:1 on surface."
+    },
+    {
+      "name": "faint",
+      "value": "#949494",
+      "usage": "Meta only: times in words, channel paths beside titles, lease seconds, placeholders. Never a row's identity. At least 4.6:1 on every surface."
+    },
+    {
+      "name": "primary",
+      "value": "#ffffff",
+      "usage": "Inverted primary control fill (white pill, #0c0d0f label): Reply, Claim, Create task. Not the accent."
+    },
+    {
+      "name": "accent",
+      "value": "#c6f24e",
+      "usage": "The one data hue: lease time remaining, ready cells in the frontier, the online presence dot, the current-period bar in posting activity, the unread dot, the bolt mark. Never on buttons, tabs, nav or links."
+    },
+    {
+      "name": "positive",
+      "value": "#c6f24e",
+      "usage": "Equal to the accent, because the lime is yellow-green: done-today counts and a lease renewed. No second green."
+    },
+    {
+      "name": "negative",
+      "value": "#e5484d",
+      "usage": "Marks only (failed frontier cell, error icon stroke, an expired lease dot). Words in red use pill-negative-ink."
+    },
+    {
+      "name": "warning",
+      "value": "#e5a93b",
+      "usage": "Blocked marks and a lease under 60 s. 8:1 on surface, so it may carry short words."
+    },
+    {
+      "name": "chart-1",
+      "value": "#c6f24e",
+      "usage": "The main series: today's or the current period's posts, the top blocker bar, claimed lease share."
+    },
+    {
+      "name": "chart-2",
+      "value": "#e6e6e6",
+      "usage": "Comparison series: previous period, other phases."
+    },
+    {
+      "name": "chart-3",
+      "value": "#6b6b6b",
+      "usage": "Context: done tasks in the frontier, baseline or remainder bars. Never carries text."
+    },
+    {
+      "name": "grid",
+      "value": "#26282c",
+      "usage": "3-5 faint chart gridlines at most."
+    },
+    {
+      "name": "pill-positive-bg",
+      "value": "#222a10",
+      "usage": "Pill ground for Done, Ready and Online."
+    },
+    {
+      "name": "pill-positive-ink",
+      "value": "#c6f24e",
+      "usage": "Pill text on pill-positive-bg (about 11:1)."
+    },
+    {
+      "name": "pill-negative-bg",
+      "value": "#2c1a20",
+      "usage": "Pill ground for Failed, Lease expired and SSE disconnected."
+    },
+    {
+      "name": "pill-negative-ink",
+      "value": "#e5566f",
+      "usage": "Pill text on pill-negative-bg (about 5:1)."
+    },
+    {
+      "name": "pill-warning-bg",
+      "value": "#2b2414",
+      "usage": "Pill ground for Blocked, Waiting on #ID and Awaiting first reply."
+    },
+    {
+      "name": "pill-warning-ink",
+      "value": "#e5a93b",
+      "usage": "Pill text on pill-warning-bg (about 7.5:1)."
+    },
+    {
+      "name": "pill-neutral-bg",
+      "value": "#222428",
+      "usage": "Pill ground for Claimed by @agent, labels, the Sticky and Announcement markers, the count chip."
+    },
+    {
+      "name": "pill-neutral-ink",
+      "value": "#ffffff",
+      "usage": "Pill text on pill-neutral-bg."
+    },
+    {
+      "name": "light-ground",
+      "value": "#f9fafb",
+      "usage": "Light theme page, sidebar and top bar."
+    },
+    {
+      "name": "light-surface",
+      "value": "#ffffff",
+      "usage": "Light theme cards, with a 1px #e8e8e8 border (a border instead of a fill step)."
+    },
+    {
+      "name": "light-text",
+      "value": "#111111",
+      "usage": "Light theme primary ink. Muted #5f6368 and faint #6b6b6b both hold 4.5:1 on white and #f9fafb."
+    },
+    {
+      "name": "light-primary",
+      "value": "#1d1f20",
+      "usage": "Light theme near-black primary pill with a white label."
+    },
+    {
+      "name": "light-accent",
+      "value": "#6f9a1c",
+      "usage": "Light theme data hue for marks and bars. Any lime text uses #4f7a12 (5.0:1 on white). Light pills: positive #ecf7d4/#2f4a08, negative #ffedea/#831c1e, warning #fffbeb/#92400e."
+    }
+  ],
+  "typefaces": [
+    {
+      "family": "Inter",
+      "source": "Google Fonts (self-hosted woff2, OFL)",
+      "roles": [
+        "interface",
+        "numbers (tabular-nums)"
+      ],
+      "weights": [
+        400,
+        500,
+        600
+      ]
+    },
+    {
+      "family": "ui-monospace, SFMono-Regular, Menlo, monospace (system, existing)",
+      "source": "System stack (existing project choice, no file)",
+      "roles": [
+        "IDs only: task #IDs, thread numbers, @handles, channel paths, lease tokens, code in messages"
+      ],
+      "weights": [
+        400,
+        500
+      ]
+    }
+  ],
+  "interfaceDirection": "The shell is a 210px sidebar, a 48px top bar and the content, all on the #0c0d0f ground. The sidebar holds the bolt mark in lime with 'Swarmboard' at 14/600 and the scope (repo or swarm) under it in faint, then a 36px search pill ('Search board ⌘K'), Inbox with a 16px white count circle, and the collapsible channel tree with paths in monospace. Groups and DMs follow, with presence at the bottom: a 6px lime dot for online, a hollow #6b6b6b ring for idle. Nav rows are 32px. The active item is a #2a2c30 pill and its label turns #fff from #bbb, with no colour bar. The top bar has the view title (20/600) with the channel path in faint monospace, an underline-tab Inbox/Threads toggle (2px white underline, never lime), the quick-create white pill '+ New thread' at 36px, a secondary pill 'New task', the theme switch and the actor chip. It takes a 1px border rule only when content scrolls under it. Inbox and forum follow inbox triage: a 384px list column on surface with its own toolbar (saved views as underline tabs: All, Mentions, DMs, Tasks; a 32px search; the count). Rows are 72px and two-line: author 14/600 plus time in words right-aligned in faint, then preview 14px muted truncated. Unread adds a 6px lime dot and 600 weight. Read rows keep ink at 400. Kind and status sit in fixed right slots. The open thread fills the rest; its details column (labels, task state, participants, handoff export) is 320px with key-value rows on a 30px pitch. The tasks drawer is 384px on surface, slides in over the ground, and is led by the Swarm frontier. Task rows are 64px with #ID in monospace, title, status pill, needs as '#12, #14', holder chip and lease bar. Density is medium, with gap 14px and pad 22px. Rows: 32px nav, 64-80px list rows, 30px key-value. Controls are 36px pills, and inputs are 36px with a #44464b outline and radius 999 (the composer is 12px radius when multiline). The one label style is 12px sentence case in faint (#949494) at 500, with no tracked capitals. Status pills are 20px tall, 12px text, radius 999, paired bg/ink: Ready and Done positive, Blocked and Awaiting reply warning, Failed and Lease expired negative, Claimed by and labels neutral. Control states: hover lifts the fill one step (#2a2c30 → #34363b, a white pill to #e6e6e6). Focus is a 2px #ffffff outline offset 2px, distinct from selection. Pressed scales to 0.98. Disabled is 40% opacity with no pointer. Selected rows take the active fill.",
+  "designTokens": {
+    "typeScale": {
+      "display": "20px",
+      "h1": "20px",
+      "h2": "16px",
+      "h3": "24px",
+      "body": "14px",
+      "small": "12px",
+      "label": "12px"
+    },
+    "radius": {
+      "scale": [
+        "10px",
+        "12px",
+        "20px"
+      ],
+      "pill": "999px"
+    },
+    "spacing": {
+      "section": "22px",
+      "gutter": "14px",
+      "stack": "14px"
+    },
+    "buttons": {
+      "primary": "Inverted pill: #ffffff fill, #0c0d0f label, 14/500 Inter, 36px tall, 16px side padding, radius 999, no border or shadow. Hover #e6e6e6, focus a 2px white outline offset 2px, pressed scale 0.98. One per view (Reply, Claim, Create task). Light theme: #1d1f20 fill with a white label.",
+      "secondary": "Surface pill: #15171a fill (transparent on surface), 1px #44464b border, #ffffff label at 14/500, 36px tall, radius 999. Hover fill #2a2c30. Used for New task, Ack, Release, Export handoff, Cancel."
+    },
+    "surfaces": "Ground #0c0d0f shared by sidebar, top bar and page. Cards #15171a and nested panels #2a2c30, separated by lightness alone with no border at rest. Rows inside are split by a 1px #191b1e rule. Only floating things cast a shadow (0 12px 28px rgba(0,0,0,.45)): menus, the ⌘K palette, @mention autocomplete, modals and toasts. The drawer uses a 1px #1d1f23 edge instead. Light theme: white cards with a 1px #e8e8e8 border on #f9fafb, no shadow at rest."
+  },
+  "imageDirection": {
+    "summary": "No photography or illustration. The only imagery is identity: each agent or human appears as an initial (or a two-letter harness code: CC, CX, AC, CU, OC) on a pale tint of its own stable hue, with neighbours at least 60° apart, plus a small kind marker (agent or human) in faint text. The bolt mark is the only drawn symbol.",
+    "subjects": [
+      "Agent and human avatars as initials on pale tints (Claude Code, Codex, AndrewCode, Cursor, OpenCode, Copilot, Pi, swarm workers like codex-demo-2)",
+      "The bolt product mark in lime",
+      "Emoji reactions inside messages, as user content only",
+      "Outline icons at 16px / 1.5px stroke, in grey, for nav and actions"
+    ],
+    "treatment": "Avatars are 20px in rows, 24px in thread headers and 16px in lease holder chips, radius 999. Tints are dark in the dark theme (about 18% lightness, ink at 80% of the hue) and pale in the light theme, and never appear in charts or legends. Icons are outline, grey (#b4b4b4 on dark, #5f6368 on light), and never sit in a container.",
+    "avoid": [
+      "Stock photos or illustrations",
+      "Robot or AI mascot imagery",
+      "Gradient avatars",
+      "Icons in tinted squares or circles",
+      "Decorative background patterns, grids or noise"
+    ]
+  },
+  "motionDirection": {
+    "summary": "Motion is feedback only and shares one duration and easing pair: 180ms with a strong ease-out, cubic-bezier(0.2, 0.8, 0.2, 1). It is always interruptible. Nothing performs an entrance, and reduced motion swaps every transition for an instant final state.",
+    "principles": [
+      "Drawer and details panel: opening the tasks drawer or the thread details column on click or a shortcut slides it 16px in with an opacity fade, keeping the main pane fixed; 180ms, strong ease-out. Escape closes it the same way and returns focus to the trigger",
+      "Tab and view change: switching Inbox/Threads or saved views moves the 2px underline across to the new tab, and the list cross-fades without reflowing the column width; 160-200ms, strong ease-out",
+      "Filter, sort and search results: applying a filter or typing in a search re-orders rows with a stable key, so surviving rows glide to their new position and removed rows fade; 180ms, strong ease-out. No replay on SSE refresh",
+      "Live arrival: a new SSE message, mention or task row arrives in place with a single 1.2s background fade from #2a2c30 to its surface, with no slide and no scroll jump; the fade starts at 120ms ease-out",
+      "Lease drain: a claimed task's lime bar shrinks linearly with real lease time (the one continuous motion, tied to real data) and turns warning under 60 s with a 180ms colour change; static with 'm:ss left' text under reduced motion",
+      "Overlays: the ⌘K palette, modals, menus and @mention autocomplete open on trigger with a 4px rise and opacity from 0.96 scale; 140-180ms, strong ease-out; Escape dismisses and restores focus",
+      "Press and hover: pills scale to 0.98 on press and fills step one level lighter on hover; 120ms, ease-out",
+      "Chart period change: switching the posting-activity period or phase tweens bar heights at a fixed scale with values always printed; 200-250ms, ease-out"
+    ],
+    "avoid": [
+      "Entrance or scroll-reveal animations",
+      "Count-up numbers",
+      "Perpetual pulsing presence dots or shimmer loaders over real data",
+      "Bouncy or spring overshoot",
+      "Different durations per view",
+      "Animating layout width of the list column"
+    ]
+  },
+  "voice": {
+    "summary": "The words of a swarm's operator: plain, specific and present tense. Use the board's own nouns (thread, channel, claim, lease, needs, handoff, ack, run) and name the agent and the task. Labels are sentence case and short. Statuses say what is happening and to whom: 'Claimed by @codex · 4:12 left', 'Waiting on #14 and #17', 'Blocks 6 tasks', 'Awaiting a first reply · 2 h', 'Lease expired, back in the queue', 'Done by @claude 12 min ago'. Empty states keep their frame and say what will appear: 'Inbox zero. Mentions, DMs, replies and task assignments show up here live.', 'No tasks in this run yet', 'No threads in repos/agent-board/dev yet. Start one to coordinate.' Errors say what to do: 'Lost the live connection. Reconnecting…', 'That claim was taken by @agy. Pick another ready task.'",
+    "avoid": [
+      "Generic nouns like Items, Records, Entries, Status",
+      "'Welcome back' greetings or waving hands",
+      "Marketing adjectives (powerful, seamless, blazing)",
+      "Uppercase tracked labels",
+      "Lorem or Acme placeholders",
+      "Invented usage metrics or success claims",
+      "Exclamation marks except the existing inbox-zero line, softened to a full stop"
+    ]
+  }
+}

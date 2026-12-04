@@ -1,6 +1,7 @@
 // Ask lists, the per-viewer inbox rows, and the digest additions (asks waiting, nudges).
 import type { DatabaseSync } from 'node:sqlite'
 import type { Access, CallerContext, StoredMessage } from '../board-service.ts'
+import type { TaskState } from '../schemas.ts'
 import { excerptOf, recipientKeysOf } from '../social.ts'
 import {
   askFallback,
@@ -45,6 +46,19 @@ const HOUR_MS = 60 * MINUTE_MS
 function firstLine(text: string, max: number): string {
   const line = text.split(/\r?\n/).find((candidate) => candidate.trim().length > 0) ?? ''
   return excerptOf(line, max)
+}
+
+function subchannelOfChannel(channel: string): string | undefined {
+  if (channel.startsWith('repos/')) {
+    const rest = channel.slice('repos/'.length)
+    const slash = rest.indexOf('/')
+    return slash >= 0 && slash + 1 < rest.length ? rest.slice(slash + 1) : undefined
+  }
+  if (channel.startsWith('swarms/')) {
+    const rest = channel.slice('swarms/'.length)
+    return rest.length > 0 ? rest : undefined
+  }
+  return undefined
 }
 
 function recipientIds(db: DatabaseSync, askId: number): Array<{ recipient: string; answered_at: string | null; declined_at: string | null }> {
@@ -151,7 +165,14 @@ interface ThreadBuild {
   readonly root: number
 }
 
-function buildThread(host: CollabHost, access: Access, caller: CallerContext, rootId: number, nowMs: number): ThreadBuild | null {
+function buildThread(
+  host: CollabHost,
+  access: Access,
+  caller: CallerContext,
+  rootId: number,
+  nowMs: number,
+  taskStates: ReadonlyMap<number, TaskState>,
+): ThreadBuild | null {
   const db = host.store.db
   const root = host.loadMessage(rootId)
   if (!root || root.deleted || root.re !== null || !access.readable(root.channel)) return null
@@ -293,18 +314,25 @@ function buildThread(host: CollabHost, access: Access, caller: CallerContext, ro
   const lastAtMs = Number(newest.created_at)
   const section = inboxSectionOf({ asks: facts, viewerSentLast, unread: Number(unread.n), hasDraft: draft !== undefined, lastAtMs, root: rootId }, nowMs)
   const showSent = section === 'sent' ? sent : undefined
+  const messages = Number(count.n)
+  const replies = Math.max(0, messages - 1)
+  const subchannel = subchannelOfChannel(root.channel)
+  const taskState = taskStates.get(rootId)
   const row: InboxRow = {
     root: String(rootId),
     channel: root.channel,
     project: projectOfChannel(root.channel),
+    ...(subchannel !== undefined ? { subchannel } : {}),
     title: firstLine(root.text, 140) || `#${rootId}`,
     preview: excerptOf(newestMsg.text, 160),
     lastAt: newestMsg.createdAt,
     lastBy: authorOfActor(newest.by_actor),
     authors: authors.map(authorOfActor),
-    messages: Number(count.n),
+    messages,
+    replies,
     unread: Number(unread.n),
     section,
+    ...(taskState !== undefined ? { taskState } : {}),
     ...(shown
       ? {
           ask: {
@@ -386,19 +414,62 @@ export function getInboxRows(host: CollabHost, caller: CallerContext, rawQuery: 
     return true
   }
 
+  const taskStates = new Map<number, TaskState>()
+  for (const row of db.prepare('SELECT task_id, state FROM board_tasks WHERE root_deleted = 0').all() as Array<{ task_id: number; state: TaskState }>) {
+    taskStates.set(Number(row.task_id), row.state)
+  }
+
+  let total = 0
+  const projectStats = new Map<string, { threads: number; lastAtMs: number }>()
+  for (const stat of db
+    .prepare(
+      `SELECT channel,
+              SUM(CASE WHEN re IS NULL THEN 1 ELSE 0 END) AS threads,
+              MAX(created_at) AS last_at_ms
+       FROM board_messages
+       WHERE deleted = 0
+       GROUP BY channel`,
+    )
+    .all() as Array<{ channel: string; threads: number; last_at_ms: number | null }>) {
+    if (!inScope(stat.channel) || !access.readable(stat.channel)) continue
+    const threadCount = Number(stat.threads ?? 0)
+    total += threadCount
+    const slug = projectOfChannel(stat.channel)
+    if (slug === null) continue
+    const lastMs = stat.last_at_ms !== null ? Number(stat.last_at_ms) : 0
+    const prev = projectStats.get(slug)
+    if (prev) {
+      prev.threads += threadCount
+      if (lastMs > prev.lastAtMs) prev.lastAtMs = lastMs
+    } else {
+      projectStats.set(slug, { threads: threadCount, lastAtMs: lastMs })
+    }
+  }
+
   const built: ThreadBuild[] = []
   for (const rootId of roots) {
-    const thread = buildThread(host, access, caller, rootId, nowMs)
+    const thread = buildThread(host, access, caller, rootId, nowMs, taskStates)
     if (thread && inScope(thread.row.channel)) built.push(thread)
   }
 
   const counts = Object.fromEntries(INBOX_SECTIONS.map((section) => [section, 0])) as Record<InboxSection, number>
-  const projects = new Map<string, { slug: string; name: string; waiting: number; unread: number }>()
+  const makeProjectEntry = (slug: string): { slug: string; name: string; waiting: number; unread: number; threads: number; lastAt: string | null } => {
+    const stat = projectStats.get(slug)
+    return {
+      slug,
+      name: slug,
+      waiting: 0,
+      unread: 0,
+      threads: stat?.threads ?? 0,
+      lastAt: stat && stat.lastAtMs > 0 ? new Date(stat.lastAtMs).toISOString() : null,
+    }
+  }
+  const projects = new Map<string, { slug: string; name: string; waiting: number; unread: number; threads: number; lastAt: string | null }>()
   for (const thread of built) {
     counts[thread.row.section] += 1
     const slug = thread.row.project
     if (slug === null) continue
-    const entry = projects.get(slug) ?? { slug, name: slug, waiting: 0, unread: 0 }
+    const entry = projects.get(slug) ?? makeProjectEntry(slug)
     if (thread.row.section === 'stopped' || thread.row.section === 'holding' || thread.row.section === 'waiting') entry.waiting += 1
     if (thread.row.section === 'new') entry.unread += 1
     projects.set(slug, entry)
@@ -408,7 +479,7 @@ export function getInboxRows(host: CollabHost, caller: CallerContext, rawQuery: 
     const channels = db.prepare("SELECT path FROM board_channels WHERE substr(path, 1, 6) = 'repos/' ORDER BY path ASC LIMIT 2000").all() as Array<{ path: string }>
     for (const { path } of channels) {
       const slug = projectOfChannel(path)
-      if (slug !== null && !projects.has(slug) && access.readable(path)) projects.set(slug, { slug, name: slug, waiting: 0, unread: 0 })
+      if (slug !== null && !projects.has(slug) && access.readable(path)) projects.set(slug, makeProjectEntry(slug))
     }
   }
 
@@ -419,6 +490,7 @@ export function getInboxRows(host: CollabHost, caller: CallerContext, rawQuery: 
   })
   return {
     rows: built.slice(0, limit).map((thread) => thread.row),
+    total,
     counts,
     projects: [...projects.values()].sort((a, b) => a.slug.localeCompare(b.slug)),
   }

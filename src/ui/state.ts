@@ -2,6 +2,8 @@
 import type {
   ActiveWorkspace,
   DrawerTab,
+  HomeGroupBy,
+  HomeScopeFilter,
   InboxSection,
   ModalState,
   PresenceStatus,
@@ -92,16 +94,26 @@ export interface UiState {
   // Local claim cache for human 1-click Complete
   claimCache: Record<string, ClaimProof>
 
-  // Inbox (thread rows sorted into sections by the server)
+  // Home / Inbox (all threads with time/repo grouping and filtering)
   inboxRows: readonly UiInboxRow[]
+  inboxTotal: number
   inboxCounts: Readonly<Record<InboxSection, number>>
   inboxProjects: readonly UiInboxProject[]
   inboxError: boolean
   /** null shows every project. */
   projectFilter: string | null
-  /** Sections the viewer folded; Quiet and Between agents start folded. */
+  /** 'time' shows all threads chronologically; 'repo' groups them by repo. */
+  homeGroupBy: HomeGroupBy
+  homeScope: HomeScopeFilter
+  homeSearch: string
+  collapsedRepoGroups: Record<string, boolean>
+  /** Sidebar repository filtering, folding, and agent-DM folding. */
+  sidebarRepoFilter: string
+  sidebarReposExpanded: boolean
+  sidebarAgentDmsOpen: boolean
+  /** Sections the viewer folded (kept for legacy callers). */
   collapsedSections: Record<string, boolean>
-  /** The thread open from the inbox list, or null. */
+  /** The thread open from the Home list, or null. */
   inboxThread: { readonly channel: string; readonly root: string } | null
   inboxList: 'inbox' | 'drafts' | null
 
@@ -172,11 +184,19 @@ export function createInitialState(): UiState {
     reactPickerMessageId: null,
     claimCache: {},
     inboxRows: [],
+    inboxTotal: 0,
     inboxCounts: { stopped: 0, holding: 0, waiting: 0, sent: 0, new: 0, between: 0, quiet: 0 },
     inboxProjects: [],
     inboxError: false,
     projectFilter: null,
-    collapsedSections: { quiet: true, between: true },
+    homeGroupBy: 'time',
+    homeScope: 'all',
+    homeSearch: '',
+    collapsedRepoGroups: {},
+    sidebarRepoFilter: '',
+    sidebarReposExpanded: false,
+    sidebarAgentDmsOpen: false,
+    collapsedSections: {},
     inboxThread: null,
     inboxList: 'inbox',
     drafts: {},
@@ -426,4 +446,402 @@ export function resolveEventRootId(ev: UiBoardEventView): string {
   if (typeof p.id === 'number' && Number.isFinite(p.id)) return String(p.id)
   if (typeof ev.cursor === 'string' && ev.cursor !== '') return ev.cursor
   return ''
+}
+
+// ---------------------------------------------------------------------------------------------
+// Deterministic repo colors, sidebar projections, and Home all-threads helpers
+// ---------------------------------------------------------------------------------------------
+
+/** Curated OKLCH hues for repo accents (crisp in dark & light themes; avoids garish alert red). */
+export const REPO_HUES: readonly number[] = [250, 195, 160, 290, 220, 140, 325, 75, 270, 178, 55, 208]
+
+/** Deterministic OKLCH hue for one repository slug, shared between sidebar dots and thread pills. */
+export function repoHueOf(slug: string): number {
+  let h = 2166136261
+  for (let i = 0; i < slug.length; i += 1) {
+    h ^= slug.charCodeAt(i)
+    h = Math.imul(h, 16777619) >>> 0
+  }
+  return REPO_HUES[h % REPO_HUES.length]!
+}
+
+export const SIDEBAR_REPOS_DEFAULT_VISIBLE = 8
+
+export interface SidebarRepoItem {
+  readonly slug: string
+  readonly name: string
+  readonly key: string
+  readonly channels: readonly UiChannelView[]
+  readonly waiting: number
+  readonly unread: number
+  readonly threads: number
+  readonly lastAt: string | null
+  readonly lastAtMs: number
+  readonly maxLastIndex: number
+  readonly hue: number
+}
+
+function repoChannelWeight(path: string, prefix: string): number {
+  const sub = path.slice(prefix.length)
+  if (sub === 'dev') return 0
+  if (sub === 'work') return 1
+  if (sub === 'decisions') return 2
+  if (sub === 'general') return 3
+  return 4
+}
+
+/** Builds sidebar repositories sorted by most recent activity first (lastAt -> lastIndex -> slug). */
+export function buildSidebarRepos(
+  channels: readonly UiChannelView[],
+  projects: readonly UiInboxProject[],
+  rows: readonly UiInboxRow[] = [],
+): SidebarRepoItem[] {
+  const bySlug = new Map<string, UiChannelView[]>()
+  for (const ch of channels) {
+    if (ch.archived || !ch.path.startsWith('repos/')) continue
+    const parts = ch.path.split('/')
+    const slug = parts[1]
+    if (!slug) continue
+    const list = bySlug.get(slug)
+    if (list) list.push(ch)
+    else bySlug.set(slug, [ch])
+  }
+
+  const projectMap = new Map<string, UiInboxProject>()
+  for (const p of projects) {
+    projectMap.set(p.slug, p)
+    if (!bySlug.has(p.slug)) bySlug.set(p.slug, [])
+  }
+
+  const rowRecency = new Map<string, { lastAt: string; lastAtMs: number; count: number }>()
+  for (const r of rows) {
+    if (!r.project) continue
+    const ms = Date.parse(r.lastAt)
+    const validMs = Number.isFinite(ms) ? ms : 0
+    const prev = rowRecency.get(r.project)
+    if (prev) {
+      prev.count += 1
+      if (validMs > prev.lastAtMs) {
+        prev.lastAtMs = validMs
+        prev.lastAt = r.lastAt
+      }
+    } else {
+      rowRecency.set(r.project, { lastAt: r.lastAt, lastAtMs: validMs, count: 1 })
+    }
+  }
+
+  const items: SidebarRepoItem[] = []
+  for (const [slug, chList] of bySlug) {
+    const key = `repos/${slug}`
+    const prefix = `${key}/`
+    const sortedChannels = [...chList].sort(
+      (a, b) =>
+        repoChannelWeight(a.path, prefix) - repoChannelWeight(b.path, prefix) ||
+        (a.sortOrder ?? 0) - (b.sortOrder ?? 0) ||
+        a.path.localeCompare(b.path),
+    )
+    const info = projectMap.get(slug)
+    const rec = rowRecency.get(slug)
+    const infoMs = info?.lastAt ? Date.parse(info.lastAt) : 0
+    const validInfoMs = Number.isFinite(infoMs) ? infoMs : 0
+    const recMs = rec?.lastAtMs ?? 0
+    const lastAtMs = Math.max(validInfoMs, recMs)
+    const lastAt = lastAtMs > 0 ? (validInfoMs >= recMs ? (info?.lastAt ?? null) : (rec?.lastAt ?? null)) : null
+    const maxLastIndex = sortedChannels.reduce((acc, ch) => Math.max(acc, ch.lastIndex ?? 0), 0)
+    const chThreads = sortedChannels.reduce((acc, ch) => acc + (ch.threads ?? 0), 0)
+    const chUnread = sortedChannels.reduce((acc, ch) => acc + (ch.unreadCount ?? 0), 0)
+    items.push({
+      slug,
+      name: info?.name ?? slug,
+      key,
+      channels: sortedChannels,
+      waiting: info?.waiting ?? 0,
+      unread: info?.unread ?? chUnread,
+      threads: info?.threads ?? (chThreads || rec?.count || 0),
+      lastAt,
+      lastAtMs,
+      maxLastIndex,
+      hue: repoHueOf(slug),
+    })
+  }
+
+  return items.sort(
+    (a, b) =>
+      b.lastAtMs - a.lastAtMs ||
+      b.maxLastIndex - a.maxLastIndex ||
+      a.slug.localeCompare(b.slug),
+  )
+}
+
+/** Filters and caps sidebar repositories (top 8 by default, always preserving activeSlug). */
+export function filterSidebarRepos(
+  repos: readonly SidebarRepoItem[],
+  opts: {
+    readonly query: string
+    readonly expanded: boolean
+    readonly activeSlug: string | null
+    readonly limit?: number
+  },
+): {
+  readonly visible: readonly SidebarRepoItem[]
+  readonly total: number
+  readonly hiddenCount: number
+  readonly isFiltered: boolean
+} {
+  const q = opts.query.trim().toLowerCase()
+  if (q) {
+    const matched = repos.filter((r) => r.slug.toLowerCase().includes(q) || r.name.toLowerCase().includes(q))
+    return { visible: matched, total: repos.length, hiddenCount: 0, isFiltered: true }
+  }
+  const cap = opts.limit ?? SIDEBAR_REPOS_DEFAULT_VISIBLE
+  if (opts.expanded || repos.length <= cap) {
+    return { visible: repos, total: repos.length, hiddenCount: 0, isFiltered: false }
+  }
+  const visible = repos.slice(0, cap)
+  if (opts.activeSlug && !visible.some((r) => r.slug === opts.activeSlug)) {
+    const activeItem = repos.find((r) => r.slug === opts.activeSlug)
+    if (activeItem) visible.push(activeItem)
+  }
+  return {
+    visible,
+    total: repos.length,
+    hiddenCount: Math.max(0, repos.length - visible.length),
+    isFiltered: false,
+  }
+}
+
+export interface SidebarSwarmItem {
+  readonly id: string
+  readonly key: string
+  readonly channels: readonly UiChannelView[]
+  readonly primaryChannel: string
+  readonly maxLastIndex: number
+  readonly totalUnread: number
+  readonly totalThreads: number
+}
+
+/** Collapses all `swarms/<id>/*` channels into one list sorted by most recent activity first. */
+export function buildSidebarSwarms(channels: readonly UiChannelView[]): SidebarSwarmItem[] {
+  const byId = new Map<string, UiChannelView[]>()
+  for (const ch of channels) {
+    if (ch.archived || !ch.path.startsWith('swarms/')) continue
+    const parts = ch.path.split('/')
+    const id = parts[1]
+    if (!id) continue
+    const list = byId.get(id)
+    if (list) list.push(ch)
+    else byId.set(id, [ch])
+  }
+  const items: SidebarSwarmItem[] = []
+  for (const [id, list] of byId) {
+    const key = `swarms/${id}`
+    const prefix = `${key}/`
+    const sorted = [...list].sort((a, b) => {
+      const aw = a.path === `${prefix}work` ? 0 : a.path === `${prefix}general` ? 1 : 2
+      const bw = b.path === `${prefix}work` ? 0 : b.path === `${prefix}general` ? 1 : 2
+      return aw - bw || a.path.localeCompare(b.path)
+    })
+    const primaryChannel =
+      sorted.find((c) => c.path === `${prefix}work`)?.path ??
+      sorted.find((c) => c.path === `${prefix}general`)?.path ??
+      sorted[0]!.path
+    items.push({
+      id,
+      key,
+      channels: sorted,
+      primaryChannel,
+      maxLastIndex: sorted.reduce((acc, c) => Math.max(acc, c.lastIndex ?? 0), 0),
+      totalUnread: sorted.reduce((acc, c) => acc + (c.unreadCount ?? 0), 0),
+      totalThreads: sorted.reduce((acc, c) => acc + (c.threads ?? 0), 0),
+    })
+  }
+  return items.sort((a, b) => b.maxLastIndex - a.maxLastIndex || a.id.localeCompare(b.id))
+}
+
+/** True when the viewer is one of the two participants in a canonical `dm/<a>--<b>` channel. */
+export function isViewerDm(channelPath: string, myHandle: string | null): boolean {
+  const self = (myHandle ?? '').trim().toLowerCase().replace(/^.*[/+]/, '')
+  if (!self) return true
+  const rest = channelPath.startsWith('dm/') ? channelPath.slice(3) : channelPath
+  const parts = rest.split('--')
+  if (parts.length !== 2) return true
+  return parts[0]!.toLowerCase() === self || parts[1]!.toLowerCase() === self
+}
+
+/** Splits DMs into viewer's direct conversations vs worker-to-worker agent DMs, newest activity first. */
+export function partitionDmChannels(
+  channels: readonly UiChannelView[],
+  myHandle: string | null,
+): { readonly primary: readonly UiChannelView[]; readonly agent: readonly UiChannelView[] } {
+  const dms = channels
+    .filter((c) => !c.archived && (c.kind === 'dm' || c.path.startsWith('dm/')))
+    .sort((a, b) => (b.lastIndex ?? 0) - (a.lastIndex ?? 0) || a.path.localeCompare(b.path))
+  const primary: UiChannelView[] = []
+  const agent: UiChannelView[] = []
+  for (const dm of dms) {
+    if (isViewerDm(dm.path, myHandle)) primary.push(dm)
+    else agent.push(dm)
+  }
+  return { primary, agent }
+}
+
+/** True when a thread has an urgent ask (stopped, holding, waiting) on the viewer. */
+export function isRowUrgentAsk(row: Pick<UiInboxRow, 'section'>): boolean {
+  return row.section === 'stopped' || row.section === 'holding' || row.section === 'waiting'
+}
+
+/** True when a thread needs the viewer's attention (urgent ask or unread notifications). */
+export function isRowNeedsAttention(row: Pick<UiInboxRow, 'section' | 'unread'>): boolean {
+  return isRowUrgentAsk(row) || row.unread > 0
+}
+
+export interface RowScopeBadge {
+  readonly kind: 'repo' | 'swarm' | 'meta' | 'dm' | 'global'
+  readonly primary: string
+  readonly secondary: string | null
+  readonly hue: number | null
+  readonly repoSlug: string | null
+}
+
+/** Computes the crisp repo or channel-scope label displayed on every Home thread row. */
+export function channelScopeBadge(
+  row: Pick<UiInboxRow, 'channel' | 'project' | 'subchannel'>,
+  myHandle: string | null = null,
+): RowScopeBadge {
+  if (row.project) {
+    const inferredSub =
+      row.subchannel ??
+      (row.channel.startsWith(`repos/${row.project}/`) ? row.channel.slice(`repos/${row.project}/`.length) : null)
+    return {
+      kind: 'repo',
+      primary: row.project,
+      secondary: inferredSub || null,
+      hue: repoHueOf(row.project),
+      repoSlug: row.project,
+    }
+  }
+  if (row.channel.startsWith('swarms/')) {
+    const rest = row.subchannel ?? row.channel.slice('swarms/'.length)
+    return { kind: 'swarm', primary: 'swarm', secondary: rest || null, hue: null, repoSlug: null }
+  }
+  if (row.channel === 'meta/feedback') {
+    return { kind: 'meta', primary: 'feedback', secondary: null, hue: null, repoSlug: null }
+  }
+  if (row.channel.startsWith('meta/') || row.channel.startsWith('ops/')) {
+    return { kind: 'meta', primary: row.channel, secondary: null, hue: null, repoSlug: null }
+  }
+  if (row.channel.startsWith('dm/')) {
+    return { kind: 'dm', primary: 'dm', secondary: extractDmPeer(row.channel, myHandle), hue: null, repoSlug: null }
+  }
+  return { kind: 'global', primary: row.channel, secondary: null, hue: null, repoSlug: null }
+}
+
+/** Sorts Home rows strictly by newest activity first (`lastAt` desc, tie-break numeric `root` desc). */
+export function sortHomeRowsByTime(rows: readonly UiInboxRow[]): UiInboxRow[] {
+  return [...rows].sort((a, b) => {
+    const aMs = Date.parse(a.lastAt)
+    const bMs = Date.parse(b.lastAt)
+    const diff = (Number.isFinite(bMs) ? bMs : 0) - (Number.isFinite(aMs) ? aMs : 0)
+    if (diff !== 0) return diff
+    return Number(b.root) - Number(a.root)
+  })
+}
+
+/** Filters Home rows by scope chip and instant multi-term search query. */
+export function filterHomeRows(
+  rows: readonly UiInboxRow[],
+  opts: {
+    readonly scope: HomeScopeFilter
+    readonly search: string
+    readonly actorLabels?: ReadonlyMap<string, string>
+  },
+): UiInboxRow[] {
+  const terms = opts.search.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return rows.filter((row) => {
+    if (opts.scope === 'repos' && row.project === null) return false
+    if (opts.scope === 'tasks' && row.taskState === undefined) return false
+    if (opts.scope === 'swarms' && !row.channel.startsWith('swarms/')) return false
+    if (opts.scope === 'attention' && !isRowNeedsAttention(row)) return false
+    if (terms.length === 0) return true
+    const authorText = [
+      row.lastBy.actor,
+      row.lastBy.profile ?? '',
+      opts.actorLabels?.get(row.lastBy.actor) ?? '',
+      ...row.authors.flatMap((a) => [a.actor, a.profile ?? '', opts.actorLabels?.get(a.actor) ?? '']),
+    ].join(' ')
+    const haystack = `${row.title} ${row.preview} ${row.channel} ${row.project ?? ''} ${row.subchannel ?? ''} ${row.taskState ?? ''} ${authorText}`.toLowerCase()
+    return terms.every((term) => haystack.includes(term))
+  })
+}
+
+export interface HomeRepoGroup {
+  readonly key: string
+  readonly label: string
+  readonly kind: 'repo' | 'swarm' | 'meta' | 'dm' | 'global'
+  readonly slug: string | null
+  readonly hue: number | null
+  readonly rows: readonly UiInboxRow[]
+  readonly lastAt: string
+  readonly lastAtMs: number
+  readonly attentionCount: number
+}
+
+/** Groups Home rows by repo (+ Swarms, Meta & Feedback, Direct Messages, Global), newest group & row first. */
+export function groupHomeRowsByRepo(rows: readonly UiInboxRow[]): HomeRepoGroup[] {
+  const buckets = new Map<
+    string,
+    { label: string; kind: HomeRepoGroup['kind']; slug: string | null; hue: number | null; rows: UiInboxRow[] }
+  >()
+  for (const row of rows) {
+    let key: string
+    let label: string
+    let kind: HomeRepoGroup['kind']
+    let slug: string | null = null
+    let hue: number | null = null
+    if (row.project) {
+      key = `repo:${row.project}`
+      label = row.project
+      kind = 'repo'
+      slug = row.project
+      hue = repoHueOf(row.project)
+    } else if (row.channel.startsWith('swarms/')) {
+      key = 'group:swarms'
+      label = 'Swarms'
+      kind = 'swarm'
+    } else if (row.channel.startsWith('meta/') || row.channel.startsWith('ops/')) {
+      key = 'group:meta'
+      label = 'Meta & Feedback'
+      kind = 'meta'
+    } else if (row.channel.startsWith('dm/')) {
+      key = 'group:dm'
+      label = 'Direct Messages'
+      kind = 'dm'
+    } else {
+      key = 'group:global'
+      label = 'Global'
+      kind = 'global'
+    }
+    const bucket = buckets.get(key)
+    if (bucket) bucket.rows.push(row)
+    else buckets.set(key, { label, kind, slug, hue, rows: [row] })
+  }
+
+  const groups: HomeRepoGroup[] = []
+  for (const [key, bucket] of buckets) {
+    const sorted = sortHomeRowsByTime(bucket.rows)
+    const newest = sorted[0]!
+    const ms = Date.parse(newest.lastAt)
+    groups.push({
+      key,
+      label: bucket.label,
+      kind: bucket.kind,
+      slug: bucket.slug,
+      hue: bucket.hue,
+      rows: sorted,
+      lastAt: newest.lastAt,
+      lastAtMs: Number.isFinite(ms) ? ms : 0,
+      attentionCount: sorted.filter((r) => isRowNeedsAttention(r)).length,
+    })
+  }
+  return groups.sort((a, b) => b.lastAtMs - a.lastAtMs || a.label.localeCompare(b.label))
 }

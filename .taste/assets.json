@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "id": "swarmboard-bolt-mark",
+      "kind": "icon",
+      "status": "ready",
+      "purpose": "The Swarmboard product mark at the top of the sidebar and the compact top bar, and the source glyph for /assets/favicon.svg. It is the project's existing bolt (path M35 12L17 36h13l-2 16 19-24H34l1-16z, taken from the favicon in src/ui/bundle.ts), redrawn bare in the lime accent with no filled square.",
+      "requirements": [
+        "Use the same path for the shell mark (about 18px tall beside 'Swarmboard' 14/600) and the favicon",
+        "Keep lime #c6f24e in the dark theme; in the light theme set the fill to #6f9a1c through currentColor or a themed copy",
+        "Inline it or serve it as a same-origin asset so it passes the strict CSP",
+        "Do not place it in a filled tile or square"
+      ],
+      "role": "logo",
+      "sectionIds": [
+        "shell"
+      ],
+      "aspectRatio": "10:11",
+      "composition": "A single lightning bolt glyph filling a 40x44 viewBox with no background or container. It is centred vertically on the sidebar's brand row and sits 8px left of the product name.",
+      "source": {
+        "kind": "project",
+        "reference": "src/ui/assets/swarmboard-bolt.svg",
+        "license": "Project-owned (repository LICENSE); glyph path from src/ui/bundle.ts favicon.svg"
+      },
+      "destination": "src/ui/assets/swarmboard-bolt.svg"
+    },
+    {
+      "id": "font-inter-400",
+      "kind": "font",
+      "status": "ready",
+      "purpose": "Inter Regular for body text, message bodies, previews and KPI figures across the whole interface.",
+      "requirements": [
+        "Self-host with @font-face and font-display: swap from a same-origin path (strict CSP, offline)",
+        "After document.fonts.ready, verify document.fonts.check('400 14px Inter') and confirm that tabular-nums changes digit widths",
+        "Ship OFL.txt alongside the font files",
+        "Font files count separately from the 4 bundled UI assets in the 60 KiB budget; this file is 23.7 KB raw"
+      ],
+      "role": "font",
+      "sectionIds": [
+        "shell",
+        "inbox-frontier",
+        "inbox-list",
+        "inbox-thread",
+        "inbox-details",
+        "tasks-drawer",
+        "forum-view",
+        "thread-view",
+        "insights-blockers",
+        "insights-phases",
+        "insights-activity",
+        "insights-awaiting",
+        "search-view",
+        "modals"
+      ],
+      "source": {
+        "kind": "external",
+        "reference": "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.1.0/files/inter-latin-400-normal.woff2",
+        "license": "SIL Open Font License 1.1, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter). License text from https://github.com/google/fonts/tree/main/ofl/inter, saved as src/ui/assets/fonts/OFL.txt",
+        "contentType": "font/woff2"
+      },
+      "destination": "src/ui/assets/fonts/inter-latin-400-normal.woff2"
+    },
+    {
+      "id": "font-inter-500",
+      "kind": "font",
+      "status": "ready",
+      "purpose": "Inter Medium for labels, button text, task titles and the finding line.",
+      "requirements": [
+        "Self-host with @font-face at weight 500",
+        "Verify document.fonts.check('500 14px Inter')",
+        "This is the first weight to drop if the size budget is breached (brand assumption)"
+      ],
+      "role": "font",
+      "sectionIds": [
+        "shell",
+        "inbox-frontier",
+        "inbox-list",
+        "inbox-thread",
+        "inbox-details",
+        "tasks-drawer",
+        "forum-view",
+        "thread-view",
+        "insights-blockers",
+        "insights-phases",
+        "insights-activity",
+        "insights-awaiting",
+        "search-view",
+        "modals"
+      ],
+      "source": {
+        "kind": "external",
+        "reference": "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.1.0/files/inter-latin-500-normal.woff2",
+        "license": "SIL Open Font License 1.1, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)",
+        "contentType": "font/woff2"
+      },
+      "destination": "src/ui/assets/fonts/inter-latin-500-normal.woff2"
+    },
+    {
+      "id": "font-inter-600",
+      "kind": "font",
+      "status": "ready",
+      "purpose": "Inter SemiBold for the view title, card titles, unread author names and the product name.",
+      "requirements": [
+        "Self-host with @font-face at weight 600; nothing above 600 is used",
+        "Verify document.fonts.check('600 20px Inter')"
+      ],
+      "role": "font",
+      "sectionIds": [
+        "shell",
+        "inbox-frontier",
+        "inbox-list",
+        "inbox-thread",
+        "inbox-details",
+        "tasks-drawer",
+        "forum-view",
+        "thread-view",
+        "insights-blockers",
+        "insights-phases",
+        "insights-activity",
+        "insights-awaiting",
+        "search-view",
+        "modals"
+      ],
+      "source": {
+        "kind": "external",
+        "reference": "https://cdn.jsdelivr.net/npm/@fontsource/inter@5.1.0/files/inter-latin-600-normal.woff2",
+        "license": "SIL Open Font License 1.1, Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)",
+        "contentType": "font/woff2"
+      },
+      "destination": "src/ui/assets/fonts/inter-latin-600-normal.woff2"
+    }
+  ]
+}

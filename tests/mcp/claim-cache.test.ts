@@ -140,4 +140,37 @@ describe('ClaimCache', () => {
     expect(reader2.get('9')).toBeNull()
     expect(logs.some((l) => l.includes('symlink'))).toBe(true)
   })
+
+  it('reads legacy CLI flat claim entries and preserves them across MCP set/delete mutations', () => {
+    const claimsDir = join(tempDir(), 'claims')
+    const boardKey = 'file:///tmp/shared-cli-mcp/board.db'
+    const actor = 'local:user:alice+codex'
+    const bootstrap = new ClaimCache({ boardKey, actorKey: actor, claimsDir })
+    bootstrap.set('100', {
+      epoch: 1,
+      token: 'mcp-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      until: new Date(Date.now() + 300_000).toISOString(),
+    })
+
+    // Simulate a legacy CLI flat entry written into the same file
+    const existing = JSON.parse(readFileSync(bootstrap.filePath!, 'utf8')) as Record<string, unknown>
+    existing['200'] = {
+      epoch: 1,
+      token: 'cli-token-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      until: new Date(Date.now() + 300_000).toISOString(),
+      taskId: '200',
+      actor,
+      savedAt: new Date().toISOString(),
+    }
+    writeFileSync(bootstrap.filePath!, JSON.stringify(existing, null, 2), { mode: 0o600 })
+
+    // MCP deleting #100 must NOT wipe CLI's #200 claim!
+    const reader = new ClaimCache({ boardKey, actorKey: actor, claimsDir })
+    reader.delete('100')
+    expect(reader.get('100')).toBeNull()
+    expect(reader.get('200')).toMatchObject({
+      epoch: 1,
+      token: 'cli-token-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    })
+  })
 })

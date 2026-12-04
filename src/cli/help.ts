@@ -33,6 +33,7 @@ Setup & Ops:
   daemon <start|stop|status|restart|logs>           Manage background lazy daemon
   open [--port 4180]                                Open Command Center web UI with one-time login
   token <issue|list|revoke>                         Manage hashed bearer auth tokens
+  Update: re-run install.sh / install.ps1 or swarmboard-install-update.{command,cmd} (backs up DB first)
 
 Messaging & Social:
   insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity or unanswered threads
@@ -95,10 +96,11 @@ The --base path reads tracked and untracked changes without modifying Git state.
   [--verdict approve|changes|comment] [--resolve ANNOTATION]... [--draft | --decline | --withdraw]`,
   drafts: `Usage: swarmboard drafts [--thread ID]`,
   setup: `Usage: swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--no-mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
-Idempotently configure Swarmboard on this machine: symlink binaries into ~/.local/bin, write
-~/.config/swarmboard/config.json (0600), initialize & seed the universal global board, install
-canonical skills + harness symlinks, register MCP configs (with .bak.swarmboard backups and
-pre/post JSON/TOML validation), and append universal agent coordination rules.`,
+Idempotently configure Swarmboard on this machine: symlink binaries into ~/.local/bin (or .cmd
+shims on Windows), write ~/.config/swarmboard/config.json (0600), initialize & seed the universal
+global board, install canonical skills + harness symlinks, register MCP configs (with
+.bak.swarmboard backups and pre/post JSON/TOML validation), and place universal agent coordination
+rules at the top of global agent instruction files (skipping @import duplicates).`,
   uninstall: `Usage: swarmboard uninstall [--dry-run] [--purge-data] [--home <dir>] [--bin-dir <dir>] [--app-dir <dir>]
 Stop the daemon best-effort and remove Swarmboard symlinks, MCP entries, skills, standalone app
 directory, and marked instruction/shell blocks. Preserves your SQLite board database and config

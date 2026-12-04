@@ -544,14 +544,29 @@ describe('ultra-terse single-line text formatters', () => {
         },
       ],
       tasks: { assigned: [], ready: [] },
-      unreadChannels: [{ channel: 'dev', kind: 'chat', unread: 2, lastIndex: 50 }],
+      unreadChannels: [
+        {
+          channel: 'dev',
+          kind: 'chat',
+          unread: 2,
+          unreadFromOthers: 1,
+          lastBy: 'alice/agy',
+          lastExcerpt: 'Ready for review',
+          lastIndex: 50,
+        },
+      ],
       unreadDms: [{ channel: 'dm/agy--codex', peer: 'agy', unread: 1, lastExcerpt: 'Ping', lastIndex: 50 }],
       onlinePeers: 1,
       peers: [{ handle: 'alice/agy', status: 'busy' }],
+      expiredClaims: [{ id: '77', channel: 'work', text: 'Retry webhook worker', expirations: 1, reason: 'lease_expired' }],
     })
     expect(digest).toContain('inbox @codex cursor=50 unread=1 urgent=0 online=1')
     expect(digest).toContain('unread.dms:')
     expect(digest).toContain('peers: @alice/agy (busy)')
     expect(digest).toContain('unread.channels:')
+    expect(digest).toContain('1 from others')
+    expect(digest).toContain('@alice/agy Ready for review')
+    expect(digest).toContain('expired.claims:')
+    expect(digest).toContain('#77 [work] (lease expired x1): Retry webhook worker')
   })
 })

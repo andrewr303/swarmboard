@@ -3,19 +3,22 @@
 import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import type { ClaimedTask, TaskInBatch } from '../../client/client.ts'
+import { createTaskAssigneeResolver, resolveTaskAssignee } from '../../client/assignee.ts'
 import { ClientError, clientError, isBoardError } from '../../client/errors.ts'
 import type { TaskState } from '../../core/public.ts'
+import { ClaimCache, deriveBoardKey } from '../../mcp/claim-cache.ts'
 import {
   getBoolFlag,
   getStringFlag,
   getStringListFlag,
+  looksLikeMessageRef,
   parseCommandArgs,
   parseDurationSeconds,
   parseIntFlag,
   parseLabelRecord,
   splitCsvValues,
 } from '../args.ts'
-import { claimBoardKey, deleteCachedClaim, loadCachedClaim, resolveClaimActor, saveCachedClaim } from '../claims.ts'
+import { resolveClaimActor } from '../claims.ts'
 import { EXIT_OK, renderMessage, renderTasksPage, renderThread } from '../output.ts'
 import type { CommandEnv } from './social.ts'
 
@@ -50,6 +53,39 @@ const TASK_STATES: ReadonlySet<string> = new Set([
   'canceled',
 ])
 
+const MEMORY_CLI_CLAIM_CACHES = new Map<string, ClaimCache>()
+
+function getCliClaimCache(ctx: CommandEnv, actor: string): ClaimCache {
+  const boardKey = deriveBoardKey(ctx.client)
+  if (boardKey.startsWith('memory://')) {
+    const ns = `${boardKey}\0${actor}`
+    let cache = MEMORY_CLI_CLAIM_CACHES.get(ns)
+    if (!cache) {
+      cache = new ClaimCache({ boardKey, actorKey: actor, claimsDir: null })
+      MEMORY_CLI_CLAIM_CACHES.set(ns, cache)
+    }
+    return cache
+  }
+  return new ClaimCache({
+    boardKey,
+    actorKey: actor,
+    env: ctx.env,
+    home: ctx.env['HOME']?.trim() || undefined,
+  })
+}
+
+function validateNeedsRefs(deps: readonly string[]): void {
+  for (const dep of deps) {
+    if (!looksLikeMessageRef(dep)) {
+      throw clientError(
+        'invalid_request',
+        `--needs expects numeric task IDs (e.g. 42, #42) or thread IDs (thr_... / UUID), got "${dep}"`,
+        { hint: 'Run `swarmboard tasks list <channel>` to get the numeric task ID to pass to --needs.' },
+      )
+    }
+  }
+}
+
 async function resolveProof(
   ctx: CommandEnv,
   actor: string,
@@ -63,8 +99,7 @@ async function resolveProof(
   if (explicitEpoch !== undefined && explicitToken !== undefined) {
     return { epoch: explicitEpoch, token: explicitToken }
   }
-  const boardKey = claimBoardKey(ctx.client)
-  const cached = loadCachedClaim(boardKey, actor, taskId, ctx.env)
+  const cached = getCliClaimCache(ctx, actor).get(taskId)
   return cached ? { epoch: cached.epoch, token: cached.token } : null
 }
 
@@ -166,7 +201,7 @@ async function tasksList(ctx: CommandEnv, args: readonly string[]): Promise<numb
   const labels = getStringListFlag(parsed.flags, 'label')
   const by = getStringFlag(parsed.flags, 'by')
   const owner = getStringFlag(parsed.flags, 'owner')
-  const forActor = getStringFlag(parsed.flags, 'for')
+  const forActor = await resolveTaskAssignee(ctx.client, getStringFlag(parsed.flags, 'for'))
   const needs = getStringFlag(parsed.flags, 'needs')
   const after = getStringFlag(parsed.flags, 'after')
   const limit = parseIntFlag(getStringFlag(parsed.flags, 'limit'), 'limit', { min: 1, max: 500 })
@@ -178,7 +213,7 @@ async function tasksList(ctx: CommandEnv, args: readonly string[]): Promise<numb
     ...(labels.length > 0 ? { label: [...labels] } : {}),
     ...(by !== undefined ? { by } : {}),
     ...(owner !== undefined ? { owner } : {}),
-    ...(forActor !== undefined ? { for: forActor } : {}),
+    ...(forActor !== undefined && forActor !== null ? { for: forActor } : {}),
     ...(needs !== undefined ? { needs } : {}),
     ...(after !== undefined ? { after } : {}),
     ...(limit !== undefined ? { limit } : {}),
@@ -219,8 +254,9 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
     file: { kind: 'string' },
   })
   const re = getStringFlag(parsed.flags, 're')
-  const forActor = getStringFlag(parsed.flags, 'for')
+  const forActor = await resolveTaskAssignee(ctx.client, getStringFlag(parsed.flags, 'for'))
   const needs = splitCsvValues(getStringListFlag(parsed.flags, 'needs'))
+  if (needs.length > 0) validateNeedsRefs(needs)
   const claim = getBoolFlag(parsed.flags, 'claim') === true
   const leaseS = parseDurationSeconds(getStringFlag(parsed.flags, 'lease'), 'lease')
   const explicitToken = getStringFlag(parsed.flags, 'token')
@@ -242,13 +278,12 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
     )
     if (res.claim) {
       const actor = await resolveClaimActor(ctx.client)
-      saveCachedClaim(
-        claimBoardKey(ctx.client),
-        actor,
-        res.task.id,
-        { ...res.claim, thread: res.task.thread },
-        ctx.env,
-      )
+      getCliClaimCache(ctx, actor).set(res.task.id, {
+        epoch: res.claim.epoch,
+        token: res.claim.token,
+        until: res.claim.until,
+        thread: res.task.thread,
+      })
     }
     if (ctx.fmt.mode === 'json') {
       ctx.fmt.json({
@@ -281,9 +316,19 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
     if (!batchList) {
       throw clientError('invalid_request', '--file must be a JSON array of tasks or { "tasks": [...] }')
     }
+    const resolveAssignee = createTaskAssigneeResolver(ctx.client)
+    const normalizedBatch: TaskInBatch[] = []
+    for (const item of batchList as TaskInBatch[]) {
+      if (item && typeof item === 'object' && typeof item.for === 'string') {
+        const resolved = await resolveAssignee(item.for)
+        normalizedBatch.push({ ...item, for: resolved ?? null })
+      } else {
+        normalizedBatch.push(item)
+      }
+    }
     const created = await ctx.client.tasks.createMany(
       channel,
-      batchList as TaskInBatch[],
+      normalizedBatch,
       id !== undefined ? { id } : undefined,
     )
     if (ctx.fmt.mode === 'json') {
@@ -311,13 +356,12 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
   })
   if (res.claim) {
     const actor = await resolveClaimActor(ctx.client)
-    saveCachedClaim(
-      claimBoardKey(ctx.client),
-      actor,
-      res.task.id,
-      { ...res.claim, thread: res.task.thread },
-      ctx.env,
-    )
+    getCliClaimCache(ctx, actor).set(res.task.id, {
+      epoch: res.claim.epoch,
+      token: res.claim.token,
+      until: res.claim.until,
+      thread: res.task.thread,
+    })
   }
   if (ctx.fmt.mode === 'json') {
     ctx.fmt.json({
@@ -360,8 +404,8 @@ async function tasksClaim(ctx: CommandEnv, args: readonly string[]): Promise<num
   const taskId = parsed.positionals[0]
   const leaseS = parseDurationSeconds(getStringFlag(parsed.flags, 'lease'), 'lease')
   const explicitToken = getStringFlag(parsed.flags, 'token')
-  const boardKey = claimBoardKey(ctx.client)
   const actor = await resolveClaimActor(ctx.client)
+  const cache = getCliClaimCache(ctx, actor)
 
   if (nextChannel !== undefined) {
     if (taskId !== undefined) throw clientError('conflicting_options', 'pass either <id> or --next <channel>, not both')
@@ -390,7 +434,12 @@ async function tasksClaim(ctx: CommandEnv, args: readonly string[]): Promise<num
           : `no ready task in ${nextChannel}`,
       )
     }
-    saveCachedClaim(boardKey, actor, claimed.task.id, { ...claimed, thread: claimed.task.thread }, ctx.env)
+    cache.set(claimed.task.id, {
+      epoch: claimed.epoch,
+      token: claimed.token,
+      until: claimed.until,
+      thread: claimed.task.thread,
+    })
     if (ctx.fmt.mode === 'json') {
       ctx.fmt.json(serializeClaimed(claimed))
     } else {
@@ -407,14 +456,19 @@ async function tasksClaim(ctx: CommandEnv, args: readonly string[]): Promise<num
 
   // Idempotent claim: reuse cached 43-char claim proof token (or mint a fresh 43-char token on first claim)
   // so re-running `tasks claim <id>` returns the live claim cleanly without double-claiming or 409!
-  const cached = loadCachedClaim(boardKey, actor, taskId, ctx.env)
+  const cached = cache.get(taskId)
   const cachedToken = cached && CLAIM_TOKEN_RE.test(cached.token) ? cached.token : undefined
   const token = explicitToken ?? cachedToken ?? mintClaimToken()
   const claimed = await ctx.client.tasks.claim(taskId, {
     ...(leaseS !== undefined ? { lease: Math.round(leaseS) } : {}),
     token,
   })
-  saveCachedClaim(boardKey, actor, claimed.task.id, { ...claimed, thread: claimed.task.thread }, ctx.env)
+  cache.set(claimed.task.id, {
+    epoch: claimed.epoch,
+    token: claimed.token,
+    until: claimed.until,
+    thread: claimed.task.thread,
+  })
   if (ctx.fmt.mode === 'json') {
     ctx.fmt.json(serializeClaimed(claimed))
   } else {
@@ -433,7 +487,7 @@ async function runWithClaimEviction<T>(
     return await fn()
   } catch (err) {
     if (isBoardError(err) && err.code === 'claim_lost') {
-      deleteCachedClaim(claimBoardKey(ctx.client), actor, taskId, ctx.env)
+      getCliClaimCache(ctx, actor).delete(taskId)
     }
     throw err
   }
@@ -459,13 +513,12 @@ async function tasksRenew(ctx: CommandEnv, args: readonly string[]): Promise<num
   const renewed = await runWithClaimEviction(ctx, actor, id, () =>
     ctx.client.tasks.held(id, proof).renew(leaseS !== undefined ? Math.round(leaseS) : undefined),
   )
-  saveCachedClaim(
-    claimBoardKey(ctx.client),
-    actor,
-    renewed.task.id,
-    { ...renewed, thread: renewed.task.thread },
-    ctx.env,
-  )
+  getCliClaimCache(ctx, actor).set(renewed.task.id, {
+    epoch: renewed.epoch,
+    token: renewed.token,
+    until: renewed.until,
+    thread: renewed.task.thread,
+  })
   if (ctx.fmt.mode === 'json') {
     ctx.fmt.json(serializeClaimed(renewed))
   } else {
@@ -490,7 +543,9 @@ async function tasksRelease(ctx: CommandEnv, args: readonly string[]): Promise<n
     getStringFlag(parsed.flags, 'token'),
   )
   const task = await runWithClaimEviction(ctx, actor, id, () => ctx.client.tasks.held(id, proof).release())
-  deleteCachedClaim(claimBoardKey(ctx.client), actor, task.id, ctx.env, task.thread)
+  const cache = getCliClaimCache(ctx, actor)
+  cache.delete(id)
+  cache.delete(task.id)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`released #${task.id} state=${task.task?.state ?? 'ready'}`)
   return EXIT_OK
@@ -498,12 +553,20 @@ async function tasksRelease(ctx: CommandEnv, args: readonly string[]): Promise<n
 
 async function tasksComplete(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   const parsed = parseCommandArgs(args, {
+    result: { kind: 'string', short: 'r' },
     epoch: { kind: 'string' },
     token: { kind: 'string' },
   })
   const id = parsed.positionals[0]
-  if (!id) throw clientError('invalid_request', 'usage: swarmboard tasks complete <id> [result]')
-  const result = parsed.positionals.length > 1 ? parsed.positionals.slice(1).join(' ') : undefined
+  if (!id) throw clientError('invalid_request', 'usage: swarmboard tasks complete <id> [result] | --result <text>')
+  const flagResult = getStringFlag(parsed.flags, 'result')
+  const positionalResult = parsed.positionals.length > 1 ? parsed.positionals.slice(1).join(' ') : undefined
+  const result =
+    flagResult !== undefined && positionalResult !== undefined
+      ? flagResult.trim() && positionalResult.trim()
+        ? `${flagResult} ${positionalResult}`
+        : flagResult || positionalResult
+      : (flagResult ?? positionalResult)
   const actor = await resolveClaimActor(ctx.client)
   const proof = await requireProof(
     ctx,
@@ -513,7 +576,9 @@ async function tasksComplete(ctx: CommandEnv, args: readonly string[]): Promise<
     getStringFlag(parsed.flags, 'token'),
   )
   const task = await runWithClaimEviction(ctx, actor, id, () => ctx.client.tasks.held(id, proof).complete(result))
-  deleteCachedClaim(claimBoardKey(ctx.client), actor, task.id, ctx.env, task.thread)
+  const cache = getCliClaimCache(ctx, actor)
+  cache.delete(id)
+  cache.delete(task.id)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`completed #${task.id}`)
   return EXIT_OK
@@ -521,12 +586,15 @@ async function tasksComplete(ctx: CommandEnv, args: readonly string[]): Promise<
 
 async function tasksFail(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   const parsed = parseCommandArgs(args, {
+    reason: { kind: 'string' },
     epoch: { kind: 'string' },
     token: { kind: 'string' },
   })
   const id = parsed.positionals[0]
-  const reason = parsed.positionals.slice(1).join(' ').trim()
-  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks fail <id> <reason>')
+  const flagReason = getStringFlag(parsed.flags, 'reason')
+  const positionalReason = parsed.positionals.slice(1).join(' ').trim()
+  const reason = (flagReason ?? positionalReason).trim()
+  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks fail <id> <reason> | --reason <text>')
   const actor = await resolveClaimActor(ctx.client)
   const proof = await requireProof(
     ctx,
@@ -536,7 +604,9 @@ async function tasksFail(ctx: CommandEnv, args: readonly string[]): Promise<numb
     getStringFlag(parsed.flags, 'token'),
   )
   const task = await runWithClaimEviction(ctx, actor, id, () => ctx.client.tasks.held(id, proof).fail(reason))
-  deleteCachedClaim(claimBoardKey(ctx.client), actor, task.id, ctx.env, task.thread)
+  const cache = getCliClaimCache(ctx, actor)
+  cache.delete(id)
+  cache.delete(task.id)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`failed #${task.id}: ${reason}`)
   return EXIT_OK
@@ -544,13 +614,16 @@ async function tasksFail(ctx: CommandEnv, args: readonly string[]): Promise<numb
 
 async function tasksBlock(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   const parsed = parseCommandArgs(args, {
+    reason: { kind: 'string' },
     kind: { kind: 'string' },
     epoch: { kind: 'string' },
     token: { kind: 'string' },
   })
   const id = parsed.positionals[0]
-  const reason = parsed.positionals.slice(1).join(' ').trim()
-  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks block <id> <reason> [--kind <k>]')
+  const flagReason = getStringFlag(parsed.flags, 'reason')
+  const positionalReason = parsed.positionals.slice(1).join(' ').trim()
+  const reason = (flagReason ?? positionalReason).trim()
+  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks block <id> <reason> [--reason <text>] [--kind <k>]')
   const kind = getStringFlag(parsed.flags, 'kind')
   const actor = await resolveClaimActor(ctx.client)
   const proof = await resolveProof(
@@ -565,7 +638,9 @@ async function tasksBlock(ctx: CommandEnv, args: readonly string[]): Promise<num
       ? ctx.client.tasks.held(id, proof).block(reason, kind !== undefined ? { kind } : undefined)
       : ctx.client.tasks.block(id, reason, kind !== undefined ? { kind } : undefined),
   )
-  deleteCachedClaim(claimBoardKey(ctx.client), actor, task.id, ctx.env, task.thread)
+  const cache = getCliClaimCache(ctx, actor)
+  cache.delete(id)
+  cache.delete(task.id)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`blocked #${task.id}: ${reason}`)
   return EXIT_OK
@@ -594,14 +669,16 @@ async function tasksReopen(ctx: CommandEnv, args: readonly string[]): Promise<nu
 async function tasksAssign(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   const parsed = parseCommandArgs(args, {
     pool: { kind: 'boolean' },
+    for: { kind: 'string' },
   })
   const id = parsed.positionals[0]
   const pool = getBoolFlag(parsed.flags, 'pool') === true
-  const actor = parsed.positionals[1]
-  if (!id || (!pool && !actor)) {
-    throw clientError('invalid_request', 'usage: swarmboard tasks assign <id> <actor> | swarmboard tasks assign <id> --pool')
+  const rawActor = getStringFlag(parsed.flags, 'for') ?? parsed.positionals[1]
+  if (!id || (!pool && !rawActor)) {
+    throw clientError('invalid_request', 'usage: swarmboard tasks assign <id> <profile-or-actor> | swarmboard tasks assign <id> --pool')
   }
-  const task = await ctx.client.tasks.assign(id, pool ? null : actor!)
+  const resolvedActor = pool ? null : ((await resolveTaskAssignee(ctx.client, rawActor)) ?? null)
+  const task = await ctx.client.tasks.assign(id, resolvedActor)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`assigned #${task.id} for=${task.task?.for ?? 'pool'}`)
   return EXIT_OK
@@ -617,6 +694,7 @@ async function tasksNeeds(ctx: CommandEnv, args: readonly string[]): Promise<num
   if (!id || (!none && deps.length === 0)) {
     throw clientError('invalid_request', 'usage: swarmboard tasks needs <id> <dep...> | swarmboard tasks needs <id> --none')
   }
+  if (!none) validateNeedsRefs(deps)
   const task = await ctx.client.tasks.needs(id, none ? [] : deps)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`updated needs #${task.id} needs=[${(task.task?.needs ?? []).join(',')}]`)
@@ -624,13 +702,19 @@ async function tasksNeeds(ctx: CommandEnv, args: readonly string[]): Promise<num
 }
 
 async function tasksCancel(ctx: CommandEnv, args: readonly string[]): Promise<number> {
-  const parsed = parseCommandArgs(args, {})
+  const parsed = parseCommandArgs(args, {
+    reason: { kind: 'string' },
+  })
   const id = parsed.positionals[0]
-  const reason = parsed.positionals.slice(1).join(' ').trim()
-  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks cancel <id> <reason>')
+  const flagReason = getStringFlag(parsed.flags, 'reason')
+  const positionalReason = parsed.positionals.slice(1).join(' ').trim()
+  const reason = (flagReason ?? positionalReason).trim()
+  if (!id || !reason) throw clientError('invalid_request', 'usage: swarmboard tasks cancel <id> <reason> | --reason <text>')
   const actor = await resolveClaimActor(ctx.client)
   const task = await ctx.client.tasks.cancel(id, reason)
-  deleteCachedClaim(claimBoardKey(ctx.client), actor, task.id, ctx.env, task.thread)
+  const cache = getCliClaimCache(ctx, actor)
+  cache.delete(id)
+  cache.delete(task.id)
   if (ctx.fmt.mode === 'json') ctx.fmt.json({ task })
   else ctx.fmt.line(`canceled #${task.id}: ${reason}`)
   return EXIT_OK

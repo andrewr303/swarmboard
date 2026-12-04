@@ -379,6 +379,8 @@ export type AskKind = 'question' | 'review' | 'approval' | 'brainstorm' | 'fyi'
 export type AskState = 'open' | 'answered' | 'withdrawn' | 'superseded'
 export type Verdict = 'approve' | 'changes' | 'comment'
 export type InboxSection = 'stopped' | 'holding' | 'waiting' | 'sent' | 'new' | 'between' | 'quiet'
+export type HomeGroupBy = 'time' | 'repo'
+export type HomeScopeFilter = 'all' | 'repos' | 'tasks' | 'swarms' | 'attention'
 
 export interface UiAuthor {
   readonly actor: string
@@ -612,14 +614,17 @@ export interface UiInboxRow {
   readonly root: string
   readonly channel: string
   readonly project: string | null
+  readonly subchannel?: string
   readonly title: string
   readonly preview: string
   readonly lastAt: string
   readonly lastBy: UiAuthor
   readonly authors: readonly UiAuthor[]
   readonly messages: number
+  readonly replies?: number
   readonly unread: number
   readonly section: InboxSection
+  readonly taskState?: TaskState
   readonly ask?: {
     readonly id: string
     readonly kind: AskKind
@@ -652,10 +657,13 @@ export interface UiInboxProject {
   readonly name: string
   readonly waiting: number
   readonly unread: number
+  readonly threads?: number
+  readonly lastAt?: string | null
 }
 
 export interface UiInboxRowsPage {
   readonly rows: readonly UiInboxRow[]
+  readonly total?: number
   readonly counts: Readonly<Record<InboxSection, number>>
   readonly projects: readonly UiInboxProject[]
 }

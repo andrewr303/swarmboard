@@ -1898,6 +1898,9 @@ export interface AgentInboxView extends AgentInboxCollabFields {
     readonly kind: ChannelKind
     readonly unread: number
     readonly lastIndex: number
+    readonly unreadFromOthers?: number
+    readonly lastBy?: string
+    readonly lastExcerpt?: string
   }[]
   readonly unreadDms: readonly {
     readonly channel: string
@@ -1909,6 +1912,14 @@ export interface AgentInboxView extends AgentInboxCollabFields {
   readonly onlinePeers: number
   /** Up to eight current peers. Older servers return only the count. */
   readonly peers?: readonly Pick<PresenceView, 'handle' | 'status'>[]
+  /** Open ready tasks whose prior claim by (or assignment to) this caller expired. */
+  readonly expiredClaims?: readonly {
+    readonly id: string
+    readonly channel: string
+    readonly text: string
+    readonly expirations: number
+    readonly reason: 'lease_expired'
+  }[]
 }
 
 export const GroupKindSchema = z.enum(['team', 'swarm', 'role', 'harness', 'system'])

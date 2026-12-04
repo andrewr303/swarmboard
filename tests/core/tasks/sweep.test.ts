@@ -53,8 +53,8 @@ describe('A7 the sweep', () => {
     const run = b.board.tasks.expireDueClaims()
     expect(run).toEqual({ expired: [Number(a.id), Number(c.id)], held: [], failed: [], nextDueMs: T0 + 600_000 })
     expect(taskEventsAfter(b, before).map((e) => [e.type, e.payload])).toEqual([
-      ['task.expired', { id: Number(a.id), thread: a.thread, epoch: 1 }],
-      ['task.expired', { id: Number(c.id), thread: c.thread, epoch: 1 }],
+      ['task.expired', { id: Number(a.id), thread: a.thread, epoch: 1, reason: 'lease_expired', previousActor: BOB }],
+      ['task.expired', { id: Number(c.id), thread: c.thread, epoch: 1, reason: 'lease_expired', previousActor: BOB }],
     ])
     expect(b.board.getMessageThread(alice, a.id).message).toMatchObject({ labels: { 'board.task': 'ready' }, task: { state: 'ready', epoch: 1, claim: null } })
     expect(loadRow(b.store.db, Number(a.id))?.expirations).toBe(1)

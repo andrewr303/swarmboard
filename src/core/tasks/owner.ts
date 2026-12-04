@@ -134,7 +134,18 @@ export function setTaskNeeds(host: TaskHost, caller: CallerContext, ref: string 
     )
     const at = about(row)
     const events: PlannedTaskEvent[] = []
-    if (over) events.push({ type: 'task.expired', taskId: row.task_id, payload: { ...at, epoch: row.epoch } })
+    if (over) {
+      events.push({
+        type: 'task.expired',
+        taskId: row.task_id,
+        payload: {
+          ...at,
+          epoch: row.epoch,
+          reason: 'lease_expired',
+          ...(row.claim_actor ? { previousActor: row.claim_actor } : {}),
+        },
+      })
+    }
     events.push({ type: 'task.needs_changed', taskId: row.task_id, payload: { ...at, needs: next.ids, by: scope.identity.author } })
     if (next.ids.length > 0 && next.completed && row.state !== 'blocked') {
       events.push({ type: 'task.ready', taskId: row.task_id, payload: at })

@@ -152,7 +152,13 @@ describe('A3 claim by ID', () => {
       ['task.claimed', 2],
     ])
     expect(landed[1]!.index).toBe(landed[0]!.index + 1)
-    expect(landed[0]!.payload).toEqual({ id: Number(id), thread: taken.task.thread, epoch: 1 })
+    expect(landed[0]!.payload).toEqual({
+      id: Number(id),
+      thread: taken.task.thread,
+      epoch: 1,
+      reason: 'lease_expired',
+      previousActor: ALICE,
+    })
     expect(loadRow(b.store.db, Number(id))).toMatchObject({ epoch: 2, expirations: 1, claim_actor: BOB })
   })
 

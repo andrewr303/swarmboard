@@ -55,14 +55,15 @@ export function normalizeTaskCacheKey(id: string | number): string {
 export function defaultClaimsDir(
   env: Env = process.env,
   platform: NodeJS.Platform = process.platform,
-  home: string = os.homedir(),
+  home?: string,
 ): string {
+  const resolvedHome = home ?? env.HOME?.trim() ?? os.homedir()
   if (platform === 'win32') {
     const appData = env.APPDATA?.trim()
-    return nodePath.win32.join(appData ? appData : nodePath.win32.join(home, 'AppData', 'Roaming'), 'swarmboard', 'claims')
+    return nodePath.win32.join(appData ? appData : nodePath.win32.join(resolvedHome, 'AppData', 'Roaming'), 'swarmboard', 'claims')
   }
   const xdg = env.XDG_CONFIG_HOME?.trim()
-  const base = xdg && nodePath.posix.isAbsolute(xdg) ? xdg : nodePath.posix.join(home, '.config')
+  const base = xdg && nodePath.posix.isAbsolute(xdg) ? xdg : nodePath.posix.join(resolvedHome, '.config')
   return nodePath.posix.join(base, 'swarmboard', 'claims')
 }
 
@@ -261,28 +262,39 @@ export class ClaimCache {
     }
     try {
       const parsed: unknown = JSON.parse(raw)
-      if (
-        !isPlainRecord(parsed) ||
-        parsed['version'] !== 1 ||
-        parsed['boardKey'] !== this.boardKey ||
-        parsed['actorKey'] !== this.actorKey ||
-        !isPlainRecord(parsed['claims'])
-      ) {
-        return {}
-      }
+      if (!isPlainRecord(parsed)) return {}
       const out: Record<string, CachedClaimProof> = {}
       const nowMs = Date.now()
-      for (const [k, v] of Object.entries(parsed['claims'])) {
-        if (isValidProof(v) && !isStaleProof(v, nowMs)) {
-          out[k] = {
-            epoch: v.epoch,
-            token: v.token,
-            ...(v.until !== undefined ? { until: v.until } : {}),
-            ...(v.thread !== undefined ? { thread: v.thread } : {}),
-            savedAt: typeof v.savedAt === 'string' ? v.savedAt : new Date().toISOString(),
+      const collect = (entries: Record<string, unknown>, checkActor: boolean): void => {
+        for (const [k, v] of Object.entries(entries)) {
+          if (k === 'version' || k === 'boardKey' || k === 'actorKey' || k === 'claims') continue
+          if (!isValidProof(v)) continue
+          if (checkActor) {
+            const entryActor = (v as { readonly actor?: unknown }).actor
+            if (typeof entryActor === 'string' && entryActor !== this.actorKey) continue
+          }
+          if (!isStaleProof(v, nowMs)) {
+            out[k] = {
+              epoch: v.epoch,
+              token: v.token,
+              ...(v.until !== undefined ? { until: v.until } : {}),
+              ...(v.thread !== undefined ? { thread: v.thread } : {}),
+              savedAt: typeof v.savedAt === 'string' ? v.savedAt : new Date().toISOString(),
+            }
           }
         }
       }
+      if (parsed['version'] === 1 && isPlainRecord(parsed['claims'])) {
+        if (parsed['boardKey'] !== this.boardKey || parsed['actorKey'] !== this.actorKey) {
+          return {}
+        }
+        collect(parsed['claims'], false)
+        // Also merge any legacy CLI flat entries written alongside a v1 wrapper so neither wipes the other.
+        collect(parsed, true)
+        return out
+      }
+      // Legacy CLI flat map (`{ "<taskId>": { epoch, token, until, actor, ... } }`).
+      collect(parsed, true)
       return out
     } catch {
       return {}

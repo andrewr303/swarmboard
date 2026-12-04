@@ -4,6 +4,8 @@ import type {
   ChannelKind,
   DrawerTab,
   GroupKind,
+  HomeGroupBy,
+  HomeScopeFilter,
   InboxSection,
   ModalState,
   PinScope,
@@ -122,12 +124,19 @@ export interface UiActions {
   // Search
   runSearch(query: string, opts?: { readonly channel?: string; readonly scope?: string }): Promise<import('./types.ts').UiSearchHit[]>
 
-  // Inbox
-  /** Opens a thread from the inbox list: the list stays, the pane shows the thread. */
+  // Home / Inbox & Sidebar controls
+  /** Opens a thread from the Home list: the list stays, the pane shows the thread. */
   openInboxThread(channel: string, root: string): void
   /** null shows every project. */
   setProjectFilter(slug: string | null): void
   toggleInboxSection(section: InboxSection): void
+  setHomeGroupBy(mode: HomeGroupBy): void
+  setHomeScope(scope: HomeScopeFilter): void
+  setHomeSearch(query: string): void
+  toggleRepoGroup(key: string): void
+  setSidebarRepoFilter(query: string): void
+  toggleSidebarReposExpanded(): void
+  toggleSidebarAgentDms(): void
 
   // Drafts and responses. A draft is the viewer's unsent response to one message (`target.re`).
   // Every setter updates state at once and saves to the server after a short debounce.

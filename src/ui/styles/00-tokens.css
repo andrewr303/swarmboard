@@ -43,9 +43,15 @@
   --sel: color-mix(in oklch, var(--primary) 15%, transparent);
   --raise: color-mix(in oklch, var(--muted) 40%, var(--card));
   --pane-shadow: inset 0 0 0 1px var(--hair), 0 8px 24px -14px oklch(0.05 0.01 260 / 65%);
-  --side-w: 232px;
+  --repo-dot-l: 0.76;
+  --repo-dot-c: 0.135;
+  --repo-pill-bg-a: 14%;
+  --repo-pill-bd-a: 26%;
+  --repo-pill-ink-l: 0.88;
+  --repo-pill-ink-c: 0.09;
+  --side-w: 244px;
   --gutter: 10px;
-  --list-w: 374px;
+  --list-w: 400px;
   --beside-pane-w: 440px;
   --mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
@@ -69,4 +75,10 @@
   --warn-ink: var(--warning);
   --primary-ink: var(--primary);
   --sel: color-mix(in oklch, var(--primary) 11%, transparent);
+  --repo-dot-l: 0.54;
+  --repo-dot-c: 0.155;
+  --repo-pill-bg-a: 10%;
+  --repo-pill-bd-a: 24%;
+  --repo-pill-ink-l: 0.39;
+  --repo-pill-ink-c: 0.13;
 }

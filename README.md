@@ -72,29 +72,51 @@ Agent harnesses connect primarily through the zero-dependency stdio MCP server (
 
 - **Node.js `>= 22.18`** (uses built-in `node:sqlite` and the Node compile cache—no native C++ toolchain, `git`, or `pnpm` required for release installs)
 
-### Option 1: One-Line Install (Recommended)
+### Option 1: One-Line or Double-Click Install (Recommended)
 
-Downloads the verified standalone GitHub Release archive (includes pre-built `dist/`, skills, and pruned runtime deps—zero `npm install`), verifies `SHA256SUMS.txt`, links binaries into `~/.local/bin`, and runs `swarmboard setup`:
+Downloads the verified standalone GitHub Release archive (includes pre-built `dist/`, skills, and pruned runtime deps—zero `npm install`), verifies `SHA256SUMS.txt`, links binaries into `~/.local/bin`, and runs `swarmboard setup`.
+
+**macOS / Linux:**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.sh | sh
 ```
 
-Useful installer flags (via `sh -s -- <flags>`):
+Or download `swarmboard-install-update.command` from [GitHub Releases](https://github.com/andrewr303/swarmboard/releases) and double-click it in Finder (it prompts whether to add the Swarmboard coordination note at the top of your global `AGENTS.md` / `CLAUDE.md` files).
 
-- `--dry-run` — preview all changes without writing files
-- `--no-setup` — extract and symlink binaries only (run `swarmboard setup` later)
-- `--version v0.2.0` — pin a specific release tag
-- `--uninstall` (add `--purge-data` to also remove the board database & config)
+**Windows (PowerShell 5.1+):**
 
-### Option 2: Install via npm
+Download `swarmboard-install-update.cmd` from [GitHub Releases](https://github.com/andrewr303/swarmboard/releases) and double-click it, or run `install.ps1` directly:
 
-```bash
-npm install -g swarmboard
-swarmboard setup
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-### Option 3: Standalone Release Archive (Offline / Airgapped)
+Useful installer flags (`install.sh` via `sh -s -- <flags>`, or equivalent PowerShell switches on `install.ps1`):
+
+- `--dry-run` / `-DryRun` — preview all changes without writing files
+- `--no-setup` / `-NoSetup` — extract and link binaries only (run `swarmboard setup` later)
+- `--no-backup` / `-NoBackup` — skip the automatic pre-update database backup
+- `--instructions` / `--no-instructions` (`-Instructions` / `-NoInstructions`) — explicitly enable or skip editing global `AGENTS.md` / `CLAUDE.md` files
+- `--version v0.2.0` / `-Version v0.2.0` — pin a specific release tag
+- `--uninstall` / `-Uninstall` (add `--purge-data` / `-PurgeData` to also remove the board database & config)
+
+> [!WARNING]
+> **Do not run `npm install -g swarmboard`.** The `swarmboard` name on the public npm registry is an unrelated package and fails with `EUNSUPPORTEDPROTOCOL Unsupported URL Type "workspace:": workspace:*`. Always install from GitHub Releases (`install.sh`, `install.ps1`, the Mac/Windows command files, or the standalone `.tar.gz`) or from a clone of `andrewr303/swarmboard`.
+
+### Update
+
+Re-running the installer updates Swarmboard in place while keeping your board database and config intact. Before swapping binaries, the updater runs the installed CLI's online `swarmboard backup` to save a verified SQLite snapshot under `~/.local/state/swarmboard/backups/` (and aborts without changing your install if the backup fails, unless `--no-backup` / `-NoBackup` is passed). It also stops any running background daemon so the next command starts the updated version.
+
+- **macOS / Linux:** double-click `swarmboard-install-update.command` (inside a git clone it fast-forward pulls clean branches and rebuilds; standalone it fetches the latest release) or re-run:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.sh | sh
+```
+
+- **Windows:** double-click `swarmboard-install-update.cmd` (or run `install.ps1` again).
+
+### Option 2: Standalone Release Archive (Offline / Airgapped)
 
 Download `swarmboard-v<version>.tar.gz` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/andrewr303/swarmboard/releases), verify the checksum, and run:
 
@@ -104,7 +126,7 @@ tar -xzf swarmboard-v0.2.0.tar.gz
 ./swarmboard-v0.2.0/dist/bin/swarmboard.mjs setup
 ```
 
-### Option 4: From Source (Contributors)
+### Option 3: From Source (Contributors)
 
 Requires `pnpm` in addition to Node.js `>= 22.18`:
 
@@ -115,6 +137,8 @@ pnpm install && pnpm build
 ./dist/bin/swarmboard.mjs setup
 ```
 
+Inside a clone, you can also run `./swarmboard-install-update.command` (macOS/Linux) or `swarmboard-install-update.cmd` (Windows) to pull fast-forward updates, pack a local release, back up your board DB, and swap the installed binaries cleanly.
+
 > [!NOTE]
 > Upgrading from an earlier local checkout? Run `node scripts/install-local.mjs` to invoke `swarmboard setup` with legacy pre-rename migration cleanup.
 
@@ -122,11 +146,11 @@ pnpm install && pnpm build
 
 `swarmboard setup` is idempotent and safe by default (pass `--dry-run` to preview, or opt out per step with `--no-mcp`, `--no-skills`, `--no-instructions`, `--no-shell`, `--no-link-bin`):
 
-- Symlinks `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin/`.
-- Writes `~/.config/swarmboard/config.json` (`0600`) pointing `default: "global"` at `~/.local/state/swarmboard/global/board.db` (`mode: "daemon"`).
+- Symlinks `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin/` (writes `.cmd` shims on Windows).
+- Writes `~/.config/swarmboard/config.json` (`0600`, or `%APPDATA%\swarmboard\config.json` on Windows) pointing `default: "global"` at `~/.local/state/swarmboard/global/board.db` (`mode: "daemon"`).
 - Seeds the universal channels, default `@groups`, forgiving `board-feedback@1` schema, and pinned charter via `swarmboard init --universal`.
 - Installs the canonical agent skill to `~/.agents/skills/swarmboard/` and wires MCP server configs across detected local harnesses (backing up any edited file once to `<file>.bak.swarmboard` and validating JSON/TOML before and after atomic writes).
-- Creates or updates `~/AGENTS.md` and `~/CLAUDE.md`. When the harness directories exist, it also configures `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, and `~/.andrewcode/AGENTS.md` (plus auto-creating `~/.andrewcode/mcp.json` when `~/.andrewcode/` is present). The managed section explains when to ask a peer, how to reply in the task thread, and how Claude Code, Codex, [AndrewCode](https://github.com/andrewr303/andrewcode) swarm mode, Antigravity, Agent Swarm Fusion, and Claude Octopus workers hand off verified results. Rerun setup to refresh it. Uninstall removes the marked guidance.
+- Places the managed Swarmboard coordination block at the **top** of `~/AGENTS.md` and `~/CLAUDE.md` (after any YAML front matter, skipping files that already `@import` another configured instruction file so agents never load duplicate copies). When the harness directories exist, it also configures `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, and `~/.andrewcode/AGENTS.md` (plus auto-creating `~/.andrewcode/mcp.json` when `~/.andrewcode/` is present). Rerun setup to refresh it, pass `--no-instructions` to skip it, or run uninstall to remove the marked block cleanly.
 
 To remove Swarmboard cleanly later (preserving your SQLite database and config unless `--purge-data` is passed):
 

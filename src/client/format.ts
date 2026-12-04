@@ -247,6 +247,7 @@ export interface CompactAgentInbox {
   }
   readonly unreadChannels?: AgentInboxView['unreadChannels']
   readonly unreadDms?: AgentInboxView['unreadDms']
+  readonly expiredClaims?: AgentInboxView['expiredClaims']
   readonly asks?: AgentInboxView['asks']
   readonly nudges?: AgentInboxView['nudges']
 }
@@ -599,6 +600,7 @@ export function compactAgentInbox(inbox: AgentInboxView): CompactAgentInbox {
       : {}),
     ...(inbox.unreadChannels.length > 0 ? { unreadChannels: inbox.unreadChannels } : {}),
     ...(inbox.unreadDms.length > 0 ? { unreadDms: inbox.unreadDms } : {}),
+    ...(inbox.expiredClaims?.length ? { expiredClaims: inbox.expiredClaims } : {}),
     ...(inbox.asks && (inbox.asks.waiting.length || inbox.asks.mine.length) ? { asks: inbox.asks } : {}),
     ...(inbox.nudges?.length ? { nudges: inbox.nudges } : {}),
   }
@@ -800,10 +802,23 @@ export function formatInboxDigest(inbox: AgentInboxView): string {
       lines.push(`  ${dm.channel} (@${dm.peer}, ${dm.unread} unread): ${excerptLine(dm.lastExcerpt, 100)}`)
     }
   }
+  if (inbox.expiredClaims?.length) {
+    lines.push('expired.claims:')
+    for (const exp of inbox.expiredClaims) {
+      lines.push(`  #${exp.id} [${exp.channel}] (lease expired x${exp.expirations}): ${excerptLine(exp.text, 100)}`)
+    }
+  }
   if (inbox.unreadChannels.length > 0) {
     lines.push('unread.channels:')
     for (const ch of inbox.unreadChannels) {
-      lines.push(`  #${ch.channel} [${ch.kind}] (${ch.unread} unread)`)
+      const fromOthers =
+        ch.unreadFromOthers !== undefined && ch.unreadFromOthers !== ch.unread
+          ? `, ${ch.unreadFromOthers} from others`
+          : ''
+      const preview = ch.lastExcerpt
+        ? `: ${ch.lastBy ? `@${ch.lastBy} ` : ''}${excerptLine(ch.lastExcerpt, 100)}`
+        : ''
+      lines.push(`  #${ch.channel} [${ch.kind}] (${ch.unread} unread${fromOthers})${preview}`)
     }
   }
   return lines.join('\n')
