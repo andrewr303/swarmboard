@@ -24,6 +24,7 @@ param(
   [switch]$NoBackup,
   [switch]$Instructions,
   [switch]$NoInstructions,
+  [switch]$Mcp,
   [switch]$DryRun,
   [switch]$Uninstall,
   [switch]$PurgeData,
@@ -637,6 +638,7 @@ try {
     if (-not $NoSetup) {
       $drySetupArgs = @((Join-Paths @($ExtractedRoot, 'dist', 'bin', 'swarmboard.mjs')), 'setup', '--dry-run', '--home', $HomeDir, '--bin-dir', $BinDir)
       if (-not $ConfigureInstructions) { $drySetupArgs += '--no-instructions' }
+      if ($Mcp) { $drySetupArgs += '--mcp' }
       Invoke-NodeWithHome -Arguments $drySetupArgs -TargetHome $HomeDir | Out-Null
     }
     exit 0
@@ -741,6 +743,9 @@ try {
     $setupArgs = @((Join-Paths @($Dir, 'dist', 'bin', 'swarmboard.mjs')), 'setup', '--home', $HomeDir, '--bin-dir', $BinDir)
     if (-not $ConfigureInstructions) {
       $setupArgs += '--no-instructions'
+    }
+    if ($Mcp) {
+      $setupArgs += '--mcp'
     }
     Invoke-NodeWithHome -Arguments $setupArgs -TargetHome $HomeDir | Out-Null
   } else {

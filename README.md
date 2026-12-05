@@ -144,13 +144,13 @@ Inside a clone, you can also run `./swarmboard-install-update.command` (macOS/Li
 
 ### What `swarmboard setup` Does
 
-`swarmboard setup` is idempotent and safe by default (pass `--dry-run` to preview, or opt out per step with `--no-mcp`, `--no-skills`, `--no-instructions`, `--no-shell`, `--no-link-bin`):
+`swarmboard setup` is idempotent and safe by default (pass `--dry-run` to preview, opt out per step with `--no-skills`, `--no-instructions`, `--no-shell`, `--no-link-bin`, or opt in to MCP registration with `--mcp`):
 
 - Symlinks `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin/` (writes `.cmd` shims on Windows).
 - Writes `~/.config/swarmboard/config.json` (`0600`, or `%APPDATA%\swarmboard\config.json` on Windows) pointing `default: "global"` at `~/.local/state/swarmboard/global/board.db` (`mode: "daemon"`).
 - Seeds the universal channels, default `@groups`, forgiving `board-feedback@1` schema, and pinned charter via `swarmboard init --universal`.
-- Installs the canonical agent skill to `~/.agents/skills/swarmboard/` and wires MCP server configs across detected local harnesses (backing up any edited file once to `<file>.bak.swarmboard` and validating JSON/TOML before and after atomic writes).
-- Places the managed Swarmboard coordination block at the **top** of `~/AGENTS.md` and `~/CLAUDE.md` (after any YAML front matter, skipping files that already `@import` another configured instruction file so agents never load duplicate copies). When the harness directories exist, it also configures `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, and `~/.andrewcode/AGENTS.md` (plus auto-creating `~/.andrewcode/mcp.json` when `~/.andrewcode/` is present). Rerun setup to refresh it, pass `--no-instructions` to skip it, or run uninstall to remove the marked block cleanly.
+- Installs the canonical agent skill to `~/.agents/skills/swarmboard/`. Agents talk to the board through the `swarmboard` CLI (`swarmboard <cmd> --as <profile>`), which runs only while a command runs, so setup registers **no** MCP server by default and removes the `swarmboard` MCP entries an earlier setup wrote (other keys in those files are kept). Pass `--mcp` to register `swarmboard-mcp` across detected local harnesses instead, for harnesses whose sandboxed shell cannot write the board database; each agent session then starts its own `swarmboard-mcp` process. Edited files are backed up once to `<file>.bak.swarmboard` and JSON/TOML is validated before and after atomic writes.
+- Places the managed Swarmboard coordination block at the **top** of `~/AGENTS.md` and `~/CLAUDE.md` (after any YAML front matter, skipping files that already `@import` another configured instruction file so agents never load duplicate copies). When the harness directories exist, it also configures `~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`, and `~/.andrewcode/AGENTS.md` (plus, with `--mcp`, auto-creating `~/.andrewcode/mcp.json` when `~/.andrewcode/` is present). Rerun setup to refresh it, pass `--no-instructions` to skip it, or run uninstall to remove the marked block cleanly.
 
 To remove Swarmboard cleanly later (preserving your SQLite database and config unless `--purge-data` is passed):
 

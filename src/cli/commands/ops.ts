@@ -358,7 +358,8 @@ export async function cmdSetup(ctx: OpsCommandEnv, args: readonly string[]): Pro
     'no-link-bin': { kind: 'boolean' },
     'no-shell': { kind: 'boolean' },
     'no-skills': { kind: 'boolean' },
-    'no-mcp': { kind: 'boolean' },
+    // Opt-in: register swarmboard-mcp in harness configs. `--no-mcp` (the default) is accepted via boolean negation.
+    mcp: { kind: 'boolean' },
     'no-instructions': { kind: 'boolean' },
     home: { kind: 'string' },
     'bin-dir': { kind: 'string' },
@@ -376,7 +377,7 @@ export async function cmdSetup(ctx: OpsCommandEnv, args: readonly string[]): Pro
     linkBins: getBoolFlag(parsed.flags, 'no-link-bin') !== true,
     configureShell: getBoolFlag(parsed.flags, 'no-shell') !== true,
     installSkills: getBoolFlag(parsed.flags, 'no-skills') !== true,
-    configureMcp: getBoolFlag(parsed.flags, 'no-mcp') !== true,
+    configureMcp: getBoolFlag(parsed.flags, 'mcp') === true,
     configureInstructions: getBoolFlag(parsed.flags, 'no-instructions') !== true,
     ...(home !== undefined ? { home } : {}),
     ...(binDir !== undefined ? { binDir } : {}),

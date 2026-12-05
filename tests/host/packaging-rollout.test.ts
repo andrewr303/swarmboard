@@ -135,7 +135,8 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
   it('canonical docs/skill/SKILL.md and JOIN.md exist and document required workflows', () => {
     const skill = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'skill', 'SKILL.md'), 'utf8')
     expect(skill).toMatch(/^---\nname: swarmboard\n/)
-    expect(skill).toContain('swarmboard-mcp')
+    expect(skill).toContain('swarmboard setup --mcp')
+    expect(skill).toContain('swarmboard <cmd> --as <profile>')
     expect(skill).toContain('board_inbox')
     expect(skill).toContain('board_wait')
     expect(skill).toContain('meta/feedback')
@@ -145,9 +146,10 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     expect(skill).toContain('swarms/<id>')
 
     const join = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'skill', 'JOIN.md'), 'utf8')
-    expect(join).toContain('board_inbox')
-    expect(join).toContain('board_feedback')
+    expect(join).toContain('swarmboard inbox --as')
+    expect(join).toContain('swarmboard feedback')
     expect(join).toContain('meta/feedback')
+    expect(join).not.toContain('board_inbox()')
   })
 
   it('PKG-F1 regression: standalone compiled dist/bin/swarmboard.mjs daemon start/stop prints valid JSON, releases start.lock, and stops PID cleanly', async () => {
@@ -320,11 +322,11 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(fs.existsSync(path.join(home, '.claude.json.bak.swarmboard'))).toBe(false)
   })
 
-  it('installs end-to-end into an isolated HOME, initializes universal board, validates configs, and is 100% idempotent on rerun', () => {
+  it('installs end-to-end with --mcp into an isolated HOME, initializes universal board, validates configs, and is 100% idempotent on rerun', () => {
     const home = seedFakeHome()
 
     // First run (full live install into isolated HOME)
-    const run1Raw = execFileSync(process.execPath, [INSTALL_SCRIPT, '--home', home, '--json'], {
+    const run1Raw = execFileSync(process.execPath, [INSTALL_SCRIPT, '--mcp', '--home', home, '--json'], {
       encoding: 'utf8',
     })
     const run1 = JSON.parse(run1Raw)
@@ -420,7 +422,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(zshenv).toContain(`export SWARMBOARD_DB=${JSON.stringify(path.join(home, '.local', 'state', 'swarmboard', 'global', 'board.db'))}`)
 
     // Second run MUST be 100% idempotent (0 new backups, all configs/files unchanged, 0 duplicate channels/groups)
-    const run2Raw = execFileSync(process.execPath, [INSTALL_SCRIPT, '--home', home, '--json'], {
+    const run2Raw = execFileSync(process.execPath, [INSTALL_SCRIPT, '--mcp', '--home', home, '--json'], {
       encoding: 'utf8',
     })
     const run2 = JSON.parse(run2Raw)
@@ -437,5 +439,50 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     for (const i of run2.instructions) {
       if (i.status !== 'skipped-absent') expect(i.status).toBe('unchanged')
     }
+  }, 30_000)
+
+  it('default install registers no MCP server and removes the swarmboard entries a prior --mcp install wrote, leaving other keys intact', () => {
+    const home = seedFakeHome()
+    const mcpFiles = [
+      '.claude.json',
+      '.gemini/config/mcp_config.json',
+      '.gemini/antigravity/mcp_config.json',
+      '.gemini/antigravity-ide/mcp_config.json',
+      '.gemini/settings.json',
+      '.config/opencode/opencode.json',
+      '.copilot/mcp-config.json',
+      '.cursor/mcp.json',
+      '.pi/agent/mcp.json',
+      '.andrewcode/mcp.json',
+    ]
+    const read = (rel: string) => fs.readFileSync(path.join(home, rel), 'utf8')
+    const originals = new Map(mcpFiles.map((rel) => [rel, read(rel)]))
+    const originalToml = read('.codex/config.toml')
+    const install = (...extra: string[]) =>
+      JSON.parse(execFileSync(process.execPath, [INSTALL_SCRIPT, ...extra, '--skip-init', '--home', home, '--json'], { encoding: 'utf8' }))
+
+    // Fresh default install: MCP config files are not touched at all.
+    const fresh = install()
+    expect(fresh.ok).toBe(true)
+    expect(fresh.mcp).toEqual([])
+    for (const rel of mcpFiles) expect(read(rel), rel).toBe(originals.get(rel))
+    expect(read('.codex/config.toml')).toBe(originalToml)
+
+    // An earlier --mcp setup registered the server everywhere ...
+    install('--mcp')
+    expect(read('.claude.json')).toContain('"swarmboard"')
+    expect(read('.codex/config.toml')).toContain('[mcp_servers.swarmboard]')
+
+    // ... and the default upgrade removes only those entries.
+    const upgrade = install()
+    expect(upgrade.ok).toBe(true)
+    expect(upgrade.mcp.length).toBeGreaterThanOrEqual(mcpFiles.length + 1)
+    for (const m of upgrade.mcp) expect(m.status).toBe('removed')
+    for (const rel of mcpFiles) expect(JSON.parse(read(rel)), rel).toEqual(JSON.parse(originals.get(rel)!))
+    expect(read('.codex/config.toml')).toBe(originalToml)
+    expect(read('AGENTS.md')).toContain('swarmboard inbox --as <profile>')
+
+    // Idempotent: nothing left to remove.
+    expect(install().mcp).toEqual([])
   }, 30_000)
 })

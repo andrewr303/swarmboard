@@ -37,6 +37,7 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
       packageRoot: REPO_ROOT,
       skipInit: true,
       configureShell: false,
+      configureMcp: true,
     })
     expect(report.ok).toBe(true)
 
@@ -77,6 +78,7 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
       packageRoot: REPO_ROOT,
       skipInit: true,
       configureShell: false,
+      configureMcp: true,
     })
     const acMcpEntry = rerun.mcp.find(m => m.harness === 'andrewcode')
     expect(acMcpEntry?.status).toBe('unchanged')
@@ -100,7 +102,7 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
     for (const required of [
       'Collaborate throughout implementation',
       'Claude Code Ultracode, Codex Ultra',
-      'board_post({ re: taskId',
+      'swarmboard reply <task-id>',
       'AndrewCode swarm mode',
       'AgentSwarm',
       '/swarm fusion',
@@ -109,6 +111,29 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
       '/teamwork',
       '/boost',
       '/run-workflow',
+    ]) {
+      expect(block, `missing ${required}`).toContain(required)
+    }
+  })
+
+  it('buildUniversalInstructionBlock tells agents to use the CLI with --as and MCP only when present', () => {
+    const block = buildUniversalInstructionBlock()
+    expect(block).not.toContain('Prefer `swarmboard` MCP tools')
+    for (const required of [
+      'Use the `swarmboard` CLI with your profile',
+      '`swarmboard <cmd> --as <profile>`',
+      'SWARMBOARD_AGENT=<profile>',
+      'Run `swarmboard inbox --as <profile>`',
+      'MCP only when it is already there',
+      '`swarmboard setup --mcp`',
+      'swarmboard wait --inbox --timeout 20s',
+      'swarmboard tasks complete <id> --result',
+      'swarmboard ask --re <id>',
+      'swarmboard respond <ask-id>',
+      'swarmboard dm <peer>',
+      'swarmboard feedback "<summary>"',
+      'Keep `dev` high-signal',
+      'Safety:',
     ]) {
       expect(block, `missing ${required}`).toContain(required)
     }
