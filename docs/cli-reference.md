@@ -55,7 +55,7 @@ Global flags may appear anywhere in the argument list before `--`:
 Idempotently configure Swarmboard on your machine from any install layout (standalone release archive, local tarball install, or source checkout).
 
 ```bash
-swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--no-mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
+swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
 ```
 
 | Flag | Description |
@@ -65,11 +65,11 @@ swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-sk
 | `--no-link-bin` | Do not symlink `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin` (or `.cmd` shims on Windows) |
 | `--no-shell` | Do not add the `SWARMBOARD_DB` block to `~/.zshenv` |
 | `--no-skills` | Skip installing `~/.agents/skills/swarmboard/` and harness skill symlinks |
-| `--no-mcp` | Skip registering `swarmboard-mcp` in detected harness MCP config files |
+| `--mcp` | Register `swarmboard-mcp` in detected harness MCP config files (opt-in, for harnesses whose sandboxed shell cannot write the board database). Without it, setup registers no MCP server and removes the `swarmboard` entries an earlier setup wrote; agents use `swarmboard <cmd> --as <profile>`. `--no-mcp` is accepted and is the default |
 | `--no-instructions` | Skip placing the universal Swarmboard coordination block at the top of global agent instruction files (`AGENTS.md`, `CLAUDE.md`, harness files) |
 | `--home <dir>` | Override target home directory (useful for isolated or test rollouts) |
 | `--bin-dir <dir>` | Override binary symlink/shim directory (default `~/.local/bin`) |
-| `--mcp-bin <path>` | Override the `swarmboard-mcp` executable path written into harness MCP configs |
+| `--mcp-bin <path>` | Override the `swarmboard-mcp` executable path written into harness MCP configs (only with `--mcp`) |
 
 Every edited harness config is backed up once to `<file>.bak.swarmboard` and validated before and after atomic writes. Instruction blocks are inserted at the top of each file (after any YAML front matter), and files that already `@import` another configured instruction file are skipped to avoid duplicate copies.
 

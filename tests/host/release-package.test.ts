@@ -80,10 +80,10 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     expect(dryJson.bins).toHaveLength(3)
     expect(fs.existsSync(path.join(home, '.config', 'swarmboard', 'config.json'))).toBe(false)
 
-    // 2. Full setup with --no-instructions opt-out
+    // 2. Full setup with --no-instructions opt-out and the --mcp opt-in
     const setupRes = spawnSync(
       process.execPath,
-      [DIST_BIN, 'setup', '--home', home, '--no-instructions', '--json'],
+      [DIST_BIN, 'setup', '--home', home, '--no-instructions', '--mcp', '--json'],
       { env, encoding: 'utf8' },
     )
     expect(setupRes.status, `setup stderr: ${setupRes.stderr}`).toBe(0)
@@ -99,6 +99,8 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     expect(setupJson.instructions).toEqual([])
     expect(fs.readFileSync(path.join(home, 'AGENTS.md'), 'utf8')).not.toContain('swarmboard:universal:start')
     expect(fs.existsSync(path.join(home, 'CLAUDE.md'))).toBe(false)
+    expect(fs.readFileSync(path.join(home, '.codex/config.toml'), 'utf8')).toContain('[mcp_servers.swarmboard]')
+    expect(JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')).mcpServers.swarmboard).toBeDefined()
 
     // 3. Re-run with full defaults -> adds instructions while keeping everything else idempotent
     const setup2Res = spawnSync(process.execPath, [DIST_BIN, 'setup', '--home', home, '--json'], {
@@ -110,8 +112,13 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
       ok: boolean
       globalBoard: { channelsCreated: number; groupsCreated: number }
       config: { status: string }
+      mcp: Array<{ harness: string; status: string }>
     }
     expect(setup2Json.ok).toBe(true)
+    // Default setup removes the MCP entries the --mcp run wrote and keeps the user's own servers
+    expect(setup2Json.mcp.map((m) => `${m.harness}:${m.status}`).sort()).toEqual(['agy-cli:removed', 'claude-code:removed', 'codex:removed'])
+    expect(JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')).mcpServers).toEqual({ keep: { command: 'echo' } })
+    expect(fs.readFileSync(path.join(home, '.codex/config.toml'), 'utf8')).toBe('model = "gpt-5"\n\n[mcp_servers.keep]\ncommand = "echo"\n')
     expect(setup2Json.config.status).toBe('unchanged')
     expect(setup2Json.globalBoard.channelsCreated).toBe(0)
     expect(setup2Json.globalBoard.groupsCreated).toBe(0)
@@ -119,7 +126,7 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
       const instructions = fs.readFileSync(path.join(home, rel), 'utf8')
       expect(instructions.match(/<!-- swarmboard:universal:start -->/g), rel).toHaveLength(1)
       expect(instructions, rel).toContain('Claude Code Ultracode, Codex Ultra')
-      expect(instructions, rel).toContain('board_post({ re: taskId')
+      expect(instructions, rel).toContain('swarmboard reply <task-id>')
       expect(instructions, rel).not.toContain('Old guidance')
     }
     expect(fs.lstatSync(path.join(home, '.claude/CLAUDE.md')).isSymbolicLink()).toBe(true)
@@ -236,7 +243,7 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
 
     const instRes = spawnSync(
       'sh',
-      [INSTALL_SH, '--tarball', standalone.path, '--home', home, '--dir', appDir, '--bin-dir', binDir],
+      [INSTALL_SH, '--tarball', standalone.path, '--home', home, '--dir', appDir, '--bin-dir', binDir, '--mcp'],
       { cwd: os.tmpdir(), env, encoding: 'utf8', timeout: 30_000 },
     )
     expect(instRes.status, `install.sh stderr: ${instRes.stderr}\nstdout: ${instRes.stdout}`).toBe(0)

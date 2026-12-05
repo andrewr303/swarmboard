@@ -18,6 +18,7 @@
 #   --instructions              Add Swarmboard guidance at top of global AGENTS.md/CLAUDE.md (default)
 #   --no-instructions           Skip editing global agent instruction files during setup
 #   --no-setup                  Extract and link binaries only; skip `swarmboard setup`
+#   --mcp                       Also register swarmboard-mcp in harness MCP configs (sandboxed shells)
 #   --dry-run                   Preview actions without modifying files
 #   --uninstall                 Uninstall Swarmboard (preserves DB unless --purge-data)
 #   --purge-data                With --uninstall, also delete ~/.local/state/swarmboard & config
@@ -34,6 +35,7 @@ TARBALL_PATH=""
 RUN_SETUP=1
 DO_BACKUP=1
 CONFIGURE_INSTRUCTIONS=1
+CONFIGURE_MCP=0
 DRY_RUN=0
 DO_UNINSTALL=0
 PURGE_DATA=0
@@ -56,6 +58,7 @@ Options:
   --instructions              Add Swarmboard guidance at top of global AGENTS.md/CLAUDE.md (default)
   --no-instructions           Skip editing global agent instruction files during setup
   --no-setup                  Skip `swarmboard setup` (only install binaries)
+  --mcp                       Also register swarmboard-mcp in harness MCP configs (sandboxed shells)
   --dry-run                   Preview without writing changes
   --uninstall                 Uninstall Swarmboard (preserves DB by default)
   --purge-data                With --uninstall, also remove board database and config
@@ -135,6 +138,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --no-setup)
       RUN_SETUP=0
+      shift
+      ;;
+    --mcp)
+      CONFIGURE_MCP=1
       shift
       ;;
     --dry-run)
@@ -416,6 +423,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ "$RUN_SETUP" -eq 1 ]; then
     set -- setup --dry-run --home "$HOME_DIR" --bin-dir "$BIN_DIR"
     [ "$CONFIGURE_INSTRUCTIONS" -eq 0 ] && set -- "$@" --no-instructions
+    [ "$CONFIGURE_MCP" -eq 1 ] && set -- "$@" --mcp
     HOME="$HOME_DIR" node "${EXTRACTED_ROOT}/dist/bin/swarmboard.mjs" "$@"
   fi
   exit 0
@@ -502,6 +510,7 @@ fi
 if [ "$RUN_SETUP" -eq 1 ]; then
   set -- setup --home "$HOME_DIR" --bin-dir "$BIN_DIR"
   [ "$CONFIGURE_INSTRUCTIONS" -eq 0 ] && set -- "$@" --no-instructions
+  [ "$CONFIGURE_MCP" -eq 1 ] && set -- "$@" --mcp
   HOME="$HOME_DIR" node "${INSTALL_DIR}/dist/bin/swarmboard.mjs" "$@"
 else
   log "Skipped setup (--no-setup). Run \`${BIN_DIR}/swarmboard setup\` later to configure harnesses and the global board."

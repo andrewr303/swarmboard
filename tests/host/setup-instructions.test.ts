@@ -227,7 +227,7 @@ describe('win32 platform seam', () => {
     fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "x"\n')
     const mcpMjs = path.join(REPO_ROOT, 'dist', 'bin', 'swarmboard-mcp.mjs')
 
-    const r = runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, platform: 'win32' })
+    const r = runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32' })
     expect(r.bins.map((b) => b.status)).toEqual(['linked', 'linked', 'linked'])
     for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
       const shim = path.join(binDir, `${name}.cmd`)
@@ -253,7 +253,7 @@ describe('win32 platform seam', () => {
     expect(toml).toContain(`command = ${JSON.stringify(process.execPath)}`)
     expect(toml).toContain(`args = ${JSON.stringify([mcpMjs])}`)
 
-    expect(runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, platform: 'win32' }).bins.map((b) => b.status)).toEqual(['unchanged', 'unchanged', 'unchanged'])
+    expect(runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32' }).bins.map((b) => b.status)).toEqual(['unchanged', 'unchanged', 'unchanged'])
 
     const u = runUninstall({ home, binDir, packageRoot: REPO_ROOT, platform: 'win32' })
     expect(u.removed.filter((e) => e.kind === 'bin')).toHaveLength(3)
@@ -269,7 +269,7 @@ describe('win32 platform seam', () => {
     const home = mkHome()
     const binDir = path.join(home, '.local', 'bin')
     fs.writeFileSync(path.join(home, '.claude.json'), '{}')
-    runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureShell: false, platform: 'linux' })
+    runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, configureShell: false, platform: 'linux' })
     expect(fs.lstatSync(path.join(binDir, 'swarmboard')).isSymbolicLink()).toBe(true)
     expect(fs.existsSync(path.join(binDir, 'swarmboard.cmd'))).toBe(false)
     const claude = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')) as {
@@ -277,5 +277,77 @@ describe('win32 platform seam', () => {
     }
     expect(claude.mcpServers.swarmboard.command).toBe(path.join(binDir, 'swarmboard-mcp'))
     expect(claude.mcpServers.swarmboard.args).toEqual([])
+  })
+})
+
+describe('MCP registration is opt-in (setup --mcp)', () => {
+  const seed = (home: string) => {
+    const claude = `${JSON.stringify({ numStartups: 3, mcpServers: { keep: { command: 'echo' } }, theme: 'dark' }, null, 2)}\n`
+    fs.writeFileSync(path.join(home, '.claude.json'), claude)
+    fs.mkdirSync(path.join(home, '.codex'))
+    const toml = 'model = "x"\n\n[mcp_servers.deja]\ncommand = "deja"\n'
+    fs.writeFileSync(path.join(home, '.codex', 'config.toml'), toml)
+    return { claude, toml }
+  }
+  const read = (home: string, rel: string) => fs.readFileSync(path.join(home, rel), 'utf8')
+  const mcpSetup = (home: string, extra: Partial<Parameters<typeof runSetup>[0]> = {}) =>
+    setupInstructions(home, { configureInstructions: false, ...extra })
+
+  it('default setup writes no MCP entry and leaves the config files untouched', () => {
+    const home = mkHome()
+    const { claude, toml } = seed(home)
+    const r = mcpSetup(home, { configureMcp: undefined })
+    expect(r.mcp).toEqual([])
+    expect(r.backups).toEqual([])
+    expect(read(home, '.claude.json')).toBe(claude)
+    expect(read(home, '.codex/config.toml')).toBe(toml)
+  })
+
+  it('--mcp keeps registering swarmboard-mcp with identity env, as before', () => {
+    const home = mkHome()
+    seed(home)
+    const r = mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp' })
+    expect(r.mcp.find((m) => m.harness === 'claude-code')?.status).toBe('added')
+    expect(r.mcp.find((m) => m.harness === 'codex')?.status).toBe('added')
+    const claude = JSON.parse(read(home, '.claude.json')) as { mcpServers: Record<string, { command: string; env: Record<string, string> }> }
+    expect(claude.mcpServers['swarmboard']?.command).toBe('/opt/sb/swarmboard-mcp')
+    expect(claude.mcpServers['swarmboard']?.env['SWARMBOARD_AGENT']).toBe('claude')
+    expect(read(home, '.codex/config.toml')).toContain('# swarmboard:mcp:start\n[mcp_servers.swarmboard]')
+    expect(mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp' }).mcp.every((m) => m.status === 'unchanged' || m.status === 'skipped-absent')).toBe(true)
+  })
+
+  it('default setup removes the entries an earlier --mcp setup wrote and restores the other content', () => {
+    const home = mkHome()
+    const { claude, toml } = seed(home)
+    mcpSetup(home, { configureMcp: true })
+
+    const dry = mcpSetup(home, { dryRun: true })
+    expect(dry.mcp.map((m) => `${m.harness}:${m.status}`).sort()).toEqual(['claude-code:would-remove', 'codex:would-remove'])
+    expect(read(home, '.claude.json')).toContain('"swarmboard"')
+
+    const r = mcpSetup(home)
+    expect(r.mcp.map((m) => `${m.harness}:${m.status}`).sort()).toEqual(['claude-code:removed', 'codex:removed'])
+    expect(read(home, '.claude.json')).toBe(claude)
+    expect(read(home, '.codex/config.toml')).toBe(toml)
+    expect(fs.existsSync(path.join(home, '.claude.json.bak.swarmboard'))).toBe(true)
+    expect(mcpSetup(home).mcp).toEqual([])
+  })
+
+  it('default setup also removes a pre-marker [mcp_servers.swarmboard] section and legacy-slug entries', () => {
+    const home = mkHome()
+    fs.writeFileSync(
+      path.join(home, '.claude.json'),
+      `${JSON.stringify({ mcpServers: { keep: { command: 'echo' }, swarmboard: { command: 'x' }, oldboard: { command: 'y' } } }, null, 2)}\n`,
+    )
+    fs.mkdirSync(path.join(home, '.codex'))
+    fs.writeFileSync(
+      path.join(home, '.codex', 'config.toml'),
+      'model = "x"\n\n[mcp_servers.swarmboard]\ncommand = "x"\n\n[mcp_servers.swarmboard.env]\nA = "1"\n\n# oldboard:mcp:start\n[mcp_servers.oldboard]\ncommand = "y"\n# oldboard:mcp:end\n',
+    )
+    const r = mcpSetup(home, { legacySlug: 'oldboard' })
+    expect(r.mcp.map((m) => `${m.harness}:${m.status}`).sort()).toEqual(['claude-code:removed', 'codex:removed'])
+    expect(r.legacyCleanup.map((e) => e.kind).sort()).toEqual(['mcp-key', 'mcp-toml'])
+    expect(JSON.parse(read(home, '.claude.json'))).toEqual({ mcpServers: { keep: { command: 'echo' } } })
+    expect(read(home, '.codex/config.toml')).toBe('model = "x"\n')
   })
 })
