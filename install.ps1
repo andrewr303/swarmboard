@@ -263,6 +263,25 @@ function New-BackupDestinationPath {
   return $candidate
 }
 
+function Get-Sha256Hex {
+  param([Parameter(Mandatory = $true)][string]$FilePath)
+  if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+    return (Get-FileHash -Algorithm SHA256 -Path $FilePath).Hash.ToLowerInvariant()
+  }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    try {
+      $bytes = $sha.ComputeHash($stream)
+    } finally {
+      $stream.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())
+  } finally {
+    $sha.Dispose()
+  }
+}
+
 function Resolve-LatestTag {
   param([string]$Repository)
   $latestUrl = "https://github.com/$Repository/releases/latest"
@@ -610,7 +629,7 @@ try {
       if (-not $expectedSha) {
         Fail "Checksum entry for $archiveName not found in SHA256SUMS.txt"
       }
-      $actualSha = (Get-FileHash -Algorithm SHA256 -Path $ArchiveFile).Hash.ToLowerInvariant()
+      $actualSha = Get-Sha256Hex -FilePath $ArchiveFile
       if ($actualSha -ne $expectedSha) {
         Fail "SHA-256 mismatch for $archiveName (expected $expectedSha, got $actualSha)"
       }

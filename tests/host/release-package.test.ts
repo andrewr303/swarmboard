@@ -350,5 +350,7 @@ describe('Release workflow & cross-platform upgrade safety contracts', () => {
     // PowerShell 5.1 strips embedded double quotes in native argv; node -e must use single quotes
     expect(ps1).toContain("import('node:sqlite')")
     expect(ps1).not.toContain('import("node:sqlite")')
+    // Fallback to .NET SHA256 when powershell.exe 5.1 inherits pwsh 7 PSModulePath
+    expect(ps1).toContain('[System.Security.Cryptography.SHA256]::Create()')
   })
 })
