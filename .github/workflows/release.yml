@@ -7,18 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (defaults to v<package.json version>)"
-        required: false
+        description: "Release tag to publish (required; must match v<package.json version>, e.g. v0.3.0)"
+        required: true
         type: string
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
-    name: Build, Verify & Publish Release
+  build-and-verify:
+    name: Build, Test & Pack Release
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
 
     steps:
       - name: Checkout repository
@@ -36,23 +38,58 @@ jobs:
           registry-url: "https://registry.npmjs.org"
           cache: pnpm
 
-      - name: Resolve and validate release tag
+      - name: Validate release tag, package version, and non-existing release
         id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           PKG_VERSION="$(node -p 'require("./package.json").version')"
+          CLIENT_VERSION="$(node -e '
+            const fs = require("node:fs");
+            const src = fs.readFileSync("./src/client/version.ts", "utf8");
+            const m = /CLIENT_VERSION\s*=\s*["\x27]([^"\x27]+)["\x27]/.exec(src);
+            if (!m) process.exit(1);
+            process.stdout.write(m[1]);
+          ')"
+          if [ "$CLIENT_VERSION" != "$PKG_VERSION" ]; then
+            echo "src/client/version.ts CLIENT_VERSION (${CLIENT_VERSION}) does not match package.json version (${PKG_VERSION})" >&2
+            exit 1
+          fi
+
           EXPECTED_TAG="v${PKG_VERSION}"
           if [ "${{ github.event_name }}" = "push" ]; then
             TAG="${GITHUB_REF_NAME}"
-            if [ "$TAG" != "$EXPECTED_TAG" ]; then
-              echo "Tag ${TAG} does not match package.json version (${EXPECTED_TAG})" >&2
-              exit 1
-            fi
           else
             TAG="${{ inputs.tag }}"
-            if [ -z "$TAG" ]; then
-              TAG="$EXPECTED_TAG"
-            fi
           fi
+
+          if [ -z "$TAG" ]; then
+            echo "Release tag is required on manual runs (expected ${EXPECTED_TAG})." >&2
+            exit 1
+          fi
+          if [ "$TAG" != "$EXPECTED_TAG" ]; then
+            echo "Tag ${TAG} does not match package.json version (${EXPECTED_TAG}). Bump package.json and src/client/version.ts before publishing." >&2
+            exit 1
+          fi
+
+          set +e
+          REL_OUT="$(gh release view "$TAG" 2>&1)"
+          REL_RC=$?
+          set -e
+          if [ "$REL_RC" -eq 0 ]; then
+            echo "GitHub Release ${TAG} already exists; refusing to overwrite published release assets. Bump package.json version and publish a new tag." >&2
+            exit 1
+          fi
+          case "$REL_OUT" in
+            *"release not found"*|*"Not Found"*)
+              echo "Confirmed GitHub Release ${TAG} does not exist yet."
+              ;;
+            *)
+              echo "Failed to verify whether GitHub Release ${TAG} exists: ${REL_OUT}" >&2
+              exit 1
+              ;;
+          esac
+
           echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
@@ -64,6 +101,9 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Verify committed UI bundle is fresh
+        run: git diff --exit-code -- src/ui/bundle.ts
 
       - name: Test (unit & integration)
         run: >-
@@ -88,24 +128,10 @@ jobs:
           tests/conformance/proc
 
       - name: Build release archives
-        run: pnpm run pack:release --skip-build
-
-      - name: Smoke-test standalone install.sh & uninstall in clean environment
         run: |
           sh -n ./install.sh
           sh -n ./swarmboard-install-update.command
-          VER="${{ steps.meta.outputs.version }}"
-          SMOKE_HOME="$(mktemp -d /tmp/swarmboard-rel-home.XXXXXX)"
-          SMOKE_APP="$(mktemp -d /tmp/swarmboard-rel-app.XXXXXX)/app"
-          SMOKE_BIN="$(mktemp -d /tmp/swarmboard-rel-bin.XXXXXX)"
-          sh ./install.sh --tarball "release/swarmboard-v${VER}.tar.gz" --home "$SMOKE_HOME" --dir "$SMOKE_APP" --bin-dir "$SMOKE_BIN"
-          "$SMOKE_BIN/swarmboard" --version
-          env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u XDG_RUNTIME_DIR HOME="$SMOKE_HOME" "$SMOKE_BIN/swarmboard" doctor --json
-          env -u XDG_CONFIG_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u XDG_RUNTIME_DIR HOME="$SMOKE_HOME" "$SMOKE_BIN/swarmboard" post general "release smoke ok" --as ci-smoke --json
-          sh ./install.sh --tarball "release/swarmboard-v${VER}.tar.gz" --home "$SMOKE_HOME" --dir "$SMOKE_APP" --bin-dir "$SMOKE_BIN"
-          ls "$SMOKE_HOME/.local/state/swarmboard/backups"/board-*.db
-          sh ./install.sh --uninstall --purge-data --home "$SMOKE_HOME" --dir "$SMOKE_APP" --bin-dir "$SMOKE_BIN"
-          rm -rf "$SMOKE_HOME" "$(dirname "$SMOKE_APP")" "$SMOKE_BIN"
+          pnpm run pack:release --skip-build
 
       - name: Smoke-test npm package tarball install in isolated prefix
         run: |
@@ -117,12 +143,79 @@ jobs:
           "$NPM_PREFIX/bin/swarmboard-daemon" --version
           rm -rf "$NPM_PREFIX"
 
-      - name: Publish GitHub Release
+      - name: Upload release artifacts for upgrade verification and publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: release/
+          retention-days: 1
+
+  verify-upgrade:
+    name: Verify Upgrade from Public Release (${{ matrix.os }})
+    needs: build-and-verify
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: release
+
+      - name: Upgrade from latest published release and verify seeded task + message
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/verify-upgrade.mjs
+          --from latest
+          --tarball "release/swarmboard-v${{ needs.build-and-verify.outputs.version }}.tar.gz"
+
+  publish:
+    name: Publish GitHub Release & npm
+    needs:
+      - build-and-verify
+      - verify-upgrade
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: release
+
+      - name: Publish GitHub Release (fail if release already exists)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ steps.meta.outputs.tag }}"
-          VER="${{ steps.meta.outputs.version }}"
+          TAG="${{ needs.build-and-verify.outputs.tag }}"
+          VER="${{ needs.build-and-verify.outputs.version }}"
           ASSETS=(
             "release/swarmboard-v${VER}.tar.gz"
             "release/swarmboard-${VER}.tgz"
@@ -132,20 +225,34 @@ jobs:
             "release/swarmboard-install-update.command"
             "release/swarmboard-install-update.cmd"
           )
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
-          else
-            gh release create "$TAG" "${ASSETS[@]}" \
-              --title "Swarmboard ${TAG}" \
-              --generate-notes
+
+          set +e
+          REL_OUT="$(gh release view "$TAG" 2>&1)"
+          REL_RC=$?
+          set -e
+          if [ "$REL_RC" -eq 0 ]; then
+            echo "GitHub Release ${TAG} already exists; refusing to overwrite published release assets." >&2
+            exit 1
           fi
+          case "$REL_OUT" in
+            *"release not found"*|*"Not Found"*)
+              ;;
+            *)
+              echo "Failed to verify whether GitHub Release ${TAG} exists: ${REL_OUT}" >&2
+              exit 1
+              ;;
+          esac
+
+          gh release create "$TAG" "${ASSETS[@]}" \
+            --title "Swarmboard ${TAG}" \
+            --generate-notes
 
       - name: Publish to npm (when NPM_TOKEN is configured)
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "${NPM_TOKEN:-}" ]; then
-            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish "${PWD}/release/swarmboard-${{ steps.meta.outputs.version }}.tgz" --provenance --access public
+            NODE_AUTH_TOKEN="$NPM_TOKEN" npm publish "${PWD}/release/swarmboard-${{ needs.build-and-verify.outputs.version }}.tgz" --provenance --access public
           else
             echo "NPM_TOKEN secret not configured; skipping npm publish."
           fi

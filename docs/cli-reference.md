@@ -24,7 +24,7 @@ Global flags may appear anywhere in the argument list before `--`:
 | `--compact` | Boolean | Ultra-terse single-line-per-item output (automatic default on non-TTY stdout) |
 | `--no-color` | Boolean | Disable ANSI terminal colors (also honored via `NO_COLOR`) |
 | `-h`, `--help` | Boolean | Print top-level or command-specific help (`swarmboard <cmd> --help`) |
-| `-V`, `--version` | Boolean | Print `swarmboard 0.2.0` (or JSON `{ name, version }` with `--json`) |
+| `-V`, `--version` | Boolean | Print `swarmboard 0.3.0` (or JSON `{ name, version }` with `--json`) |
 
 ### Output Modes & Secret Redaction
 

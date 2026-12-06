@@ -130,6 +130,16 @@ export function buildRelease(argv = process.argv.slice(2)) {
       throw new Error(`missing required dist file: ${full} (run "pnpm build" first)`)
     }
   }
+  const builtVersionOut = execFileSync(process.execPath, [path.join(REPO_ROOT, 'dist', 'bin', 'swarmboard.mjs'), '--version', '--json'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim()
+  const builtVersion = JSON.parse(builtVersionOut)?.version
+  if (builtVersion !== version) {
+    throw new Error(
+      `built CLI version (${String(builtVersion)}) does not match package.json version (${version}); update src/client/version.ts and rebuild`,
+    )
+  }
   for (const fname of REQUIRED_SKILL_FILES) {
     const full = path.join(REPO_ROOT, 'docs', 'skill', fname)
     if (!fs.existsSync(full)) {

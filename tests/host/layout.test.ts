@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLocalCaller, type SqliteStoreOptions } from '../../src/core/public.ts'
 import { isBoardError, type BoardErrorLike } from '../../src/client/errors.ts'
+import { CLIENT_VERSION } from '../../src/client/version.ts'
 import { processContext, resolveBoard, type BoardTarget } from '../../src/client/resolve.ts'
 import {
   boardPaths,
@@ -436,7 +437,7 @@ describe('creation and the manifest (HS-37..HS-39)', () => {
       boardId: o.board.boardInfo().boardId,
       db: 'board.db',
       sidecars: { wakeup: 'board.db.wakeup', jsonl: 'board.db.jsonl' },
-      createdBy: 'swarmboard 0.2.0',
+      createdBy: `swarmboard ${CLIENT_VERSION}`,
       createdAt: '2026-11-24T10:00:00.000Z',
     })
     expect(o.manifest).toStrictEqual(manifest)

@@ -47,6 +47,7 @@ function Join-Paths {
 }
 
 $Repo = if ($env:SWARMBOARD_REPO) { $env:SWARMBOARD_REPO } else { 'andrewr303/swarmboard' }
+$VersionExplicit = (-not [string]::IsNullOrWhiteSpace($Version)) -or (-not [string]::IsNullOrWhiteSpace($env:SWARMBOARD_VERSION))
 if ([string]::IsNullOrWhiteSpace($Version)) {
   $Version = if ($env:SWARMBOARD_VERSION) { $env:SWARMBOARD_VERSION } else { 'latest' }
 }
@@ -147,6 +148,9 @@ function Invoke-NodeWithHome {
     [switch]$AllowFailure
   )
   $keys = @('HOME', 'USERPROFILE')
+  if ($HomeOverridden) {
+    $keys += @('APPDATA', 'LOCALAPPDATA')
+  }
   if ($ClearBoardEnv) {
     $keys += @('SWARMBOARD_DB', 'SWARMBOARD_DIR', 'SWARMBOARD_URL', 'BOARD_URL')
   }
@@ -157,6 +161,10 @@ function Invoke-NodeWithHome {
   try {
     [Environment]::SetEnvironmentVariable('HOME', $TargetHome, 'Process')
     [Environment]::SetEnvironmentVariable('USERPROFILE', $TargetHome, 'Process')
+    if ($HomeOverridden) {
+      [Environment]::SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')
+      [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')
+    }
     if ($ClearBoardEnv) {
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DB', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DIR', '', 'Process')
@@ -346,10 +354,17 @@ function Invoke-ExistingCli {
   if (-not [string]::IsNullOrWhiteSpace($CmdPath) -and (Test-Path -LiteralPath $CmdPath)) {
     $saved = @{}
     $keys = @('HOME', 'USERPROFILE', 'SWARMBOARD_DB', 'SWARMBOARD_DIR', 'SWARMBOARD_URL', 'BOARD_URL')
+    if ($HomeOverridden) {
+      $keys += @('APPDATA', 'LOCALAPPDATA')
+    }
     foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
     try {
       [Environment]::SetEnvironmentVariable('HOME', $HomeDir, 'Process')
       [Environment]::SetEnvironmentVariable('USERPROFILE', $HomeDir, 'Process')
+      if ($HomeOverridden) {
+        [Environment]::SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')
+        [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')
+      }
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DB', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DIR', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_URL', '', 'Process')
@@ -498,7 +513,7 @@ try {
     $checkoutBuildScript = if ($checkoutRoot) { Join-Paths @($checkoutRoot, 'scripts', 'build-release.mjs') } else { '' }
     $checkoutVersion = $null
 
-    if ($checkoutPkgPath -and (Test-Path -LiteralPath $checkoutPkgPath) -and (Test-Path -LiteralPath $checkoutSrcDir) -and (Test-Path -LiteralPath $checkoutBuildScript)) {
+    if (((-not $VersionExplicit) -or ($Version -eq 'latest')) -and $checkoutPkgPath -and (Test-Path -LiteralPath $checkoutPkgPath) -and (Test-Path -LiteralPath $checkoutSrcDir) -and (Test-Path -LiteralPath $checkoutBuildScript)) {
       try {
         $checkoutPkg = Get-Content -LiteralPath $checkoutPkgPath -Raw | ConvertFrom-Json
         if ($checkoutPkg -and $checkoutPkg.name -eq 'swarmboard') {
@@ -716,11 +731,13 @@ try {
     try { Remove-Item -LiteralPath $OldBackup -Recurse -Force } catch {}
   }
 
-  # Write .cmd shims and ensure BinDir is on User PATH (never Machine PATH)
+  # Write .cmd shims and ensure BinDir is on User PATH (never Machine PATH; skip User PATH for isolated -HomeDir)
   Write-WinCmdShims -AppDirectory $Dir -TargetBinDir $BinDir
-  $pathAdded = Add-ToUserPath -Directory $BinDir
-  if ($pathAdded) {
-    Write-Log "Added $BinDir to your User PATH (restart open terminals to pick it up everywhere)."
+  if (-not $HomeOverridden) {
+    $pathAdded = Add-ToUserPath -Directory $BinDir
+    if ($pathAdded) {
+      Write-Log "Added $BinDir to your User PATH (restart open terminals to pick it up everywhere)."
+    }
   }
 
   $InstalledVer = Get-PackageVersion -AppDirectory $Dir

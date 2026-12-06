@@ -81,3 +81,75 @@ jobs:
 
       - name: Verify release packaging
         run: pnpm run pack:release --skip-build
+
+  pack-release:
+    name: Pack Release Tarball for Upgrade Verification
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & pack release archive
+        id: ver
+        run: |
+          pnpm build
+          pnpm run pack:release --skip-build
+          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-release-artifacts
+          path: release/
+          retention-days: 1
+
+  verify-upgrade:
+    name: Verify Upgrade from Public v0.2.0 (${{ matrix.os }})
+    needs: pack-release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Download release archive
+        uses: actions/download-artifact@v4
+        with:
+          name: ci-release-artifacts
+          path: release
+
+      - name: Upgrade from public v0.2.0 and verify seeded task + message
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/verify-upgrade.mjs
+          --from v0.2.0
+          --tarball "release/swarmboard-v${{ needs.pack-release.outputs.version }}.tar.gz"
