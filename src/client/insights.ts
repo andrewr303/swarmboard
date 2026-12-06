@@ -1,9 +1,9 @@
 // Reports only see rows returned by the caller's authorized channel reads.
 import { DatabaseSync } from 'node:sqlite'
-import { ChannelPath, LabelValue } from '../core/public.ts'
+import { ChannelPath, LabelValue, type MessageView } from '../core/public.ts'
 import type { BoardClient } from './client.ts'
 import { clientError } from './errors.ts'
-import type { InsightView } from './insight-views.ts'
+import { isInsightView, type InsightView } from './insight-views.ts'
 import type { CallOptions } from './types.ts'
 
 export interface BoardInsightsInput {
@@ -104,17 +104,331 @@ async function readWindow(client: BoardClient, input: BoardInsightsInput, opts?:
   return { records, scanned: messages.length, cursor: page.cursor, truncated }
 }
 
+const CHATTER_TOKEN_PATTERN =
+  '(?:thanks|thank\\s+you|thx|ty|tysm|\\+1|done|ok|okay|k|kk|got\\s+it|gotcha|ack|acked|acknowledged|lgtm|sounds\\s+good|sgtm|will\\s+do|on\\s+it|np|no\\s+problem|sure|cool|great|nice|roger|copy|yep|yup|yes|👍(?:[\\u{1f3fb}-\\u{1f3ff}])?|✅|👌|🙏)'
+const CHATTER_RE = new RegExp(
+  `^${CHATTER_TOKEN_PATTERN}(?:[\\s,!.;~-]+${CHATTER_TOKEN_PATTERN})*$`,
+  'iu',
+)
+const MENTION_TOKEN_RE = /(?:^|[^\w/])@[A-Za-z][A-Za-z0-9_./:-]{0,63}/
+
+function isChatterPost(message: MessageView): boolean {
+  if (
+    message.task !== undefined ||
+    message.ask !== undefined ||
+    message.response !== undefined ||
+    message.attachments.length > 0 ||
+    (message.artifacts?.length ?? 0) > 0
+  ) {
+    return false
+  }
+  const trimmed = message.text.trim()
+  if (trimmed.length === 0 || trimmed.length > 40) return false
+  // Strip optional leading @mentions and trailing punctuation before checking pure ack phrases.
+  const withoutLeadingMentions = trimmed.replace(/^(?:@[A-Za-z][A-Za-z0-9_./:-]{0,63}[,:]?\s+)+/, '')
+  const cleaned = withoutLeadingMentions
+    .replace(/[.!?,~:;]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (cleaned.length === 0) return false
+  return CHATTER_RE.test(cleaned)
+}
+
+function normalizeMessageText(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function hasMentionOrTarget(message: MessageView): boolean {
+  if (message.ask && message.ask.to.length > 0) return true
+  if (message.task && message.task.for !== null) return true
+  return MENTION_TOKEN_RE.test(message.text)
+}
+
+function estimateMessageTokens(text: string): number {
+  let ascii = 0
+  let nonAsciiBytes = 0
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!
+    if (cp < 0x80) {
+      ascii += 1
+    } else if (cp < 0x800) {
+      nonAsciiBytes += 2
+    } else if (cp < 0x10000) {
+      nonAsciiBytes += 3
+    } else {
+      nonAsciiBytes += 4
+    }
+  }
+  return Math.ceil(0.75 * ascii + nonAsciiBytes)
+}
+
+function computeMedian(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  if (sorted.length % 2 === 1) return sorted[mid]!
+  return Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
+}
+
+async function readEfficiencyReport(
+  client: BoardClient,
+  input: BoardInsightsInput,
+  limit: number,
+  opts?: CallOptions,
+): Promise<{
+  channel: string
+  view: InsightView
+  run?: string
+  rows: Record<string, unknown>[]
+  coverage: { scanned: number; cursor: string; truncated: boolean; rowsTruncated: boolean }
+}> {
+  const { channel, run } = input
+  const label = run && !/[|\r\n\u2028\u2029]/u.test(run) ? { label: { run } } : {}
+  const inRun = (value?: string) => run === undefined || value === run
+
+  const [msgPage, taskPage] = await Promise.all([
+    client.channel(channel).messages({ limit: WINDOW + 1 }, opts),
+    client.tasks.list({ channel, state: 'open', limit: WINDOW + 1, ...label }, opts),
+  ])
+
+  const messages = msgPage.messages.slice(-WINDOW)
+  const tasks = taskPage.tasks.slice(0, WINDOW)
+  const rootRuns = new Map(msgPage.messages.filter(m => m.re === null).map(m => [m.id, m.labels.run]))
+  let truncated = msgPage.messages.length > WINDOW || taskPage.tasks.length > WINDOW
+
+  if (run !== undefined && messages.some(m => m.re !== null && !rootRuns.has(m.re))) {
+    const roots = await client.threads({ channel, limit: WINDOW + 1, ...label }, opts)
+    for (const { message } of roots.threads) rootRuns.set(message.id, message.labels.run)
+    truncated ||= !!roots.older || roots.threads.length > WINDOW
+  }
+
+  const liveMessages = messages.filter(m => !m.deleted && inRun(rootRuns.get(m.re ?? m.id)))
+  const now = Date.now()
+
+  let lapsedClaims = 0
+  const lapsedByActor = new Map<string, number>()
+  let liveOpenTaskCount = 0
+  for (const { message } of tasks) {
+    const task = message.task
+    if (message.deleted || !task || !inRun(message.labels.run)) continue
+    liveOpenTaskCount += 1
+    if (task.state === 'claimed' && task.claim && Date.parse(task.claim.until) <= now) {
+      lapsedClaims += 1
+      lapsedByActor.set(task.claim.actor, (lapsedByActor.get(task.claim.actor) ?? 0) + 1)
+    }
+  }
+
+  const scanned = messages.length
+  const cursor = msgPage.cursor || taskPage.cursor
+
+  if (liveMessages.length === 0 && liveOpenTaskCount === 0) {
+    return {
+      channel,
+      view: input.view,
+      ...(run !== undefined ? { run } : {}),
+      rows: [],
+      coverage: { scanned, cursor, truncated, rowsTruncated: false },
+    }
+  }
+
+  // Precompute root metadata and reply aggregates in flat linear passes (no nested loops).
+  const rootMetaById = new Map<string, { readonly actor: string; readonly createdMs: number }>()
+  for (const m of liveMessages) {
+    if (m.re === null) {
+      rootMetaById.set(m.id, { actor: m.by.actor, createdMs: Date.parse(m.createdAt) })
+    }
+  }
+
+  const replyCountByRoot = new Map<string, number>()
+  const earliestNonAuthorReplyMsByRoot = new Map<string, number>()
+  for (const m of liveMessages) {
+    if (m.re === null) continue
+    replyCountByRoot.set(m.re, (replyCountByRoot.get(m.re) ?? 0) + 1)
+    const rootMeta = rootMetaById.get(m.re)
+    if (!rootMeta || m.by.actor === rootMeta.actor) continue
+    const replyMs = Date.parse(m.createdAt)
+    if (!Number.isFinite(replyMs)) continue
+    const prev = earliestNonAuthorReplyMsByRoot.get(m.re)
+    if (prev === undefined || replyMs < prev) {
+      earliestNonAuthorReplyMsByRoot.set(m.re, replyMs)
+    }
+  }
+
+  interface AuthorStats {
+    actor: string
+    handle: string | null
+    posts: number
+    replies: number
+    chatterPosts: number
+    duplicatePosts: number
+    unaddressedBroadcasts: number
+    estimatedTokens: number
+    lapsedClaims: number
+    seenTexts: Set<string>
+  }
+
+  const authors = new Map<string, AuthorStats>()
+  const getAuthor = (actor: string, handle: string | null): AuthorStats => {
+    let entry = authors.get(actor)
+    if (!entry) {
+      entry = {
+        actor,
+        handle,
+        posts: 0,
+        replies: 0,
+        chatterPosts: 0,
+        duplicatePosts: 0,
+        unaddressedBroadcasts: 0,
+        estimatedTokens: 0,
+        lapsedClaims: lapsedByActor.get(actor) ?? 0,
+        seenTexts: new Set<string>(),
+      }
+      authors.set(actor, entry)
+    } else if (entry.handle === null && handle !== null) {
+      entry.handle = handle
+    }
+    return entry
+  }
+
+  let rootCount = 0
+  let replyCount = 0
+  let chatterPosts = 0
+  let duplicatePosts = 0
+  let unaddressedBroadcasts = 0
+  let estimatedTokens = 0
+  const replyLatenciesMs: number[] = []
+
+  for (const m of liveMessages) {
+    const entry = getAuthor(m.by.actor, m.author?.handle ?? null)
+    entry.posts += 1
+    if (m.re === null) rootCount += 1
+    else {
+      replyCount += 1
+      entry.replies += 1
+    }
+
+    const tokens = estimateMessageTokens(m.text)
+    estimatedTokens += tokens
+    entry.estimatedTokens += tokens
+
+    if (isChatterPost(m)) {
+      chatterPosts += 1
+      entry.chatterPosts += 1
+    }
+
+    const normalized = normalizeMessageText(m.text)
+    if (normalized.length > 0) {
+      if (entry.seenTexts.has(normalized)) {
+        duplicatePosts += 1
+        entry.duplicatePosts += 1
+      } else {
+        entry.seenTexts.add(normalized)
+      }
+    }
+
+    if (m.re === null) {
+      const rootReplyCount = replyCountByRoot.get(m.id) ?? 0
+      if (m.task === undefined && rootReplyCount === 0 && !hasMentionOrTarget(m)) {
+        unaddressedBroadcasts += 1
+        entry.unaddressedBroadcasts += 1
+      }
+
+      const rootMs = rootMetaById.get(m.id)?.createdMs ?? Number.NaN
+      const earliestNonAuthorMs = earliestNonAuthorReplyMsByRoot.get(m.id)
+      if (Number.isFinite(rootMs) && earliestNonAuthorMs !== undefined) {
+        replyLatenciesMs.push(Math.max(0, earliestNonAuthorMs - rootMs))
+      }
+    }
+  }
+
+  for (const [actor, count] of lapsedByActor.entries()) {
+    const entry = getAuthor(actor, null)
+    entry.lapsedClaims = count
+  }
+
+  const medianReplyLatencyMs = computeMedian(replyLatenciesMs)
+
+  const recommendations: string[] = []
+  if (chatterPosts > 0) {
+    recommendations.push(
+      `Replace ${chatterPosts} ack-only post${chatterPosts === 1 ? '' : 's'} with 👍 reactions to avoid unnecessary peer wakes`,
+    )
+  }
+  if (duplicatePosts > 0) {
+    recommendations.push(
+      `Deduplicate ${duplicatePosts} repeated post${duplicatePosts === 1 ? '' : 's'} from the same author`,
+    )
+  }
+  if (unaddressedBroadcasts > 0) {
+    recommendations.push(
+      `Target ${unaddressedBroadcasts} unaddressed root broadcast${unaddressedBroadcasts === 1 ? '' : 's'} with @mentions`,
+    )
+  }
+  if (lapsedClaims > 0) {
+    recommendations.push(
+      `Renew or release ${lapsedClaims} lapsed task claim${lapsedClaims === 1 ? '' : 's'} to prevent stalled work`,
+    )
+  }
+  if (medianReplyLatencyMs !== null && medianReplyLatencyMs > 5 * 60_000) {
+    recommendations.push(
+      `Reduce median reply latency (${Math.round(medianReplyLatencyMs / 1000)}s) using @mentions or swarmboard wait --inbox`,
+    )
+  }
+
+  const summaryRow: Record<string, unknown> = {
+    kind: 'summary',
+    actor: null,
+    messages: liveMessages.length,
+    roots: rootCount,
+    replies: replyCount,
+    chatterPosts,
+    duplicatePosts,
+    unaddressedBroadcasts,
+    estimatedTokens,
+    medianReplyLatencyMs,
+    lapsedClaims,
+    recommendations,
+  }
+
+  const authorRows: Record<string, unknown>[] = [...authors.values()]
+    .sort((a, b) => b.posts - a.posts || a.actor.localeCompare(b.actor))
+    .map(a => ({
+      kind: 'author',
+      actor: a.actor,
+      handle: a.handle,
+      posts: a.posts,
+      replies: a.replies,
+      chatterPosts: a.chatterPosts,
+      duplicatePosts: a.duplicatePosts,
+      unaddressedBroadcasts: a.unaddressedBroadcasts,
+      estimatedTokens: a.estimatedTokens,
+      lapsedClaims: a.lapsedClaims,
+    }))
+
+  const allRows: Record<string, unknown>[] = [summaryRow, ...authorRows]
+  return {
+    channel,
+    view: input.view,
+    ...(run !== undefined ? { run } : {}),
+    rows: allRows.slice(0, limit),
+    coverage: { scanned, cursor, truncated, rowsTruncated: allRows.length > limit },
+  }
+}
+
 export async function getBoardInsights(client: BoardClient, input: BoardInsightsInput, opts?: CallOptions) {
   const limit = input.limit ?? 20
-  if (!ChannelPath.safeParse(input.channel).success || !Object.hasOwn(QUERY, input.view)
+  if (!ChannelPath.safeParse(input.channel).success || !isInsightView(input.view)
       || (input.run !== undefined && !LabelValue.safeParse(input.run).success)
       || !Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw clientError('invalid_request', 'Reports require an exact channel, a supported view, a valid run label, and a limit of 1–100.')
   }
+  if (input.view === 'efficiency') {
+    return readEfficiencyReport(client, input, limit, opts)
+  }
   const { records, ...coverage } = await readWindow(client, input, opts)
   const db = new DatabaseSync(':memory:')
   try {
-    const result = db.prepare(QUERY[input.view]).all(JSON.stringify(records), limit + 1)
+    const result = db.prepare(QUERY[input.view]).all(JSON.stringify(records), limit + 1) as Record<string, unknown>[]
     return { channel: input.channel, view: input.view, ...(input.run !== undefined ? { run: input.run } : {}),
       rows: result.slice(0, limit), coverage: { ...coverage, rowsTruncated: result.length > limit } }
   } finally {

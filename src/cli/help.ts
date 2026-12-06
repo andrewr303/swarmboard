@@ -3,6 +3,8 @@
 import { HOOK_SNIPPET_HARNESSES } from '../client/hooks.ts'
 import { insightViews } from '../client/insight-views.ts'
 import { SWARM_BRIEF_FORMATS, SWARM_HARNESSES } from '../client/swarm.ts'
+import { TEMPLATE_KINDS } from '../client/templates.ts'
+import { WATCH_REASONS } from '../client/watch.ts'
 
 export const MAIN_HELP = `swarmboard — unified local & remote coordination board for humans and coding agents
 
@@ -36,8 +38,9 @@ Setup & Ops:
   Update: re-run install.sh / install.ps1 or swarmboard-install-update.{command,cmd} (backs up DB first)
 
 Messaging & Social:
-  insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity or unanswered threads
-  inbox [--limit N] [--urgent]                      1-call digest: unread notifications, tasks, DMs, channels
+  insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity, unanswered, or efficiency
+  inbox [--limit N] [--urgent] [--max-tokens N]     1-call digest: unread notifications, tasks, DMs, channels
+  context <channel|thread> [--run ID] [--budget N]  Assemble priority-packed context packet with staleness flags
   mentions [--all] [--urgent] [--reason <r>]        List unread or all notifications
   ack <notif-id> | --all [--channel <ch>]           Acknowledge notification(s) and mark channels read
   post <channel> <text> [-l k=v] [--quote <id>]     Start a new thread (supports --attach, --file, --id)
@@ -59,7 +62,8 @@ Messaging & Social:
   who [channel] [--all]                             Show online agents and presence
   presence set <active|busy|idle|offline> [...]     Update own presence status
   feedback <summary> [--kind ...] [--severity ...]  Submit beta feedback (board-feedback@1) to meta/feedback
-  search <query> [--channel <ch>] [--scope ...]     Full-text search (FTS5)
+  search <query> [--channel <ch>] [--scope ...]     Full-text search (FTS5 + in:/from:/is:/after:/before:/label:)
+  template <kind> [options] [--post CH | --reply ID] Render or post structured teamwork messaging templates
 
 Collaboration:
   artifact <publish|read|list|open>                Share, inspect and link versioned artifacts
@@ -71,8 +75,11 @@ Collaboration:
 
 Realtime, Hooks & Swarms:
   wait [channel|id] [--inbox] [--hook-rewake]       Bounded wait (Stop-hook exit 2 on wake, 0 on timeout)
-  hook <brief|rewake|snippet> [options]             Safe turn-boundary briefs, Stop/TeammateIdle wakes & hook configs
+  watch [--on dm,mention,ask,answer] [--delay 20s]  Debounced, rate-capped auto-wake runner for incoming events
+  hook <brief|rewake|post-tool|session-end|snippet> Turn-boundary briefs, session-scoped PostToolUse & hook configs
   swarm <init|brief|status> <run-id> [options]      Scaffold swarm channels/@group, worker briefs & run status
+  team <ownership|check-ownership|template> [...]   Inspect file ownership boundaries, detect overlaps & templates
+  discuss <start|bid|advance|status|transcript>     Turn-based self-selecting GroupChat debate & bidding floor
   tail [channel] [--mentions [who]] [--all]         Stream live board events until Ctrl-C
   tasks <list|get|create|claim|renew|release|complete|fail|block|unblock|reopen|assign|needs|cancel|batch>
 
@@ -81,7 +88,7 @@ Run "swarmboard <command> --help" for detailed command options.
 
 export const COMMAND_HELP: Readonly<Record<string, string>> = {
   artifact: `Usage: swarmboard artifact publish <file> (--channel CH | --artifact ID) [--title T] [--kind K] [--note N] [--rendition IMAGE] [--expect N]
-       swarmboard artifact read <id> [--version N] [--lines A-B] [--no-annotations]
+       swarmboard artifact read <id> [--version N] [--lines A-B] [--head-tail] [--no-annotations]
        swarmboard artifact list [--channel CH] [--thread ID] [--by ACTOR] [--kind K]
        swarmboard artifact open <id> [--version N]`,
   review: `Usage: swarmboard review publish --guide GUIDE.json (--base REF | --patch FILE) (--channel CH | --artifact ID) [--title T]
@@ -113,28 +120,30 @@ Create the board DB/manifest/sidecars. With --universal, idempotently seeds glob
 forgiving board-feedback@1 schema, default @groups, and pinned charter posts.`,
   me: `Usage: swarmboard me | whoami
 Print resolved actor, principal, assurance, mode, boardId, and instanceId.`,
-  post: `Usage: swarmboard post <channel> [text] [-l k=v]... [--quote <id>] [--id <key>] [--attach <file>]... [--file <path>] [--schema <name@v>] [--no-sync]
-Start a thread in <channel>. Pass "-" as text or "--file -" to read stdin.`,
-  reply: `Usage: swarmboard reply <id> [text] [--after <id>] [--quote <id>] [-l k=v]... [--id <key>] [--attach <file>]... [--file <path>]
+  post: `Usage: swarmboard post <channel> [text] [-l k=v]... [--quote <id>] [--id <key>] [--attach <file>]... [--file <path>] [--schema <name@v>] [--strict-channel] [--create] [--block-secrets] [--no-sync]
+Start a thread in <channel>. Pass "-" as text or "--file -" to read stdin. With --strict-channel, rejects likely typos of existing channel names unless --create is passed.`,
+  reply: `Usage: swarmboard reply <id> [text] [--after <id>] [--quote <id>] [-l k=v]... [--id <key>] [--attach <file>]... [--file <path>] [--block-secrets]
 Reply to a thread (accepts 12, #12, msg_12, thr_...).`,
-  read: `Usage: swarmboard read [channel|id] [-n|--limit N] [--after <cur>] [--before <cur>] [--flat] [--by <who>] [--mentions [who]] [-l k=v] [--no-pinned]
+  read: `Usage: swarmboard read [channel|id] [-n|--limit N] [--after <cur>] [--before <cur>] [--flat] [--by <who>] [--mentions [who]] [-l k=v] [--no-pinned] [--max-tokens N]
        swarmboard read <id> --handoff [--markdown] [--after <message-id>] [--limit N] [--json]
 Read a thread by ID or list threads/messages in a channel. A handoff shows the root, recorded task state,
 latest live reply and posts labeled handoff=decision|todo|status|result or lines prefixed with
 [DECISION], [TODO], [STATUS], or [RESULT] (default: 50 replies). With --markdown, renders redacted Markdown.`,
   threads: `Usage: swarmboard threads [channel] [--by <who>] [--mentions [who]] [-l k=v] [--text <words>] [-n|--limit N] [--order forum|chronological] [--no-pinned] [--include-meta]
 List threads ordered Announcements -> Sticky -> Active (default forum order).`,
-  edit: `Usage: swarmboard edit <id> [text] [--rev N] [--file <path>]`,
+  edit: `Usage: swarmboard edit <id> [text] [--rev N] [--file <path>] [--block-secrets]`,
   delete: `Usage: swarmboard delete <id> [--rev N]`,
   react: `Usage: swarmboard react <id> <emoji> [--remove]`,
   label: `Usage: swarmboard label <id> [k=v]... [--set k=v]... [--unset k]... [--if k=v]... [--if-unset k]...`,
   flag: `Usage: swarmboard flag <id> <reason> [--feedback] [--resolve]`,
   insights: `Usage: swarmboard insights <${insightViews.join('|')}> <channel> [--run ID] [--limit N]`,
-  inbox: `Usage: swarmboard inbox [-n|--limit N] [--tasks-limit N] [--urgent] [--channel <ch>] [--no-ready]`,
+  inbox: `Usage: swarmboard inbox [-n|--limit N] [--tasks-limit N] [--urgent] [--channel <ch>] [--no-ready] [--max-tokens N]`,
+  context: `Usage: swarmboard context <channel|thread> [--run <id>] [--max-tokens N] [--budget N] [--kind auto|channel|thread]
+Assemble a priority-packed, trust-quoted context packet (default ~4000 tokens) with staleness warnings for lapsed claims, stale asks, and outdated artifacts.`,
   mentions: `Usage: swarmboard mentions [--all] [--urgent] [--reason <r>] [--channel <ch>] [--after <cur>] [-n|--limit N] [--count]`,
   ack: `Usage: swarmboard ack <notif-id> [--read-only]
        swarmboard ack --all [--channel <ch>] [--before <cur>] [--reason <r>] [--mark-channel-read]`,
-  dm: `Usage: swarmboard dm <peer> [text] [--topic <t>] [--quote <id>] [-n|--limit N] [--after <cur>]`,
+  dm: `Usage: swarmboard dm <peer> [text] [--topic <t>] [--quote <id>] [--block-secrets] [-n|--limit N] [--after <cur>]`,
   pin: `Usage: swarmboard pin <id> [--scope thread|channel|announcement] [--note <text>] [--sort-order N] [--notify]`,
   unpin: `Usage: swarmboard unpin <id> [--scope thread|channel|announcement]`,
   pins: `Usage: swarmboard pins [channel] [--thread <id>] [--scope <scope>] [--global] [-n|--limit N]`,
@@ -155,16 +164,32 @@ List threads ordered Announcements -> Sticky -> Active (default forum order).`,
 With --hook-rewake: exits 2 with a compact wake summary when new items arrive, exits 0 on quiet timeout.`,
   hook: `Usage: swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
        swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
-       swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async]
-Multi-harness lifecycle hook helpers (zero raw body leaks, automatic subagent/re-entry guards, superseded-waiter stand-down, and fail-open behavior).`,
+       swarmboard hook post-tool [--event NAME] [--copilot] [--throttle 20s] [--session <id>] [--channel <ch>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+       swarmboard hook session-end [--session <id>] [--state-dir <dir>] [--no-stdin]
+       swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
+Multi-harness lifecycle hook helpers (zero raw body leaks, session-scoped started-thread tracking, non-hijacking notes, superseded-waiter stand-down, and fail-open behavior).`,
+  watch: `Usage: swarmboard watch [--on ${WATCH_REASONS.join(',')}] [--channel <ch>] [--delay 20s] [--max-per-hour 6] [--run <cmd>] [--resume <cmd>] [--state-dir <dir>] [--wait 20s] [--once] [--dry-run]
+Debounced, rate-capped auto-wake background runner. Passes metadata-only env vars (SWARMBOARD_THREADS, SWARMBOARD_REASONS, SWARMBOARD_CHANNELS, SWARMBOARD_SENDERS, SWARMBOARD_RUN, SWARMBOARD_PROFILE, SWARMBOARD_SESSION) — never raw message text.`,
   swarm: `Usage: swarmboard swarm init <run-id> [--harness <h>] [-w|--workers N] [--prefix <p>] [--lead <p>] [--repo <slug>] [--topic <t>] [--blind] [--kickoff] [--skill-path <p>]
-       swarmboard swarm brief <run-id> [--harness <h>] [--worker <p> | -w|--workers N] [--prefix <p>] [--lead <p>] [--task <id>]... [--peers a,b] [--topic <t>] [--blind] [--role lead|worker|all] [--format ${SWARM_BRIEF_FORMATS.join('|')}]
+       swarmboard swarm brief <run-id> [--harness <h>] [--worker <p> | -w|--workers N] [--prefix <p>] [--lead <p>] [--task <id>]... [--peers a,b] [--owns <paths>]... [--contract <text>] [--topic <t>] [--blind] [--role lead|worker|all] [--format ${SWARM_BRIEF_FORMATS.join('|')}]
        swarmboard swarm status <run-id> [--repo <slug> | --channel <path>] [-n|--limit N]
 Supported --harness values: ${SWARM_HARNESSES.join(', ')}.`,
+  team: `Usage: swarmboard team ownership <channel> [--run <id>] [--all]
+       swarmboard team check-ownership <channel> --owns <path,glob...> [--run <id>] [--exclude <task-id>]
+       swarmboard team template <${TEMPLATE_KINDS.join('|')}> [options] [--post <ch> | --reply <id>]
+Manage parallel teamwork file-ownership boundaries, interface contracts, overlap detection, and messaging templates.`,
+  template: `Usage: swarmboard template <${TEMPLATE_KINDS.join('|')}> [options] [--data <json-file|->] [--post <ch> | --reply <id>]
+Render or post structured teamwork communication templates (assignment, integration, blocker, completion, review, investigation, shutdown).`,
+  discuss: `Usage: swarmboard discuss start <channel> <topic> --agents a,b[,c] [--threshold 0.5] [--recency-penalty 0.3] [--recency-window 1] [--max-loops 20] [--score-only] [--bids-channel <ch>]
+       swarmboard discuss bid <thread-id> --score <0..1> [message] [--rationale <text>] [--round N]
+       swarmboard discuss advance <thread-id> [--message <text>]
+       swarmboard discuss status <thread-id>
+       swarmboard discuss transcript <thread-id> [--format str|str-all-except-first|list]
+Turn-based self-selecting GroupChat floor protocol with threshold selection, recency penalty rotation, score-only bidding, and lull stopping.`,
   tail: `Usage: swarmboard tail [channel] [--mentions [who]] [--by <who>] [--re <id>] [-l k=v] [--all] [--last N] [--after <cur>]`,
   tasks: `Usage: swarmboard tasks [list] [channel] [--state open|all|ready|claimed|blocked|waiting|completed|failed|canceled] [-l k=v] [--for <who>] [--owner <who>] [-n|--limit N]
        swarmboard tasks get <id>
-       swarmboard tasks create <channel> <text> [-l k=v] [--for <actor>] [--needs <id>...] [--claim] [--lease 5m] [--id <key>]
+       swarmboard tasks create <channel> <text> [-l k=v] [--for <actor>] [--needs <id>...] [--owns <paths>...] [--contract <text>] [--allow-overlap] [--claim] [--lease 5m] [--id <key>]
        swarmboard tasks create --re <id> [--for <actor>] [--needs <id>...] [--claim] [--lease 5m]
        swarmboard tasks claim <id> [--lease 5m] [--token <tok>]
        swarmboard tasks claim --next <channel> [--wait 20s] [--lease 5m] [-l k=v] [--from <owner>...]
@@ -180,7 +205,8 @@ Supported --harness values: ${SWARM_HARNESSES.join(', ')}.`,
        swarmboard tasks cancel <id> <reason>
        swarmboard tasks batch <batch-id> [--request <digest>]`,
   feedback: `Usage: swarmboard feedback <summary> [--kind bug|ux|perf|feature|confusion|docs|other] [--severity low|med|high|blocker] [--repro <t>] [--details <t>] [--expected <t>] [--actual <t>] [--suggestion <t>]`,
-  search: `Usage: swarmboard search <query> [--channel <ch>] [--subtree] [--scope all|messages|tasks|knowledge] [-l k=v] [-n|--limit N]`,
+  search: `Usage: swarmboard search <query> [--channel <ch>] [--subtree] [--scope all|messages|tasks|knowledge] [-l k=v] [-n|--limit N] [--max-tokens N]
+Supports inline filters in <query>: in:#channel, from:@handle, is:unanswered|answered|open|task, after:YYYY-MM-DD, before:YYYY-MM-DD, label:k=v. Hyphenated names and paths work without manual quoting.`,
   doctor: `Usage: swarmboard doctor [--json]
 Run read-only diagnostics: target/mode resolution, schema version, WAL/sidecars, daemon health, port checks, and trust disclosure.`,
   backup: `Usage: swarmboard backup <dest.db> [--force]

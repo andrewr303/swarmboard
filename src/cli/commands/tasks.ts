@@ -5,6 +5,12 @@ import * as fs from 'node:fs'
 import type { ClaimedTask, TaskInBatch } from '../../client/client.ts'
 import { createTaskAssigneeResolver, resolveTaskAssignee } from '../../client/assignee.ts'
 import { ClientError, clientError, isBoardError } from '../../client/errors.ts'
+import {
+  checkOwnershipConflicts,
+  formatOwnershipSection,
+  normalizeOwnershipPath,
+  splitOwnershipList,
+} from '../../client/teamwork.ts'
 import type { TaskState } from '../../core/public.ts'
 import { ClaimCache, deriveBoardKey } from '../../mcp/claim-cache.ts'
 import {
@@ -246,6 +252,9 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
     label: { kind: 'string[]', short: 'l' },
     for: { kind: 'string' },
     needs: { kind: 'string[]' },
+    owns: { kind: 'string[]' },
+    contract: { kind: 'string' },
+    'allow-overlap': { kind: 'boolean' },
     claim: { kind: 'boolean' },
     lease: { kind: 'string' },
     token: { kind: 'string' },
@@ -339,9 +348,37 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
     return EXIT_OK
   }
 
-  const text = parsed.positionals.slice(1).join(' ').trim()
-  if (!text) throw clientError('invalid_request', 'tasks create requires task text')
+  const rawText = parsed.positionals.slice(1).join(' ').trim()
+  if (!rawText) throw clientError('invalid_request', 'tasks create requires task text')
   const labels = parseLabelRecord(getStringListFlag(parsed.flags, 'label'))
+  const owns = splitOwnershipList(getStringListFlag(parsed.flags, 'owns')).map(normalizeOwnershipPath)
+  const contract = getStringFlag(parsed.flags, 'contract')?.trim() || undefined
+  const allowOverlap = getBoolFlag(parsed.flags, 'allow-overlap') === true
+
+  if (owns.length > 0 && !allowOverlap) {
+    const conflicts = await checkOwnershipConflicts(ctx.client, {
+      channel,
+      ...(labels?.run ? { run: labels.run } : {}),
+      owns,
+      owner: forActor ?? null,
+    })
+    if (conflicts.length > 0) {
+      const detail = conflicts
+        .map(c => `${c.patternA} overlaps #${c.taskIdB} (${c.patternB})`)
+        .join('; ')
+      throw new ClientError(
+        409,
+        'conflict',
+        `file ownership conflict in #${channel}: ${detail}`,
+        { hint: 'Choose disjoint file boundaries or pass --allow-overlap to override.' },
+      )
+    }
+  }
+
+  const text =
+    owns.length > 0 || contract !== undefined
+      ? `${rawText}\n\n${formatOwnershipSection(owns, contract)}`
+      : rawText
 
   const res = await ctx.client.tasks.create(channel, {
     text,

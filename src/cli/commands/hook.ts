@@ -1,21 +1,27 @@
-// Multi-harness lifecycle hook CLI commands: `swarmboard hook <brief|rewake|snippet>`.
+// Multi-harness lifecycle hook CLI commands: `swarmboard hook <brief|rewake|post-tool|session-end|snippet>`.
 // Boundary: thin CLI layer — imports only `../../client/**`, `../args.ts`, `../bridge.ts`, `../output.ts`, Node stdlib.
 import type { BoardClient } from '../../client/client.ts'
 import { clientError, isBoardError } from '../../client/errors.ts'
 import {
+  appendHookSessionEvent,
   buildHookBriefSummary,
   buildHookSnippet,
   buildRewakeNotificationsMessage,
   buildRewakeReadyTasksMessage,
+  buildSessionScopedHookLines,
   claimRewakeWaiter,
+  extractStartedThreadFromToolHook,
+  formatHookProtocolOutput,
   HOOK_SNIPPET_HARNESSES,
   isHookSnippetHarness,
+  loadHookSessionLog,
   parseHookStdin,
   readHookSessionState,
   resolveHookSessionKey,
   resolveHookStateDir,
   shouldSkipHook,
   writeHookSessionState,
+  type HookSessionLog,
   type HookStdinPayload,
 } from '../../client/hooks.ts'
 import type { Env } from '../../client/resolve.ts'
@@ -68,7 +74,7 @@ async function withHookClient(
 export async function cmdHook(ctx: HookCommandEnv, args: readonly string[]): Promise<number> {
   const sub = args[0]
   if (!sub || sub.startsWith('-')) {
-    throw clientError('invalid_request', 'usage: swarmboard hook <brief|rewake|snippet> [options]')
+    throw clientError('invalid_request', 'usage: swarmboard hook <brief|rewake|post-tool|session-end|snippet> [options]')
   }
   const subArgs = args.slice(1)
 
@@ -79,11 +85,18 @@ export async function cmdHook(ctx: HookCommandEnv, args: readonly string[]): Pro
     case 'stop':
     case 'idle':
       return cmdHookRewake(ctx, subArgs)
+    case 'post-tool':
+      return cmdHookPostTool(ctx, subArgs)
+    case 'session-end':
+      return cmdHookSessionEnd(ctx, subArgs)
     case 'snippet':
     case 'config':
       return cmdHookSnippet(ctx, subArgs)
     default:
-      throw clientError('invalid_request', `unknown hook subcommand "${sub}" (expected brief, rewake, or snippet)`)
+      throw clientError(
+        'invalid_request',
+        `unknown hook subcommand "${sub}" (expected brief, rewake, post-tool, session-end, or snippet)`,
+      )
   }
 }
 
@@ -310,18 +323,195 @@ async function cmdHookRewake(ctx: HookCommandEnv, args: readonly string[]): Prom
   })
 }
 
+function resolveLocalHookProfile(ctx: HookCommandEnv): string {
+  const flagAs = typeof ctx.bridgeCtx.flags.as === 'string' ? ctx.bridgeCtx.flags.as.trim() : ''
+  if (flagAs) return flagAs
+  const envAgent = ctx.env['SWARMBOARD_AGENT']?.trim() || ctx.env['SWARMBOARD_PROFILE']?.trim()
+  return envAgent || 'default'
+}
+
+async function cmdHookPostTool(ctx: HookCommandEnv, args: readonly string[]): Promise<number> {
+  const parsed = parseCommandArgs(args, {
+    event: { kind: 'string' },
+    copilot: { kind: 'boolean' },
+    throttle: { kind: 'string' },
+    session: { kind: 'string' },
+    channel: { kind: 'string' },
+    'state-dir': { kind: 'string' },
+    'include-subagents': { kind: 'boolean' },
+    'no-stdin': { kind: 'boolean' },
+    strict: { kind: 'boolean' },
+  })
+  const eventName = getStringFlag(parsed.flags, 'event')
+  const copilot = getBoolFlag(parsed.flags, 'copilot') === true
+  const throttleS = parseDurationSeconds(getStringFlag(parsed.flags, 'throttle'), 'throttle') ?? 20
+  const throttleMs = Math.round(throttleS * 1000)
+  const explicitSession = getStringFlag(parsed.flags, 'session')
+  const channel = getStringFlag(parsed.flags, 'channel')
+  const stateDir = resolveHookStateDir(ctx.env, getStringFlag(parsed.flags, 'state-dir'))
+  const includeSubagents = getBoolFlag(parsed.flags, 'include-subagents') === true
+  const noStdin = getBoolFlag(parsed.flags, 'no-stdin') === true
+  const strict = getBoolFlag(parsed.flags, 'strict') === true
+  const protocolMode = copilot || (eventName !== undefined && eventName.trim().length > 0)
+
+  try {
+    const payload = await readOptionalHookStdin(ctx.io, noStdin)
+    const skipReason = shouldSkipHook(ctx.env, payload, { isStopHook: false, includeSubagents })
+    if (skipReason !== null) {
+      if (ctx.fmt.mode === 'json' && !protocolMode) ctx.fmt.json({ emitted: false, skipped: skipReason })
+      return EXIT_OK
+    }
+
+    const now = Date.now()
+    const profile = resolveLocalHookProfile(ctx)
+    const sessionKey = resolveHookSessionKey(explicitSession, payload, ctx.bridgeCtx.cwd)
+    const cwd = payload.cwd ?? ctx.bridgeCtx.cwd
+    const scopeParts = [profile, sessionKey]
+
+    const started = extractStartedThreadFromToolHook(payload)
+    if (started !== null) {
+      appendHookSessionEvent(stateDir, scopeParts, {
+        sessionId: sessionKey,
+        cwd,
+        thread: started.threadId,
+        ...(started.asked !== undefined ? { asked: { [started.threadId]: started.asked } } : {}),
+        ended: false,
+        at: now,
+      })
+    }
+
+    const existing = loadHookSessionLog(stateDir, scopeParts, now)
+    const hasStartedThreads = (existing?.threads.length ?? 0) > 0
+    if (
+      !hasStartedThreads &&
+      existing !== null &&
+      existing.lastCheckedMs > 0 &&
+      throttleMs > 0 &&
+      now - existing.lastCheckedMs < throttleMs
+    ) {
+      if (ctx.fmt.mode === 'json' && !protocolMode) {
+        ctx.fmt.json({ emitted: false, throttled: true })
+      }
+      return EXIT_OK
+    }
+
+    let client: BoardClient | undefined
+    try {
+      client = await ctx.bridge.connect(ctx.bridgeCtx)
+      const inbox = await client.agentInbox({
+        notificationsLimit: 20,
+        tasksLimit: 10,
+        includeReadyPool: false,
+        ...(channel !== undefined ? { channel } : {}),
+      })
+      const session: HookSessionLog = existing ?? {
+        sessionId: sessionKey,
+        cwd,
+        threads: [],
+        asked: {},
+        reported: {},
+        noted: {},
+        lastCheckedMs: 0,
+        ended: false,
+      }
+      const result = buildSessionScopedHookLines({
+        inbox,
+        session,
+        profile: inbox.profile ?? profile,
+      })
+
+      const delta: Record<string, unknown> = {
+        sessionId: sessionKey,
+        cwd,
+        lastCheckedMs: now,
+        ended: false,
+        at: now,
+      }
+      if (result.ownReplies.length > 0) {
+        delta['reported'] = Object.fromEntries(result.ownReplies.map(r => [r.messageId, now]))
+      }
+      if (result.otherNotes.length > 0) {
+        delta['noted'] = Object.fromEntries(result.otherNotes.map(n => [n.messageId, now]))
+      }
+      appendHookSessionEvent(stateDir, scopeParts, delta)
+
+      if (result.text === null) {
+        if (ctx.fmt.mode === 'json' && !protocolMode) {
+          ctx.fmt.json({ emitted: false, ownReplies: [], otherNotes: [] })
+        }
+        return EXIT_OK
+      }
+
+      if (protocolMode) {
+        ctx.io.stdout(
+          `${formatHookProtocolOutput(result.text, {
+            ...(eventName !== undefined ? { event: eventName } : {}),
+            ...(copilot ? { copilot: true } : {}),
+          })}\n`,
+        )
+      } else if (ctx.fmt.mode === 'json') {
+        ctx.fmt.json({
+          emitted: true,
+          ownReplies: result.ownReplies,
+          otherNotes: result.otherNotes,
+          text: result.text,
+        })
+      } else {
+        ctx.fmt.line(result.text)
+      }
+      return EXIT_OK
+    } finally {
+      await client?.close()
+    }
+  } catch (err) {
+    if (strict) throw err
+    if (ctx.fmt.mode === 'json' && !protocolMode) ctx.fmt.json({ emitted: false, skipped: 'unavailable' })
+    return EXIT_OK
+  }
+}
+
+async function cmdHookSessionEnd(ctx: HookCommandEnv, args: readonly string[]): Promise<number> {
+  const parsed = parseCommandArgs(args, {
+    session: { kind: 'string' },
+    'state-dir': { kind: 'string' },
+    'no-stdin': { kind: 'boolean' },
+  })
+  const explicitSession = getStringFlag(parsed.flags, 'session')
+  const stateDir = resolveHookStateDir(ctx.env, getStringFlag(parsed.flags, 'state-dir'))
+  const noStdin = getBoolFlag(parsed.flags, 'no-stdin') === true
+
+  const payload = await readOptionalHookStdin(ctx.io, noStdin)
+  const profile = resolveLocalHookProfile(ctx)
+  const sessionKey = resolveHookSessionKey(explicitSession, payload, ctx.bridgeCtx.cwd)
+  const cwd = payload.cwd ?? ctx.bridgeCtx.cwd
+  const scopeParts = [profile, sessionKey]
+
+  appendHookSessionEvent(stateDir, scopeParts, {
+    sessionId: sessionKey,
+    cwd,
+    ended: true,
+    at: Date.now(),
+  })
+
+  if (ctx.fmt.mode === 'json') {
+    ctx.fmt.json({ ended: true, sessionId: sessionKey })
+  }
+  return EXIT_OK
+}
+
 async function cmdHookSnippet(ctx: HookCommandEnv, args: readonly string[]): Promise<number> {
   const parsed = parseCommandArgs(args, {
     channel: { kind: 'string' },
     'ready-channel': { kind: 'string' },
     timeout: { kind: 'string' },
     async: { kind: 'boolean', aliases: ['async-rewake'] },
+    'session-scoped': { kind: 'boolean' },
   })
   const rawHarness = parsed.positionals[0]
   if (!isHookSnippetHarness(rawHarness)) {
     throw clientError(
       'invalid_request',
-      `usage: swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async]`,
+      `usage: swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]`,
     )
   }
 
@@ -334,6 +524,7 @@ async function cmdHookSnippet(ctx: HookCommandEnv, args: readonly string[]): Pro
       : {}),
     ...(getStringFlag(parsed.flags, 'timeout') !== undefined ? { timeout: getStringFlag(parsed.flags, 'timeout') } : {}),
     asyncRewake: getBoolFlag(parsed.flags, 'async') === true,
+    sessionScoped: getBoolFlag(parsed.flags, 'session-scoped') === true,
   })
 
   if (ctx.fmt.mode === 'json') {

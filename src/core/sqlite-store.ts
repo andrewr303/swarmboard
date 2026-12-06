@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path'
 import { threadId } from 'node:worker_threads'
 import { BoardError, badRequest, duplicateId, normalizeError } from './errors.ts'
 import { scanJsonl, type JsonlAudit } from './jsonl-audit.ts'
+import { dateBoundMs, parseSearchQuery } from './search-query.ts'
 import {
   META_BOARD_ID,
   META_INSTANCE_FILE,
@@ -119,34 +120,6 @@ function channelSubtreeWhere(column: string, channel: string, subtree: boolean |
 }
 
 const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4))
-
-/**
- * Whether an FTS5 query holds an empty phrase (`""`, `"   "`), which FTS5 reads oddly. Inside a quoted
- * phrase a doubled quote (`""`) is FTS5's way to write one literal quote character, so it is content:
- * it neither closes the phrase nor makes it empty.
- */
-function hasEmptyFtsPhrase(raw: string): boolean {
-  let inQuote = false
-  let emptyPhrase = true
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]!
-    if (ch === '"') {
-      if (!inQuote) {
-        inQuote = true
-        emptyPhrase = true
-      } else if (raw[i + 1] === '"') {
-        emptyPhrase = false
-        i += 1
-      } else {
-        if (emptyPhrase) return true
-        inQuote = false
-      }
-    } else if (inQuote && !/\s/.test(ch)) {
-      emptyPhrase = false
-    }
-  }
-  return false
-}
 
 /**
  * A search's label filter, as conditions on a hit whose message row is `m`: each label must be on
@@ -1394,24 +1367,52 @@ export class SqliteUnifiedStore implements StorageBackend {
 
   ftsSearch(query: FtsSearchQuery): FtsSearchHit[] {
     this.assertOpen()
-    const raw = query.query.trim()
-    if (!raw || hasEmptyFtsPhrase(raw)) {
-      throw badRequest('search query must not be empty', 'invalid_fts_query')
-    }
+    const parsed = parseSearchQuery(query.query)
     const scope = query.scope ?? 'all'
     const limit = Math.max(1, Math.min(query.limit ?? 50, 200))
     const filterFn = query.filter
     const batchSize = filterFn ? Math.max(limit * 4, 100) : limit
-    const hits: FtsSearchHit[] = []
-
-    try {
-      if (scope === 'all' || scope === 'messages') {
-        const params: (string | number)[] = [raw]
-        const where: string[] = ['fts_messages MATCH ?', 'm.deleted = 0']
-        if (query.channel !== undefined) {
-          where.push(channelSubtreeWhere('m.channel', query.channel, query.subtree, params))
+    // Intersect explicit query.channel with inline `in:` filter instead of silently ignoring `in:`.
+    let effectiveChannel: string | undefined = query.channel ?? parsed.filters.channel
+    let effectiveSubtree: boolean | undefined = query.subtree
+    if (query.channel !== undefined && parsed.filters.channel !== undefined) {
+      const inlineCh = parsed.filters.channel
+      if (query.subtree) {
+        if (inlineCh === query.channel || inlineCh.startsWith(`${query.channel}/`)) {
+          effectiveChannel = inlineCh
+          effectiveSubtree = false
+        } else {
+          return []
         }
-        labelWhere(query.labels, where, params)
+      } else if (inlineCh !== query.channel) {
+        return []
+      }
+    }
+    const mergedLabels = [...(query.labels ?? []), ...parsed.filters.labels]
+    const effectiveLabels = mergedLabels.length > 0 ? mergedLabels : undefined
+    const afterMs = parsed.filters.after !== undefined ? dateBoundMs(parsed.filters.after, 'start') : undefined
+    const beforeMs = parsed.filters.before !== undefined ? dateBoundMs(parsed.filters.before, 'end') : undefined
+    const afterIso = afterMs !== undefined ? new Date(afterMs).toISOString() : undefined
+    const beforeIso = beforeMs !== undefined ? new Date(beforeMs).toISOString() : undefined
+
+    const runFtsPass = (ftsExpr: string, matchMode?: 'partial'): FtsSearchHit[] => {
+      const hits: FtsSearchHit[] = []
+
+      if (scope === 'all' || scope === 'messages') {
+        const params: (string | number)[] = [ftsExpr]
+        const where: string[] = ['fts_messages MATCH ?', 'm.deleted = 0']
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('m.channel', effectiveChannel, effectiveSubtree, params))
+        }
+        labelWhere(effectiveLabels, where, params)
+        if (afterMs !== undefined) {
+          params.push(afterMs)
+          where.push('m.created_at >= ?')
+        }
+        if (beforeMs !== undefined) {
+          params.push(beforeMs)
+          where.push('m.created_at <= ?')
+        }
         const stmt = this.db.prepare(
           `SELECT m.id, m.channel, m.thread, m.created_at,
                   snippet(fts_messages, 3, '[', ']', '...', 16) AS snippet,
@@ -1433,18 +1434,27 @@ export class SqliteUnifiedStore implements StorageBackend {
             snippet: r.snippet,
             score: Number(r.score),
             createdAt: new Date(r.created_at).toISOString(),
+            ...(matchMode ? { metadata: { matchMode } } : {}),
           }), filterFn),
         )
       }
 
       if (scope === 'all' || scope === 'tasks') {
-        const params: (string | number)[] = [raw]
+        const params: (string | number)[] = [ftsExpr]
         const where: string[] = ['fts_tasks MATCH ?', '(m.id IS NULL OR m.deleted = 0)']
-        if (query.channel !== undefined) {
-          where.push(channelSubtreeWhere('fts_tasks.channel', query.channel, query.subtree, params))
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('fts_tasks.channel', effectiveChannel, effectiveSubtree, params))
         }
         // A task carries the labels of the message it is (its thread's root's too, as a reply's do).
-        labelWhere(query.labels, where, params)
+        labelWhere(effectiveLabels, where, params)
+        if (afterMs !== undefined) {
+          params.push(afterMs)
+          where.push('m.created_at IS NOT NULL AND m.created_at >= ?')
+        }
+        if (beforeMs !== undefined) {
+          params.push(beforeMs)
+          where.push('m.created_at IS NOT NULL AND m.created_at <= ?')
+        }
         const stmt = this.db.prepare(
           `SELECT fts_tasks.task_id, fts_tasks.channel, COALESCE(bt.state, fts_tasks.state) AS state,
                   m.thread, m.created_at,
@@ -1476,21 +1486,29 @@ export class SqliteUnifiedStore implements StorageBackend {
             snippet: r.snippet,
             score: Number(r.score),
             createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date(0).toISOString(),
-            metadata: { state: r.state },
+            metadata: matchMode ? { state: r.state, matchMode } : { state: r.state },
           }), filterFn),
         )
       }
 
       // Knowledge entries carry no labels, so a search filtered by label finds none of them.
-      if ((scope === 'all' || scope === 'knowledge') && !(query.labels && query.labels.length > 0)) {
-        const params: (string | number)[] = [raw]
+      if ((scope === 'all' || scope === 'knowledge') && !(effectiveLabels && effectiveLabels.length > 0)) {
+        const params: (string | number)[] = [ftsExpr]
         const where: string[] = ['fts_knowledge MATCH ?', '(k.id IS NULL OR k.valid = 1)']
-        if (query.channel !== undefined) {
-          where.push(channelSubtreeWhere('fts_knowledge.channel', query.channel, query.subtree, params))
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('fts_knowledge.channel', effectiveChannel, query.subtree, params))
         }
         if (query.deptId !== undefined) {
           params.push(query.deptId)
           where.push('fts_knowledge.dept_id = ?')
+        }
+        if (afterIso !== undefined) {
+          params.push(afterIso)
+          where.push("k.created_at IS NOT NULL AND k.created_at != '' AND k.created_at >= ?")
+        }
+        if (beforeIso !== undefined) {
+          params.push(beforeIso)
+          where.push("k.created_at IS NOT NULL AND k.created_at != '' AND k.created_at <= ?")
         }
         const stmt = this.db.prepare(
           `SELECT fts_knowledge.entry_id, fts_knowledge.channel, fts_knowledge.dept_id,
@@ -1514,19 +1532,191 @@ export class SqliteUnifiedStore implements StorageBackend {
           score: number
         }
         hits.push(
+          ...this.collectHits<Row>(stmt, params, limit, batchSize, (r) => {
+            const metadata: Record<string, unknown> = {}
+            if (r.dept_id) metadata.deptId = r.dept_id
+            if (matchMode) metadata.matchMode = matchMode
+            return {
+              kind: 'knowledge',
+              id: r.entry_id,
+              channel: r.channel || null,
+              thread: null,
+              title: r.title,
+              snippet: r.snippet,
+              score: Number(r.score),
+              createdAt: r.created_at || new Date(0).toISOString(),
+              ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+            }
+          }, filterFn),
+        )
+      }
+
+      return hits.sort((a, b) => a.score - b.score).slice(0, limit)
+    }
+
+    const runFilterOnlyScan = (): FtsSearchHit[] => {
+      const hits: FtsSearchHit[] = []
+      const toSnippet = (text: string): string => {
+        const flat = text.replace(/\s+/g, ' ').trim()
+        return flat.length > 200 ? `${flat.slice(0, 197)}...` : flat
+      }
+
+      if (scope === 'all' || scope === 'messages') {
+        const params: (string | number)[] = []
+        const where: string[] = ['m.deleted = 0']
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('m.channel', effectiveChannel, effectiveSubtree, params))
+        }
+        labelWhere(effectiveLabels, where, params)
+        if (afterMs !== undefined) {
+          params.push(afterMs)
+          where.push('m.created_at >= ?')
+        }
+        if (beforeMs !== undefined) {
+          params.push(beforeMs)
+          where.push('m.created_at <= ?')
+        }
+        const stmt = this.db.prepare(
+          `SELECT m.id, m.channel, m.thread, m.created_at, m.text
+           FROM board_messages m
+           WHERE ${where.join(' AND ')}
+           ORDER BY m.id DESC
+           LIMIT ? OFFSET ?`,
+        )
+        type Row = { id: number; channel: string; thread: string; created_at: number; text: string }
+        hits.push(
+          ...this.collectHits<Row>(stmt, params, limit, batchSize, (r) => ({
+            kind: 'message',
+            id: String(r.id),
+            channel: r.channel,
+            thread: r.thread,
+            title: null,
+            snippet: toSnippet(r.text),
+            score: 0,
+            createdAt: new Date(r.created_at).toISOString(),
+          }), filterFn),
+        )
+      }
+
+      if (scope === 'all' || scope === 'tasks') {
+        const params: (string | number)[] = []
+        const where: string[] = ['(m.id IS NULL OR m.deleted = 0)']
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('fts_tasks.channel', effectiveChannel, effectiveSubtree, params))
+        }
+        labelWhere(effectiveLabels, where, params)
+        if (afterMs !== undefined) {
+          params.push(afterMs)
+          where.push('m.created_at IS NOT NULL AND m.created_at >= ?')
+        }
+        if (beforeMs !== undefined) {
+          params.push(beforeMs)
+          where.push('m.created_at IS NOT NULL AND m.created_at <= ?')
+        }
+        const stmt = this.db.prepare(
+          `SELECT fts_tasks.task_id, fts_tasks.channel, COALESCE(bt.state, fts_tasks.state) AS state,
+                  fts_tasks.body, m.thread, m.created_at
+           FROM fts_tasks
+           LEFT JOIN board_messages m ON m.id = CAST(fts_tasks.task_id AS INTEGER)
+           LEFT JOIN board_tasks bt ON bt.task_id = CAST(fts_tasks.task_id AS INTEGER)
+           WHERE ${where.join(' AND ')}
+           ORDER BY CAST(fts_tasks.task_id AS INTEGER) DESC
+           LIMIT ? OFFSET ?`,
+        )
+        type Row = {
+          task_id: string
+          channel: string
+          state: string
+          body: string
+          thread: string | null
+          created_at: number | null
+        }
+        hits.push(
+          ...this.collectHits<Row>(stmt, params, limit, batchSize, (r) => ({
+            kind: 'task',
+            id: String(r.task_id),
+            channel: r.channel,
+            thread: r.thread ?? String(r.task_id),
+            title: null,
+            snippet: toSnippet(r.body),
+            score: 0,
+            createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date(0).toISOString(),
+            metadata: { state: r.state },
+          }), filterFn),
+        )
+      }
+
+      if ((scope === 'all' || scope === 'knowledge') && !(effectiveLabels && effectiveLabels.length > 0)) {
+        const params: (string | number)[] = []
+        const where: string[] = ['k.valid = 1']
+        if (effectiveChannel !== undefined) {
+          where.push(channelSubtreeWhere('k.channel', effectiveChannel, effectiveSubtree, params))
+        }
+        if (query.deptId !== undefined) {
+          params.push(query.deptId)
+          where.push('k.dept_id = ?')
+        }
+        if (afterIso !== undefined) {
+          params.push(afterIso)
+          where.push("k.created_at != '' AND k.created_at >= ?")
+        }
+        if (beforeIso !== undefined) {
+          params.push(beforeIso)
+          where.push("k.created_at != '' AND k.created_at <= ?")
+        }
+        const stmt = this.db.prepare(
+          `SELECT k.id, k.channel, k.dept_id, k.title, k.body, k.created_at
+           FROM knowledge_entries k
+           WHERE ${where.join(' AND ')}
+           ORDER BY k.created_at DESC, k.id ASC
+           LIMIT ? OFFSET ?`,
+        )
+        type Row = {
+          id: string
+          channel: string
+          dept_id: string | null
+          title: string
+          body: string
+          created_at: string
+        }
+        hits.push(
           ...this.collectHits<Row>(stmt, params, limit, batchSize, (r) => ({
             kind: 'knowledge',
-            id: r.entry_id,
+            id: r.id,
             channel: r.channel || null,
             thread: null,
             title: r.title,
-            snippet: r.snippet,
-            score: Number(r.score),
+            snippet: toSnippet(r.body),
+            score: 0,
             createdAt: r.created_at || new Date(0).toISOString(),
             ...(r.dept_id ? { metadata: { deptId: r.dept_id } } : {}),
           }), filterFn),
         )
       }
+
+      return hits
+        .sort((a, b) => {
+          const cmp = b.createdAt.localeCompare(a.createdAt)
+          if (cmp !== 0) return cmp
+          const numA = Number(a.id)
+          const numB = Number(b.id)
+          if (Number.isFinite(numA) && Number.isFinite(numB)) {
+            return numB - numA
+          }
+          return b.id.localeCompare(a.id)
+        })
+        .slice(0, limit)
+    }
+
+    try {
+      if (parsed.ftsQuery === null) {
+        return runFilterOnlyScan()
+      }
+      const primary = runFtsPass(parsed.ftsQuery)
+      if (primary.length === 0 && parsed.fallbackOrQuery !== null) {
+        return runFtsPass(parsed.fallbackOrQuery, 'partial')
+      }
+      return primary
     } catch (error) {
       if (isFtsSyntaxError(error)) {
         throw badRequest(
@@ -1536,8 +1726,6 @@ export class SqliteUnifiedStore implements StorageBackend {
       }
       throw error
     }
-
-    return hits.sort((a, b) => a.score - b.score).slice(0, limit)
   }
 
   close(): void {

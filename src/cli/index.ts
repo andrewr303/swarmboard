@@ -6,6 +6,8 @@ import { CLIENT_VERSION } from '../client/version.ts'
 import { parseGlobalArgs } from './args.ts'
 import type { CliBridgeContext, CliHostBridge, CliIo } from './bridge.ts'
 import { cmdArtifact, cmdAsk, cmdAsks, cmdDrafts, cmdRespond, cmdReview } from './commands/collab.ts'
+import { cmdContext } from './commands/context.ts'
+import { cmdDiscuss } from './commands/discuss.ts'
 import { cmdHook } from './commands/hook.ts'
 import {
   cmdBackup,
@@ -49,6 +51,8 @@ import {
 } from './commands/social.ts'
 import { cmdSwarm } from './commands/swarm.ts'
 import { cmdTasks } from './commands/tasks.ts'
+import { cmdTeam, cmdTemplate } from './commands/team.ts'
+import { cmdWatch } from './commands/watch.ts'
 import { COMMAND_HELP, MAIN_HELP } from './help.ts'
 import {
   collectEnvSecrets,
@@ -102,6 +106,9 @@ const CANONICAL_COMMAND_ALIASES: Readonly<Record<string, string>> = {
   tokens: 'token',
   hooks: 'hook',
   swarms: 'swarm',
+  ctx: 'context',
+  templates: 'template',
+  discussion: 'discuss',
 }
 
 function canonicalCommand(cmd: string): string {
@@ -276,4 +283,9 @@ const CLIENT_HANDLERS: Readonly<Record<string, (ctx: CommandEnv, args: readonly 
   tasks: cmdTasks,
   feedback: cmdFeedback,
   search: cmdSearch,
+  context: cmdContext,
+  team: cmdTeam,
+  template: cmdTemplate,
+  discuss: cmdDiscuss,
+  watch: cmdWatch,
 }

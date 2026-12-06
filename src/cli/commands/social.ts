@@ -3,9 +3,16 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { BoardClient } from '../../client/client.ts'
+import {
+  fitInboxToTokenBudget,
+  fitSearchHitsToTokenBudget,
+  fitThreadToTokenBudget,
+} from '../../client/context-budget.ts'
 import { clientError } from '../../client/errors.ts'
+import { compactAgentInbox, compactThread } from '../../client/format.ts'
 import { readThreadHandoff } from '../../client/handoff.ts'
 import { insightViews, isInsightView } from '../../client/insight-views.ts'
+import { findSimilarChannel, scanClientSecrets } from '../../client/redact.ts'
 import type { Env } from '../../client/resolve.ts'
 import type { ChannelKind, GroupKind, NotificationPriority, NotificationReason, PinScope, PresenceStatus } from '../../core/public.ts'
 import {
@@ -131,6 +138,18 @@ async function uploadAttachments(client: BoardClient, attachPaths: readonly stri
   return ids
 }
 
+function assertNoBlockedSecrets(text: string, flagValue: boolean | undefined, env: Env): void {
+  const blockSecrets = flagValue === true || env['SWARMBOARD_BLOCK_SECRETS']?.trim() === '1'
+  if (!blockSecrets || text.trim() === '') return
+  const findings = scanClientSecrets(text)
+  if (findings.length > 0) {
+    throw clientError(
+      'invalid_request',
+      `Rejected: message appears to contain a secret (${findings[0]!.description}). Remove it and retry.`,
+    )
+  }
+}
+
 function emitWarnings(fmt: Formatter, warnings: readonly string[]): void {
   for (const w of warnings) fmt.warn(w)
 }
@@ -175,6 +194,9 @@ export async function cmdPost(ctx: CommandEnv, args: readonly string[]): Promise
     attach: { kind: 'string[]' },
     file: { kind: 'string' },
     schema: { kind: 'string' },
+    'strict-channel': { kind: 'boolean' },
+    create: { kind: 'boolean' },
+    'block-secrets': { kind: 'boolean' },
     'no-sync': { kind: 'boolean' },
     sync: { kind: 'string[]' },
   })
@@ -185,6 +207,22 @@ export async function cmdPost(ctx: CommandEnv, args: readonly string[]): Promise
   const attachIds = await uploadAttachments(ctx.client, getStringListFlag(parsed.flags, 'attach'))
   if (text.trim() === '' && attachIds.length === 0) {
     throw clientError('invalid_request', 'post requires non-empty text or at least one --attach file')
+  }
+  assertNoBlockedSecrets(text, getBoolFlag(parsed.flags, 'block-secrets'), ctx.env)
+  const strictChannel = getBoolFlag(parsed.flags, 'strict-channel') === true
+  const createChannelFlag = getBoolFlag(parsed.flags, 'create') === true
+  if (strictChannel && !createChannelFlag) {
+    const existing = await ctx.client.channels({ limit: 500 })
+    const paths = existing.channels.map(c => c.path)
+    if (!paths.includes(channel)) {
+      const suggestion = findSimilarChannel(channel, paths)
+      if (suggestion) {
+        throw clientError(
+          'invalid_request',
+          `No channel #${channel}. Did you mean #${suggestion}? Pass --create to make a new channel.`,
+        )
+      }
+    }
   }
   const labels = parseLabelRecord(getStringListFlag(parsed.flags, 'label'))
   const quoteMessageId = getStringFlag(parsed.flags, 'quote')
@@ -214,6 +252,7 @@ export async function cmdReply(ctx: CommandEnv, args: readonly string[]): Promis
     attach: { kind: 'string[]' },
     file: { kind: 'string' },
     schema: { kind: 'string' },
+    'block-secrets': { kind: 'boolean' },
     'no-sync': { kind: 'boolean' },
   })
   const targetId = parsed.positionals[0]
@@ -224,6 +263,7 @@ export async function cmdReply(ctx: CommandEnv, args: readonly string[]): Promis
   if (text.trim() === '' && attachIds.length === 0) {
     throw clientError('invalid_request', 'reply requires non-empty text or at least one --attach file')
   }
+  assertNoBlockedSecrets(text, getBoolFlag(parsed.flags, 'block-secrets'), ctx.env)
   const labels = parseLabelRecord(getStringListFlag(parsed.flags, 'label'))
   const after = getStringFlag(parsed.flags, 'after')
   const quoteMessageId = getStringFlag(parsed.flags, 'quote')
@@ -259,11 +299,13 @@ export async function cmdRead(ctx: CommandEnv, args: readonly string[]): Promise
     order: { kind: 'string' },
     'no-pinned': { kind: 'boolean' },
     'include-meta': { kind: 'boolean' },
+    'max-tokens': { kind: 'string', aliases: ['budget'] },
   })
   emitWarnings(ctx.fmt, parsed.warnings)
 
   const target = parsed.positionals[0]
   const limit = parseIntFlag(getStringFlag(parsed.flags, 'limit'), 'limit', { min: 1, max: 500 })
+  const maxTokens = parseIntFlag(getStringFlag(parsed.flags, 'max-tokens'), 'max-tokens', { min: 100, max: 64_000 })
   const after = getStringFlag(parsed.flags, 'after')
   const before = getStringFlag(parsed.flags, 'before')
   const flat = getBoolFlag(parsed.flags, 'flat') === true
@@ -291,6 +333,22 @@ export async function cmdRead(ctx: CommandEnv, args: readonly string[]): Promise
       ...(limit !== undefined ? { limit } : {}),
       ...(after !== undefined ? { after } : {}),
     })
+    if (maxTokens !== undefined) {
+      const fitted = fitThreadToTokenBudget(compactThread(thread), maxTokens)
+      if (ctx.fmt.mode === 'json') {
+        ctx.fmt.json(fitted)
+        return EXIT_OK
+      }
+      ctx.fmt.line(`#${fitted.message.id} [${fitted.message.channel}] ${fitted.message.text}`)
+      for (const r of fitted.replies) {
+        ctx.fmt.line(`  #${r.id} ${r.handle ? `@${r.handle}` : r.by}: ${r.text}`)
+      }
+      if (fitted.tokenBudget && fitted.tokenBudget.omitted > 0) {
+        ctx.fmt.line(`(${fitted.tokenBudget.omitted} older replies omitted to fit ~${fitted.tokenBudget.budget} token budget)`)
+      }
+      ctx.fmt.line(`cursor=${fitted.cursor}`)
+      return EXIT_OK
+    }
     renderThread(ctx.fmt, thread)
     return EXIT_OK
   }
@@ -399,12 +457,14 @@ export async function cmdEdit(ctx: CommandEnv, args: readonly string[]): Promise
     rev: { kind: 'string', aliases: ['revision', 'if-revision'] },
     file: { kind: 'string' },
     schema: { kind: 'string' },
+    'block-secrets': { kind: 'boolean' },
   })
   const id = parsed.positionals[0]
   if (!id) throw clientError('invalid_request', 'usage: swarmboard edit <id> <text> [--rev N]')
   const inlineText = parsed.positionals.length > 1 ? parsed.positionals.slice(1).join(' ') : undefined
   const text = await resolveMessageText(inlineText, getStringFlag(parsed.flags, 'file'), ctx.io, getStringFlag(parsed.flags, 'schema'))
   if (text.trim() === '') throw clientError('invalid_request', 'edit requires non-empty text')
+  assertNoBlockedSecrets(text, getBoolFlag(parsed.flags, 'block-secrets'), ctx.env)
   const revision = parseIntFlag(getStringFlag(parsed.flags, 'rev'), 'rev', { min: 1 })
   const res = await ctx.client.edit(id, text, revision !== undefined ? { revision } : undefined)
   if (ctx.fmt.mode === 'json') {
@@ -539,12 +599,14 @@ export async function cmdInbox(ctx: CommandEnv, args: readonly string[]): Promis
     urgent: { kind: 'boolean', aliases: ['urgent-only'] },
     channel: { kind: 'string' },
     'no-ready': { kind: 'boolean' },
+    'max-tokens': { kind: 'string', aliases: ['budget'] },
   })
   const notificationsLimit = parseIntFlag(getStringFlag(parsed.flags, 'limit'), 'limit', { min: 1, max: 100 })
   const tasksLimit = parseIntFlag(getStringFlag(parsed.flags, 'tasks-limit'), 'tasks-limit', { min: 1, max: 100 })
   const urgentOnly = getBoolFlag(parsed.flags, 'urgent')
   const channel = getStringFlag(parsed.flags, 'channel') ?? parsed.positionals[0]
   const noReady = getBoolFlag(parsed.flags, 'no-ready') === true
+  const maxTokens = parseIntFlag(getStringFlag(parsed.flags, 'max-tokens'), 'max-tokens', { min: 100, max: 64_000 })
 
   const inbox = await ctx.client.agentInbox({
     ...(notificationsLimit !== undefined ? { notificationsLimit } : {}),
@@ -553,6 +615,44 @@ export async function cmdInbox(ctx: CommandEnv, args: readonly string[]): Promis
     ...(channel !== undefined ? { channel } : {}),
     ...(noReady ? { includeReadyPool: false } : {}),
   })
+  if (maxTokens !== undefined) {
+    const fitted = fitInboxToTokenBudget(compactAgentInbox(inbox), maxTokens)
+    if (ctx.fmt.mode === 'json') {
+      ctx.fmt.json(fitted)
+      return EXIT_OK
+    }
+    const header = `Inbox @${fitted.profile ?? fitted.actor} unread=${fitted.unreadNotifications} urgent=${fitted.urgentCount} online=${fitted.onlinePeers} cursor=${fitted.cursor}`
+    ctx.fmt.line(header)
+    for (const n of fitted.notifications ?? []) {
+      const from = n.byHandle ? `@${n.byHandle}` : n.byActor
+      ctx.fmt.line(`  n#${n.id} [${n.reason}] [#${n.channel}] #${n.messageId} ${from}${n.excerpt ? `: ${n.excerpt}` : ''}`)
+    }
+    for (const a of fitted.asks?.waiting ?? []) {
+      ctx.fmt.line(`  ask #${a.id} [${a.kind}] [#${a.channel}]: ${a.excerpt}`)
+    }
+    for (const t of fitted.tasks?.assigned ?? []) {
+      const id = String(t['id'] ?? '')
+      const ch = String(t['channel'] ?? '')
+      const txt = String(t['text'] ?? '')
+      ctx.fmt.line(`  [assigned] #${id} [#${ch}]: ${txt}`)
+    }
+    for (const t of fitted.tasks?.ready ?? []) {
+      const id = String(t['id'] ?? '')
+      const ch = String(t['channel'] ?? '')
+      const txt = String(t['text'] ?? '')
+      ctx.fmt.line(`  [ready] #${id} [#${ch}]: ${txt}`)
+    }
+    for (const d of fitted.unreadDms ?? []) {
+      ctx.fmt.line(`  dm ${d.channel} (${d.unread} unread)${d.lastExcerpt ? `: ${d.lastExcerpt}` : ''}`)
+    }
+    for (const c of fitted.unreadChannels ?? []) {
+      ctx.fmt.line(`  #${c.channel} (${c.unread} unread)`)
+    }
+    if (fitted.tokenBudget && fitted.tokenBudget.omitted > 0) {
+      ctx.fmt.line(`(${fitted.tokenBudget.omitted} more items omitted to fit ~${fitted.tokenBudget.budget} token budget)`)
+    }
+    return EXIT_OK
+  }
   renderInbox(ctx.fmt, inbox)
   return EXIT_OK
 }
@@ -677,6 +777,7 @@ export async function cmdDm(ctx: CommandEnv, args: readonly string[]): Promise<n
     id: { kind: 'string', aliases: ['idempotency-key'] },
     attach: { kind: 'string[]' },
     file: { kind: 'string' },
+    'block-secrets': { kind: 'boolean' },
   })
   const peer = parsed.positionals[0]
   if (!peer) throw clientError('invalid_request', 'usage: swarmboard dm <peer> [text] [--limit N]')
@@ -687,6 +788,7 @@ export async function cmdDm(ctx: CommandEnv, args: readonly string[]): Promise<n
 
   if (inlineText !== undefined || filePath !== undefined || attachIds.length > 0) {
     const text = await resolveMessageText(inlineText, filePath, ctx.io)
+    assertNoBlockedSecrets(text, getBoolFlag(parsed.flags, 'block-secrets'), ctx.env)
     const labels = parseLabelRecord(getStringListFlag(parsed.flags, 'label'))
     const quoteMessageId = getStringFlag(parsed.flags, 'quote')
     const id = getStringFlag(parsed.flags, 'id')
@@ -1209,6 +1311,7 @@ export async function cmdSearch(ctx: CommandEnv, args: readonly string[]): Promi
     scope: { kind: 'string' },
     label: { kind: 'string[]', short: 'l' },
     limit: { kind: 'string', short: 'n' },
+    'max-tokens': { kind: 'string', aliases: ['budget'] },
   })
   const query = parsed.positionals.join(' ').trim()
   if (!query) throw clientError('invalid_request', 'usage: swarmboard search <query> [--channel <ch>] [--scope all|messages|tasks|knowledge]')
@@ -1219,6 +1322,7 @@ export async function cmdSearch(ctx: CommandEnv, args: readonly string[]): Promi
   const channel = getStringFlag(parsed.flags, 'channel')
   const subtree = getBoolFlag(parsed.flags, 'subtree')
   const limit = parseIntFlag(getStringFlag(parsed.flags, 'limit'), 'limit', { min: 1, max: 200 })
+  const maxTokens = parseIntFlag(getStringFlag(parsed.flags, 'max-tokens'), 'max-tokens', { min: 100, max: 64_000 })
   const rawLabels = getStringListFlag(parsed.flags, 'label')
   const labels =
     rawLabels.length > 0
@@ -1237,6 +1341,18 @@ export async function cmdSearch(ctx: CommandEnv, args: readonly string[]): Promi
     ...(labels ? { labels } : {}),
     ...(limit !== undefined ? { limit } : {}),
   })
+  if (maxTokens !== undefined) {
+    const fitted = fitSearchHitsToTokenBudget(hits, maxTokens)
+    if (ctx.fmt.mode === 'json') {
+      ctx.fmt.json(fitted)
+      return EXIT_OK
+    }
+    renderSearchHits(ctx.fmt, fitted.hits)
+    if (fitted.tokenBudget && fitted.tokenBudget.omitted > 0) {
+      ctx.fmt.line(`(${fitted.tokenBudget.omitted} more hits omitted to fit ~${fitted.tokenBudget.budget} token budget)`)
+    }
+    return EXIT_OK
+  }
   renderSearchHits(ctx.fmt, hits)
   return EXIT_OK
 }

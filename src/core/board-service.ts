@@ -161,6 +161,8 @@ import {
   resolveRecipient,
 } from './social.ts'
 import type { FtsSearchHit, FtsSearchQuery, SchemaInfo, StorageBackend, StoredEvent } from './storage.ts'
+import { parseSearchQuery, type SearchStatusFilter } from './search-query.ts'
+import { hasSecret } from './secrets.ts'
 import { identityOf, type PostedRoot, type TaskHost, type TaskRootInput, type TaskRootOption } from './tasks/host.ts'
 import { RESERVED_SYSTEM_IDS, SCHEDULE_ACTOR_ID, systemAuthor } from './system.ts'
 import { TaskService, type TaskServiceOptions } from './tasks/task-service.ts'
@@ -2451,6 +2453,11 @@ export type BoardServiceOptions = {
    * safety poll (WakeBridge.serviceOptions()).
    */
   eventsWaitPollMs?: number
+  /**
+   * When true, `postMessage` and `editMessage` reject text that appears to contain a secret
+   * with 400 `invalid_request`. Defaults to `false`.
+   */
+  blockSecrets?: boolean
 }
 
 /**
@@ -2495,6 +2502,11 @@ type GrantRow = {
 /** The grants as stored, to tell whether they changed: each one's ID, sequence, principals and can. */
 const grantsKey = (rows: readonly GrantRow[]): string =>
   JSON.stringify(rows.map((r) => [r.id, Number(r.seq), r.principals_json, r.can_json]))
+
+const SEARCH_OPEN_TASK_STATES = new Set(['waiting', 'ready', 'claimed', 'blocked'])
+const SEARCH_ACCEPTED_REACTIONS = new Set(['check', 'white_check_mark', 'heavy_check_mark', '✅', '✔️'])
+const SEARCH_POSITIVE_REACTIONS = new Set(['thumbs_up', '+1', 'thumbsup', '👍'])
+const SEARCH_NEGATIVE_REACTIONS = new Set(['thumbs_down', '-1', 'thumbsdown', '👎'])
 
 export class BoardService {
   /** The storage it runs on: any StorageBackend, so the M2 engines share it through the interface. */
@@ -3946,6 +3958,15 @@ export class BoardService {
       throw textTooLong()
     }
     const input = PostBodySchema.parse(rawInput)
+    if (this.options.blockSecrets && (internalOpts?.from ?? null) === null) {
+      const secretFinding = hasSecret(input.text)
+      if (secretFinding) {
+        throw badRequest(
+          `Rejected: message appears to contain a secret (${secretFinding.description}). Remove it and retry.`,
+          'invalid_request',
+        )
+      }
+    }
     checkAttachmentCount(input.attachments)
     if (input.id !== undefined && !internalOpts?.trustedId) ownId(caller.principal.id, input.id)
     if (input.labels) {
@@ -4343,6 +4364,15 @@ export class BoardService {
       throw textTooLong()
     }
     const input = EditBodySchema.parse(rawInput)
+    if (this.options.blockSecrets && (internalOpts?.from ?? null) === null) {
+      const secretFinding = hasSecret(input.text)
+      if (secretFinding) {
+        throw badRequest(
+          `Rejected: message appears to contain a secret (${secretFinding.description}). Remove it and retry.`,
+          'invalid_request',
+        )
+      }
+    }
     const msgId = resolveMessageId(this.store.db, id)
     const fromKey = internalOpts?.from ?? null
     const asAuthor = internalOpts?.asAuthor ?? true
@@ -7944,22 +7974,258 @@ export class BoardService {
   }
 
   // ==========================================================================
-  // F14: Hybrid FTS5 Search (ACL-Filtered)
+  // F14: Hybrid FTS5 Search (ACL-Filtered, Inline Filters & Relevance Reranking)
   // ==========================================================================
 
   search(caller: CallerContext, rawQuery: FtsSearchQuery): FtsSearchHit[] {
     const { caller: access } = this.requireAdmitted(caller)
     const parsed = SearchQuerySchema.parse(rawQuery)
     const query = parsed as FtsSearchQuery
+    const parsedSearch = parseSearchQuery(query.query)
+    const fromFilter = parsedSearch.filters.from?.toLowerCase()
+    const statusFilter = parsedSearch.filters.status
     const callerFilter = query.filter
-    return this.store.ftsSearch({
+    const requestedLimit = Math.max(1, Math.min(query.limit ?? 50, 200))
+    const scope = query.scope ?? 'all'
+    const shouldRerank = parsedSearch.ftsQuery !== null && (scope === 'all' || scope === 'messages')
+    const fetchLimit = shouldRerank ? Math.min(200, Math.max(requestedLimit * 4, 50)) : requestedLimit
+
+    const db = this.store.db
+    const hasCollab = this.hasCollabTables()
+    const msgCache = new Map<number, StoredMessage | null>()
+    const actorHandleCache = new Map<string, string | null>()
+    const replyExistsCache = new Map<number, boolean>()
+    const askStateCache = new Map<number, string | null>()
+    const answeredRespCache = new Map<number, boolean>()
+    const taskRowCache = new Map<number, { state: string; result: string | null } | null>()
+
+    const loadMsg = (id: number): StoredMessage | null => {
+      if (!Number.isInteger(id) || id <= 0) return null
+      if (msgCache.has(id)) return msgCache.get(id)!
+      const row = db.prepare('SELECT data FROM board_messages WHERE id = ? AND deleted = 0').get(id) as
+        | { data: string }
+        | undefined
+      const msg = row ? (JSON.parse(row.data) as StoredMessage) : null
+      msgCache.set(id, msg)
+      return msg
+    }
+
+    const handleLowerOf = (actorId: string): string | null => {
+      if (actorHandleCache.has(actorId)) return actorHandleCache.get(actorId)!
+      const row = db.prepare('SELECT handle_lower FROM board_actors WHERE id = ?').get(actorId) as
+        | { handle_lower?: string }
+        | undefined
+      const handle = row?.handle_lower ?? null
+      actorHandleCache.set(actorId, handle)
+      return handle
+    }
+
+    const hasNonDeletedReply = (rootId: number): boolean => {
+      if (replyExistsCache.has(rootId)) return replyExistsCache.get(rootId)!
+      const exists =
+        db.prepare('SELECT 1 FROM board_messages WHERE re = ? AND deleted = 0 LIMIT 1').get(rootId) !== undefined
+      replyExistsCache.set(rootId, exists)
+      return exists
+    }
+
+    const askStateOf = (msgId: number): string | null => {
+      if (!hasCollab) return null
+      if (askStateCache.has(msgId)) return askStateCache.get(msgId)!
+      const row = db.prepare('SELECT state FROM board_asks WHERE message_id = ?').get(msgId) as
+        | { state?: string }
+        | undefined
+      const state = row?.state ?? null
+      askStateCache.set(msgId, state)
+      return state
+    }
+
+    const isResponseToAnsweredAsk = (msgId: number): boolean => {
+      if (!hasCollab) return false
+      if (answeredRespCache.has(msgId)) return answeredRespCache.get(msgId)!
+      const exists =
+        db
+          .prepare(
+            "SELECT 1 FROM board_responses r JOIN board_asks a ON a.message_id = r.ask_id WHERE r.message_id = ? AND a.state = 'answered' LIMIT 1",
+          )
+          .get(msgId) !== undefined
+      answeredRespCache.set(msgId, exists)
+      return exists
+    }
+
+    const taskRowOf = (taskId: number): { state: string; result: string | null } | null => {
+      if (!Number.isInteger(taskId) || taskId <= 0) return null
+      if (taskRowCache.has(taskId)) return taskRowCache.get(taskId)!
+      const row = db.prepare('SELECT state, result FROM board_tasks WHERE task_id = ?').get(taskId) as
+        | { state: string; result: string | null }
+        | undefined
+      const val = row ?? null
+      taskRowCache.set(taskId, val)
+      return val
+    }
+
+    const threadHasAcceptedReaction = (rootId: number): boolean => {
+      const rootMsg = loadMsg(rootId)
+      if (rootMsg && this.hasAcceptedReaction(rootMsg)) return true
+      const rows = db.prepare('SELECT data FROM board_messages WHERE re = ? AND deleted = 0').all(rootId) as Array<{
+        data: string
+      }>
+      for (const row of rows) {
+        const reply = JSON.parse(row.data) as StoredMessage
+        if (this.hasAcceptedReaction(reply)) return true
+      }
+      return false
+    }
+
+    const actorMatchesFrom = (actorId: string, profile: string | null, target: string): boolean => {
+      if (actorId.toLowerCase() === target) return true
+      if (profile !== null && profile.toLowerCase() === target) return true
+      const handle = handleLowerOf(actorId)
+      return handle !== null && (handle === target || handle.endsWith(`/${target}`))
+    }
+
+    const matchesFrom = (hit: FtsSearchHit, target: string): boolean => {
+      if (hit.kind === 'message' || hit.kind === 'task') {
+        const numId = Number(hit.id)
+        const msg = loadMsg(numId)
+        if (msg) return actorMatchesFrom(msg.by.actor, msg.by.profile, target)
+        if (hit.kind === 'task' && Number.isInteger(numId) && numId > 0) {
+          const row = db.prepare('SELECT by_actor FROM board_tasks WHERE task_id = ?').get(numId) as
+            | { by_actor?: string }
+            | undefined
+          if (row?.by_actor) return actorMatchesFrom(row.by_actor, null, target)
+        }
+        return false
+      }
+      const row = db.prepare('SELECT promoted_by FROM knowledge_entries WHERE id = ?').get(hit.id) as
+        | { promoted_by?: string }
+        | undefined
+      if (!row?.promoted_by) return false
+      return actorMatchesFrom(row.promoted_by, null, target)
+    }
+
+    const matchesStatus = (hit: FtsSearchHit, status: SearchStatusFilter): boolean => {
+      if (hit.kind === 'knowledge') return false
+      const numId = Number(hit.id)
+
+      if (status === 'task') {
+        if (hit.kind === 'task') return true
+        return taskRowOf(numId) !== null
+      }
+
+      if (hit.kind === 'task') {
+        const task = taskRowOf(numId)
+        const state = task?.state ?? String(hit.metadata?.state ?? '')
+        if (status === 'open') return SEARCH_OPEN_TASK_STATES.has(state)
+        if (status === 'answered') return state === 'completed'
+        return SEARCH_OPEN_TASK_STATES.has(state) && !hasNonDeletedReply(numId)
+      }
+
+      const msg = loadMsg(numId)
+      if (!msg) return false
+      const askState = askStateOf(msg.id)
+      const task = taskRowOf(msg.id)
+
+      if (status === 'open') {
+        if (askState !== null) return askState === 'open'
+        if (task !== null) return SEARCH_OPEN_TASK_STATES.has(task.state)
+        if (msg.re !== null) return false
+        const labelState = (msg.labels.status ?? msg.labels.state ?? '').toLowerCase()
+        if (labelState === 'closed' || labelState === 'resolved' || labelState === 'done') return false
+        if (labelState === 'open') return true
+        return !hasNonDeletedReply(msg.id) && !this.hasAcceptedReaction(msg)
+      }
+
+      if (status === 'answered') {
+        if (askState !== null) return askState === 'answered'
+        if (this.hasAcceptedReaction(msg)) return true
+        if (isResponseToAnsweredAsk(msg.id)) return true
+        if (task !== null && task.state === 'completed') return true
+        if (msg.re === null) {
+          return hasNonDeletedReply(msg.id) || threadHasAcceptedReaction(msg.id)
+        }
+        return askStateOf(msg.re) !== 'open'
+      }
+
+      // status === 'unanswered'
+      if (askState !== null) return askState === 'open'
+      if (msg.re !== null) return false
+      if (this.hasAcceptedReaction(msg)) return false
+      if (task !== null && !SEARCH_OPEN_TASK_STATES.has(task.state)) return false
+      return !hasNonDeletedReply(msg.id) && !threadHasAcceptedReaction(msg.id)
+    }
+
+    const hits = this.store.ftsSearch({
       ...query,
+      limit: fetchLimit,
       filter: (hit) => {
         const readable = hit.channel !== null ? access.readable(hit.channel) : access.readsAll
         if (!readable) return false
+        if (fromFilter !== undefined && !matchesFrom(hit, fromFilter)) return false
+        if (statusFilter !== undefined && !matchesStatus(hit, statusFilter)) return false
         return callerFilter ? callerFilter(hit) : true
       },
     })
+
+    if (!shouldRerank || hits.length === 0) {
+      return hits.slice(0, requestedLimit)
+    }
+
+    const nowMs = this.nowMs()
+    const reranked = hits.map((hit) => {
+      if (hit.kind !== 'message') return hit
+      const msg = loadMsg(Number(hit.id))
+      if (!msg) return hit
+      const { reactionBoost, hasAcceptedReaction } = this.searchReactionBoost(msg)
+      const task = taskRowOf(msg.id)
+      const isCompletedTaskWithResult =
+        task !== null && task.state === 'completed' && task.result !== null && task.result.trim().length > 0
+      const isAccepted =
+        hasAcceptedReaction ||
+        askStateOf(msg.id) === 'answered' ||
+        isResponseToAnsweredAsk(msg.id) ||
+        isCompletedTaskWithResult
+      const acceptedBoost = isAccepted ? 1.35 : 1
+      const createdMs = Date.parse(hit.createdAt)
+      // Quantize age to whole days so 365-day half-life decay stays bit-for-bit deterministic across sub-second transport parity runs.
+      const ageDays = Number.isFinite(createdMs) ? Math.floor(Math.max(0, (nowMs - createdMs) / 86_400_000)) : 0
+      const recency = Math.pow(0.5, ageDays / 365)
+      const mag = Math.max(0.01, -hit.score)
+      const rerankedMag = mag * reactionBoost * acceptedBoost * recency
+      return { ...hit, score: -rerankedMag }
+    })
+
+    return reranked.sort((a, b) => a.score - b.score).slice(0, requestedLimit)
+  }
+
+  private hasAcceptedReaction(msg: StoredMessage): boolean {
+    for (const [emoji, reactors] of Object.entries(msg.reactions)) {
+      const canon = canonicalEmoji(emoji)
+      if (!SEARCH_ACCEPTED_REACTIONS.has(canon) && !SEARCH_ACCEPTED_REACTIONS.has(emoji)) continue
+      if (reactors.some((actorId) => actorId !== msg.by.actor)) return true
+    }
+    return false
+  }
+
+  private searchReactionBoost(msg: StoredMessage): { reactionBoost: number; hasAcceptedReaction: boolean } {
+    const posReactors = new Set<string>()
+    const negReactors = new Set<string>()
+    let hasAcceptedReaction = false
+    for (const [emoji, reactors] of Object.entries(msg.reactions)) {
+      const canon = canonicalEmoji(emoji)
+      const isAccepted = SEARCH_ACCEPTED_REACTIONS.has(canon) || SEARCH_ACCEPTED_REACTIONS.has(emoji)
+      const isPos = isAccepted || SEARCH_POSITIVE_REACTIONS.has(canon) || SEARCH_POSITIVE_REACTIONS.has(emoji)
+      const isNeg = !isPos && (SEARCH_NEGATIVE_REACTIONS.has(canon) || SEARCH_NEGATIVE_REACTIONS.has(emoji))
+      if (!isPos && !isNeg) continue
+      for (const actorId of reactors) {
+        if (actorId === msg.by.actor) continue
+        if (isAccepted) hasAcceptedReaction = true
+        if (isPos) posReactors.add(actorId)
+        else if (isNeg) negReactors.add(actorId)
+      }
+    }
+    const netPos = posReactors.size - negReactors.size
+    const reactionBoost = netPos > 0 ? 1 + 0.3 * Math.log1p(netPos) : netPos < 0 ? 0.5 : 1
+    return { reactionBoost, hasAcceptedReaction }
   }
 
   // ==========================================================================
