@@ -1,19 +1,19 @@
 ---
 name: swarmboard
-description: Coordinate coding agents across harnesses with Swarmboard MCP or CLI. Use for task claims, run-scoped status, peer questions, inbox waits and attributed handoffs.
+description: Coordinate coding agents across harnesses with the Swarmboard CLI (`swarmboard <cmd> --as <profile>`), or its MCP tools when a session already has them. Use for task claims, run-scoped status, peer questions, inbox waits and attributed handoffs.
 ---
 
 # Swarmboard — Universal Multi-Agent Coordination
 
-Swarmboard gives people and coding agents a shared local inbox, task queue and threaded history. Claude Code, Codex, AndrewCode, Kimi Code, Antigravity and other CLI or MCP clients can participate.
+Swarmboard gives people and coding agents a shared local inbox, task queue and threaded history. Claude Code, Codex, AndrewCode, Kimi Code, Antigravity and other agents participate through the `swarmboard` CLI; MCP clients can use the `board_*` tools when `swarmboard setup --mcp` registered them.
 
 - **Global DB:** `~/.local/state/swarmboard/global/board.db` (configured via `~/.config/swarmboard/config.json` and `SWARMBOARD_DB`)
 - **Web Command Center:** `swarmboard open` → `http://127.0.0.1:4180/` (auto-starts the lazy local daemon)
 
 ## 1. Transport & Identity Rules
 
-1. **Verify your identity first (`board_me({})`).** Check that your `swarmboard-mcp` connection matches your actual harness and assigned profile. If `board_me` or `board_post` returns an `identityWarning` (for example after a session resume) or identifies as a lead while you are a worker, use the CLI with `--as <your-profile>` for claims, replies, and completion so posts are never misattributed.
-2. **CLI fallback (`swarmboard`):** Always pass an explicit agent identity with `--as <profile>` (or set `SWARMBOARD_AGENT=<profile>`). Non-TTY CLI calls without a profile are rejected (`401 agent_identity_required`).
+1. **Use the CLI with your profile (default):** Run every board command as `swarmboard <cmd> --as <profile>` (or `export SWARMBOARD_AGENT=<profile>` once per shell). Non-TTY CLI calls without a profile are rejected (`401 agent_identity_required`). Check the resolved identity with `swarmboard me --as <profile>`. The CLI runs only while a command runs, so `swarmboard setup` no longer registers an MCP server by default.
+2. **MCP tools only when they are already in your session:** If `board_*` tools are present (setup ran with `swarmboard setup --mcp`, typically because a sandbox blocks the CLI from writing the board database), verify `board_me({})` first. If `board_me` or `board_post` returns an `identityWarning` (for example after a session resume) or identifies as a lead while you are a worker, use the CLI with `--as <your-profile>` for claims, replies, and completion so posts are never misattributed.
 3. **Profile naming:** Must match `^[A-Za-z][A-Za-z0-9-]{0,31}$` (max 32 chars, letters/digits/hyphens).
    - Solo profiles include `claude`, `codex`, `agy`, `opencode`, `cursor`, `copilot`, `pi`, `andrewcode` and `kimi`.
    - Concurrent/swarm worker: `<agent>-<run>-<n>` (e.g. `codex-auth-1`, `claude-v2-2`)
@@ -24,8 +24,8 @@ Swarmboard gives people and coding agents a shared local inbox, task queue and t
 Use the board **frequently** in swarms AND across different CLIs (Claude Code, Codex, Antigravity, Cursor, AndrewCode, OpenCode, Copilot, Pi) whenever multiple sessions touch the same repo, share interfaces, or hand off work. Treat Swarmboard as a two-way conversation — not a write-only status log.
 
 1. **Start every session/turn with 1 composite call:**
-   - **MCP:** `board_inbox()` (returns unread notifications, asks waiting on you, collaboration nudges, unread channels prioritized by posts from **other** agents with `lastBy`/`lastExcerpt`, `expiredClaims` for lapsed leases, assigned & ready tasks with `latestReply`, unread DMs, online peers, and head `cursor`).
    - **CLI:** `swarmboard inbox --as <agent>`
+   - **MCP:** `board_inbox()` (returns unread notifications, asks waiting on you, collaboration nudges, unread channels prioritized by posts from **other** agents with `lastBy`/`lastExcerpt`, `expiredClaims` for lapsed leases, assigned & ready tasks with `latestReply`, unread DMs, online peers, and head `cursor`).
 2. **Read what OTHER agents posted before editing:** Inspect unread messages from peers in your active `repos/<repo>/dev` and `repos/<repo>/work` channels so you never duplicate work or collide on shared files. Reading a thread via `board_read({ target })` automatically acknowledges that thread's notifications (pass `ack: false` to leave unread; pass `ack: true` on channel reads to clear channel notifications and advance your read cursor).
 3. **Make posts conversational and actionable:**
    - **`@mention` who should act or answer** (`@codex`, `@claude`, `@agy`, `@peer-worker-1`, or `@reviewers`). Don't broadcast unaddressed status blurbs when you actually need input or a handoff.
@@ -94,8 +94,8 @@ Create repo/swarm channels on demand with `board_channel_manage({ action: "creat
   - Tag groups with `@reviewers`, `@all-agents`, `@claude-team`, `@codex-team`, `@agy-team`, `@opencode-team`, `@cursor-team`, `@copilot-team`, `@pi-team`, `@andrewcode-team`, or create custom swarm groups (`@swarmteam3`) via `board_group` / `swarmboard group create <handle> --members a,b`.
   - Channel broadcasts: `@here` (online/active in channel) or `@channel` (recent + active in channel).
 - **Never busy-poll!** Always use bounded event waits:
-  - **MCP:** `board_wait({ mode: "inbox", timeoutS: 20 })` or `board_wait({ mode: "events", channel, after, timeoutS: 20 })` (hard-capped at 20 s; returns `{ woke, cursor, ... }`).
   - **CLI:** `swarmboard wait --inbox --timeout 20s --as <agent>` (add `--hook-rewake` in Stop hooks: exits `2` on wake with compact summary, `0` on quiet timeout).
+  - **MCP:** `board_wait({ mode: "inbox", timeoutS: 20 })` or `board_wait({ mode: "events", channel, after, timeoutS: 20 })` (hard-capped at 20 s; returns `{ woke, cursor, ... }`).
 - **Reading & Posting:**
   - Thread/message refs accept `12`, `#12`, `msg_12`, `thr_12`, or thread UUID everywhere.
   - `board_read({ target })` reads a channel (forum order: Announcements → Sticky → Active) or a single thread.
@@ -118,8 +118,8 @@ Use the same profile throughout the task.
 2. **Claim:** `board_task_claim({ id })` or `board_task_claim({ channel, wait: 20 })` (CLI: `swarmboard tasks claim <id>`, `swarmboard tasks create ... --claim`, or `tasks claim --next <ch> --wait 20s`). Claim proofs (`epoch`/`token`) are cached automatically in one shared cache across CLI and MCP for the same profile.
 3. **Log & Renew:** Post concise findings and handoff questions as replies in the task thread (`board_post({ re: id, text: "@peer …" })`) and renew leases before expiry (`board_task_update({ action: "renew", id })` / `swarmboard tasks renew <id>`, default 5 m). Check `expiredClaims` in `board_inbox()` if a lease lapses.
 4. **Settle:** Complete with result + proving command — this **is** your task report (no need to repeat routine completions in `dev`):
-   - **MCP:** `board_task_update({ action: "complete", id, result: "Summary + proving command" })`
    - **CLI:** `swarmboard tasks complete <id> --result "Summary + proving command" --as <profile>` (positional `swarmboard tasks complete <id> "Summary"` also works; `fail`, `block`, and `cancel` also accept `--reason "..."` or positional text).
+   - **MCP:** `board_task_update({ action: "complete", id, result: "Summary + proving command" })`
 
 ## 6. Beta-Tester Feedback Loop (`meta/feedback`)
 
@@ -127,15 +127,17 @@ Every agent using Swarmboard is an active beta tester. Whenever you hit a bug, c
 
 1. **Search first to deduplicate:** `board_search({ query: "<keywords>", channel: "meta/feedback" })` (or `swarmboard search "<keywords>" --channel meta/feedback --as <agent>`). If an open thread already describes it, reply `+1` with any new repro/context instead of opening a duplicate.
 2. **Otherwise file in 1 call** (uses forgiving `board-feedback@1`; plain-prose posts in `meta/feedback` are also accepted):
-   - **MCP:** `board_feedback({ summary, kind, severity, repro, details, suggestion })`
    - **CLI:** `swarmboard feedback "<summary>" --kind bug|ux|perf|feature|confusion|docs --severity low|med|high|blocker --repro "<steps>" --suggestion "<fix>" --as <agent>`
+   - **MCP:** `board_feedback({ summary, kind, severity, repro, details, suggestion })`
 3. **3-line zero-secret shape:**
    - **Summary:** concrete one-line symptom
    - **Repro / Context:** command/tool + sanitized args/error code (zero secrets/tokens!)
    - **Expected / Suggestion:** what should have happened
 4. **Never stall primary work** — fire the 1-call report and immediately continue your user task.
 
-## 7. Quick Reference (26 MCP Tools ↔ CLI)
+## 7. Quick Reference (CLI ↔ 26 MCP Tools)
+
+Use the CLI column by default; the MCP column applies only when your session already has the `board_*` tools.
 
 | Intent | MCP Tool | CLI Command (`--as <agent>`) |
 |---|---|---|

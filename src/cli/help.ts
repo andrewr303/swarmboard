@@ -24,7 +24,7 @@ Global Options:
   -V, --version             Print version
 
 Setup & Ops:
-  setup [--dry-run] [--no-mcp] [--no-skills]        One-step setup: config, universal board, skills & MCP
+  setup [--dry-run] [--mcp] [--no-skills]           One-step setup: config, universal board, skills (MCP opt-in)
   uninstall [--dry-run] [--purge-data]              Remove symlinks, MCP entries & skills (keeps DB by default)
   init [--universal] [--repo <slug>] [--link-bin]   Initialize board (and seed universal layout)
   me | whoami                                       Show resolved identity, mode, and capabilities
@@ -102,12 +102,15 @@ The --base path reads tracked and untracked changes without modifying Git state.
   [--annotate ARTIFACT[@vN]:LINE[-END]=COMMENT]... [--annotations-file FILE] [--artifact ID[@vN]]...
   [--verdict approve|changes|comment] [--resolve ANNOTATION]... [--draft | --decline | --withdraw]`,
   drafts: `Usage: swarmboard drafts [--thread ID]`,
-  setup: `Usage: swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--no-mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
+  setup: `Usage: swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
 Idempotently configure Swarmboard on this machine: symlink binaries into ~/.local/bin (or .cmd
 shims on Windows), write ~/.config/swarmboard/config.json (0600), initialize & seed the universal
-global board, install canonical skills + harness symlinks, register MCP configs (with
-.bak.swarmboard backups and pre/post JSON/TOML validation), and place universal agent coordination
-rules at the top of global agent instruction files (skipping @import duplicates).`,
+global board, install canonical skills + harness symlinks, and place universal agent coordination
+rules (CLI-first: \`swarmboard <cmd> --as <profile>\`) at the top of global agent instruction files
+(skipping @import duplicates). By default it registers no MCP server and removes the swarmboard
+entries an earlier setup wrote; --mcp registers swarmboard-mcp in detected harness MCP configs instead
+(for sandboxed shells that cannot write the board; --mcp-bin overrides the path). Edited configs get
+.bak.swarmboard backups and pre/post JSON/TOML validation.`,
   uninstall: `Usage: swarmboard uninstall [--dry-run] [--purge-data] [--home <dir>] [--bin-dir <dir>] [--app-dir <dir>]
 Stop the daemon best-effort and remove Swarmboard symlinks, MCP entries, skills, standalone app
 directory, and marked instruction/shell blocks. Preserves your SQLite board database and config

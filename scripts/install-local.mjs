@@ -18,6 +18,7 @@ function parseArgs(argv) {
     dryRun: false,
     json: false,
     skipInit: false,
+    mcp: false,
     help: false,
     home: process.env.HOME?.trim() || os.homedir(),
     repoRoot: DEFAULT_REPO_ROOT,
@@ -28,6 +29,7 @@ function parseArgs(argv) {
     if (arg === '--dry-run') opts.dryRun = true
     else if (arg === '--json') opts.json = true
     else if (arg === '--skip-init') opts.skipInit = true
+    else if (arg === '--mcp') opts.mcp = true
     else if (arg === '-h' || arg === '--help') opts.help = true
     else if (arg === '--home') {
       const v = argv[++i]
@@ -49,10 +51,11 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  return `Usage: node scripts/install-local.mjs [--dry-run] [--home <dir>] [--repo-root <dir>] [--skip-init] [--json]
+  return `Usage: node scripts/install-local.mjs [--dry-run] [--home <dir>] [--repo-root <dir>] [--skip-init] [--mcp] [--json]
 
 Idempotently installs Swarmboard CLI/MCP/daemon binaries, global config, universal board seed,
-canonical skill + harness symlinks, MCP configs across installed harnesses, and global agent instructions.
+canonical skill + harness symlinks, and global agent instructions. MCP configs are registered only
+with --mcp; otherwise swarmboard MCP entries from an earlier setup are removed.
 (Equivalent to \`swarmboard setup\`, plus legacy pre-rename migration cleanup.)
 `
 }
@@ -73,6 +76,7 @@ export async function runInstall(argv = process.argv.slice(2)) {
   const report = runSetup({
     dryRun: opts.dryRun,
     skipInit: opts.skipInit,
+    configureMcp: opts.mcp,
     home: opts.home,
     packageRoot: opts.repoRoot,
     legacySlug: LEGACY_SLUG,

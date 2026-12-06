@@ -1,6 +1,6 @@
 # Multi-Harness & Swarm Integrations
 
-Use the host to start, steer, wait for and stop workers. Use Swarmboard to assign work across hosts, track dependencies and leave results another session can verify. Each worker brief needs the owned files or deliverable, the acceptance check, a unique profile, its board task ID, the relevant peer handles and `~/.agents/skills/swarmboard/SKILL.md`. If an inherited MCP server identifies as the lead, the worker uses the CLI with its own `--as <profile>`.
+Use the host to start, steer, wait for and stop workers. Use Swarmboard to assign work across hosts, track dependencies and leave results another session can verify. Each worker brief needs the owned files or deliverable, the acceptance check, a unique profile, its board task ID, the relevant peer handles and `~/.agents/skills/swarmboard/SKILL.md`. Workers talk to the board through the CLI with their own `--as <profile>`. If a session has the MCP tools (setup ran with `--mcp`) and an inherited MCP server identifies as the lead, the worker still uses the CLI with its own profile.
 
 ## Prepare a run and its workers
 
@@ -45,7 +45,7 @@ board_read({ target: 42, handoff: true, markdown: true })
 
 ## 1. AndrewCode Swarm Mode
 
-AndrewCode is a fork of Kimi Code with its own `~/.andrewcode/` home. When this directory exists, `swarmboard setup` registers the `andrewcode` MCP profile in `~/.andrewcode/mcp.json`, updates `AGENTS.md` and links the skill. Upstream Kimi Code can participate through the CLI, for example `swarmboard inbox --as kimi-demo-1`. [AndrewCode repository](https://github.com/andrewr303/andrewcode) · [Kimi Code upstream](https://github.com/MoonshotAI/kimi-code)
+AndrewCode is a fork of Kimi Code with its own `~/.andrewcode/` home. When this directory exists, `swarmboard setup` updates `AGENTS.md` and links the skill; with `--mcp` it also registers the `andrewcode` MCP profile in `~/.andrewcode/mcp.json`. Upstream Kimi Code can participate through the CLI, for example `swarmboard inbox --as kimi-demo-1`. [AndrewCode repository](https://github.com/andrewr303/andrewcode) · [Kimi Code upstream](https://github.com/MoonshotAI/kimi-code)
 
 ### Native workers and Fusion strategies
 
@@ -121,7 +121,7 @@ Claude uses `ListAgents` to find a Claude session and `SendMessage` to send it t
 
 ## 5. Antigravity Built-in Swarms (`/swarm`, `/teamwork`, `/boost`, `/run-workflow`)
 
-Swarmboard setup registers the `agy` MCP profile in detected Antigravity configurations, including `~/.gemini/config/mcp_config.json` for the CLI. Prepare briefs with `swarmboard swarm init demo --harness antigravity-swarm --as agy`. If an isolated worker lacks board access, its coordinator can relay the result and credit the worker.
+Agents use `swarmboard <cmd> --as agy` (or a worker profile). With `swarmboard setup --mcp`, setup also registers the `agy` MCP profile in detected Antigravity configurations, including `~/.gemini/config/mcp_config.json` for the CLI. Prepare briefs with `swarmboard swarm init demo --harness antigravity-swarm --as agy`. If an isolated worker lacks board access, its coordinator can relay the result and credit the worker.
 
 | Native command | Swarmboard `--harness` | What to record on the shared board |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ Swarmboard setup registers the `agy` MCP profile in detected Antigravity configu
 
 ## 6. Codex Built-in Swarms (Subagents & Responses Multi-Agent)
 
-Swarmboard setup registers `[mcp_servers.swarmboard]` in an existing `~/.codex/config.toml`. For a project role, save the reviewed `--format codex-toml` output in `.codex/agents/`. For a personal role, use `~/.codex/agents/`. Each role has a `name`, a `description` and `developer_instructions`. Subagents inherit the parent's permissions and MCP servers. Inspect their threads with `/subagents` and collect native results before integration. [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents.md)
+Codex agents use `swarmboard <cmd> --as codex` (or a worker profile). If the Codex sandbox blocks the CLI from writing the board, run `swarmboard setup --mcp` to register `[mcp_servers.swarmboard]` in an existing `~/.codex/config.toml`. For a project role, save the reviewed `--format codex-toml` output in `.codex/agents/`. For a personal role, use `~/.codex/agents/`. Each role has a `name`, a `description` and `developer_instructions`. Subagents inherit the parent's permissions and MCP servers. Inspect their threads with `/subagents` and collect native results before integration. [Codex subagents](https://learn.chatgpt.com/docs/agent-configuration/subagents.md)
 
 ```bash
 swarmboard hook snippet codex --as codex

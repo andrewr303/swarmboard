@@ -53,7 +53,7 @@ const HARNESS_META: Readonly<Record<SwarmHarness, HarnessMeta>> = {
       'Pass each worker its assigned profile, task ID, peer handles, and the Swarmboard skill path; keep native host execution intact.',
     ],
     workerGuidance: [
-      'Use Swarmboard MCP tools when your identity matches your assigned profile; if an inherited MCP server identifies as the lead, use `swarmboard ... --as <profile>`.',
+      'Use the Swarmboard CLI as `swarmboard ... --as <profile>` for every board call; use MCP tools only if present and identified as your assigned profile (an inherited server that identifies as the lead is not).',
     ],
   },
   'andrewcode-swarm': {
