@@ -462,8 +462,21 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     )
   }
 
+  // Windows named pipe listeners unconditionally require a bearer token even when auth.enforce is false.
+  // Without a token in local non-enforced mode, use Mode 1 shared-file access instead of spawning or
+  // failing against a pipe daemon that will reject unauthenticated connections.
+  const pipeNeedsTokenFallback =
+    ctx.platform === 'win32' &&
+    token === undefined &&
+    !res.policy.authEnforce &&
+    opts.daemon?.noFallback !== true &&
+    (opts.identity !== undefined || opts.caller !== undefined)
+
   // 7. Mode 2 explicit (`mode: 'daemon'`): probe live, else run election/spawn; fallback to Mode 1 ONLY if !authEnforce.
   if (res.policy.mode === 'daemon') {
+    if (pipeNeedsTokenFallback) {
+      return connectSharedFile('daemon-fallback:pipe_token_required', 'pipe_token_required')
+    }
     const { probeDaemon, ensureDaemon } = await import('./daemon/election.ts')
     const probe = await probeDaemon(fileTarget.db, daemonProbeOpts)
     if (probe.status === 'live') {
@@ -529,6 +542,9 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
     const { probeDaemon } = await import('./daemon/election.ts')
     const probe = await probeDaemon(fileTarget.db, daemonProbeOpts)
     if (probe.status === 'live') {
+      if (pipeNeedsTokenFallback) {
+        return connectSharedFile('auto: pipe requires bearer token', 'pipe_token_required')
+      }
       const resolvedMode = probe.hello.tcp !== null ? 'service' : 'daemon'
       return connectOverSocket(probe.paths.socketPath, resolvedMode, 'auto: live daemon', probe.hello.tcp)
     }

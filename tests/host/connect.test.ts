@@ -884,4 +884,22 @@ describe('V2-17 connect() Mode 2 (daemon), Mode 3 (service), auto live discovery
       await handle.close()
     }
   })
+
+  it('win32 mode: daemon without a bearer token uses Mode 1 shared-file fallback instead of failing on named pipe auth', async () => {
+    const dir = tmp()
+    const db = join(dir, 'win-daemon', 'board.db')
+    const runDir = join(dir, 'win-run')
+    const client = await connect({
+      db,
+      mode: 'daemon',
+      caller,
+      context: { platform: 'win32', env: {}, cwd: dir, home: dir },
+      daemon: { runDir },
+    })
+    clients.push(client)
+    expect(client.selection.mode).toBe('shared-file')
+    expect(client.selection.fallback).toBe('pipe_token_required')
+    expect(fs.existsSync(runDir)).toBe(false)
+    await client.close()
+  })
 })
