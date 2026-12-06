@@ -51,8 +51,7 @@ export function isPlaceholderSecret(value: string): boolean {
   if (PLACEHOLDER_WORD_RE.test(trimmed)) return true
   if (ENV_REF_RE.test(trimmed)) return true
   if (REPEATED_CHAR_RE.test(trimmed)) return true
-  if (trimmed.length >= 8 && new Set(trimmed.toLowerCase()).size <= 2) return true
-  return false
+  return trimmed.length >= 8 && new Set(trimmed.toLowerCase()).size <= 2
 }
 
 const PUBLIC_KEY_NAME_RE = /(?:public|publishable)/i

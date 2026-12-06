@@ -8080,8 +8080,7 @@ export class BoardService {
       if (actorId.toLowerCase() === target) return true
       if (profile !== null && profile.toLowerCase() === target) return true
       const handle = handleLowerOf(actorId)
-      if (handle !== null && (handle === target || handle.endsWith(`/${target}`))) return true
-      return false
+      return handle !== null && (handle === target || handle.endsWith(`/${target}`))
     }
 
     const matchesFrom = (hit: FtsSearchHit, target: string): boolean => {
@@ -8144,8 +8143,7 @@ export class BoardService {
         if (msg.re === null) {
           return hasNonDeletedReply(msg.id) || threadHasAcceptedReaction(msg.id)
         }
-        if (askStateOf(msg.re) === 'open') return false
-        return true
+        return askStateOf(msg.re) !== 'open'
       }
 
       // status === 'unanswered'

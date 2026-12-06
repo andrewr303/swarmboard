@@ -231,13 +231,26 @@ async function readEfficiencyReport(
     }
   }
 
-  // Index replies by root ID for broadcast & reply-latency calculations.
-  const repliesByRoot = new Map<string, MessageView[]>()
+  // Precompute root metadata and reply aggregates in flat linear passes (no nested loops).
+  const rootMetaById = new Map<string, { readonly actor: string; readonly createdMs: number }>()
   for (const m of liveMessages) {
-    if (m.re !== null) {
-      const list = repliesByRoot.get(m.re)
-      if (list) list.push(m)
-      else repliesByRoot.set(m.re, [m])
+    if (m.re === null) {
+      rootMetaById.set(m.id, { actor: m.by.actor, createdMs: Date.parse(m.createdAt) })
+    }
+  }
+
+  const replyCountByRoot = new Map<string, number>()
+  const earliestNonAuthorReplyMsByRoot = new Map<string, number>()
+  for (const m of liveMessages) {
+    if (m.re === null) continue
+    replyCountByRoot.set(m.re, (replyCountByRoot.get(m.re) ?? 0) + 1)
+    const rootMeta = rootMetaById.get(m.re)
+    if (!rootMeta || m.by.actor === rootMeta.actor) continue
+    const replyMs = Date.parse(m.createdAt)
+    if (!Number.isFinite(replyMs)) continue
+    const prev = earliestNonAuthorReplyMsByRoot.get(m.re)
+    if (prev === undefined || replyMs < prev) {
+      earliestNonAuthorReplyMsByRoot.set(m.re, replyMs)
     }
   }
 
@@ -314,25 +327,16 @@ async function readEfficiencyReport(
     }
 
     if (m.re === null) {
-      const rootReplies = repliesByRoot.get(m.id) ?? []
-      if (m.task === undefined && rootReplies.length === 0 && !hasMentionOrTarget(m)) {
+      const rootReplyCount = replyCountByRoot.get(m.id) ?? 0
+      if (m.task === undefined && rootReplyCount === 0 && !hasMentionOrTarget(m)) {
         unaddressedBroadcasts += 1
         entry.unaddressedBroadcasts += 1
       }
 
-      const rootMs = Date.parse(m.createdAt)
-      if (Number.isFinite(rootMs) && rootReplies.length > 0) {
-        let earliestNonAuthorMs = Number.POSITIVE_INFINITY
-        for (const r of rootReplies) {
-          if (r.by.actor === m.by.actor) continue
-          const replyMs = Date.parse(r.createdAt)
-          if (Number.isFinite(replyMs) && replyMs < earliestNonAuthorMs) {
-            earliestNonAuthorMs = replyMs
-          }
-        }
-        if (Number.isFinite(earliestNonAuthorMs)) {
-          replyLatenciesMs.push(Math.max(0, earliestNonAuthorMs - rootMs))
-        }
+      const rootMs = rootMetaById.get(m.id)?.createdMs ?? Number.NaN
+      const earliestNonAuthorMs = earliestNonAuthorReplyMsByRoot.get(m.id)
+      if (Number.isFinite(rootMs) && earliestNonAuthorMs !== undefined) {
+        replyLatenciesMs.push(Math.max(0, earliestNonAuthorMs - rootMs))
       }
     }
   }
