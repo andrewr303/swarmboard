@@ -122,6 +122,7 @@ function runChecked(cmd, args, opts) {
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: opts.timeoutMs ?? 120_000,
     shell: opts.shell ?? false,
+    windowsVerbatimArguments: opts.windowsVerbatimArguments ?? false,
   })
   if (res.error) {
     throw new Error(`failed to spawn ${cmd} ${args.join(' ')}: ${res.error.message}`)
@@ -199,9 +200,10 @@ function runInstalledShimVersion(binDir, env, cwd) {
   if (IS_WIN) {
     const shim = path.join(binDir, 'swarmboard.cmd')
     assert(fs.existsSync(shim), `missing Windows shim at ${shim}`)
-    return runChecked('cmd.exe', ['/d', '/s', '/c', `"${shim}" --version`], {
+    return runChecked('cmd.exe', ['/d', '/s', '/c', `""${shim}" --version"`], {
       cwd,
       env,
+      windowsVerbatimArguments: true,
     }).stdout.trim()
   }
   const bin = path.join(binDir, 'swarmboard')
