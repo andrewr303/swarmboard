@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { basename } from 'node:path'
 import { artifactReference, publishArtifactFile, readArtifactFile, reviewArtifact } from '../../client/collab-files.ts'
+import { headTailPreview } from '../../client/context-budget.ts'
 import { clientError } from '../../client/errors.ts'
 import type { OpInput } from '../../client/ops.ts'
 import type { AnnotationInput, AnswerInput, ArtifactKind, AskKind, QuestionInput, Verdict } from '../../core/public.ts'
@@ -75,7 +76,7 @@ export async function cmdArtifact(ctx: CommandEnv, args: readonly string[]): Pro
       ctx.fmt.line(artifact.id + ' v' + artifact.headVersion + ' ' + artifact.kind + ' ' + artifact.name + ' #' + artifact.channel)
     }
   } else if (action === 'read' || action === 'open') {
-    const { positionals, flags } = parseCommandArgs(rest, { version: string, lines: string, annotations: bool, port: string })
+    const { positionals, flags } = parseCommandArgs(rest, { version: string, lines: string, annotations: bool, port: string, 'head-tail': bool })
     if (positionals.length !== 1) return usage('Pass one artifact ID')
     const ref = artifactReference(positionals[0]!)
     const version = parseIntFlag(getStringFlag(flags, 'version'), 'version', { min: 1 }) ?? ref.version
@@ -90,10 +91,19 @@ export async function cmdArtifact(ctx: CommandEnv, args: readonly string[]): Pro
       else ctx.fmt.line(url)
     } else {
       const [from, to] = lineRange(getStringFlag(flags, 'lines'))
+      const useHeadTail = getBoolFlag(flags, 'head-tail') === true && from === undefined && to === undefined
       const detail = await ctx.client.collab.artifact(ref.artifact, {
         version, content: true, annotations: getBoolFlag(flags, 'annotations'),
       }, { signal })
-      renderArtifactRead(ctx.fmt, detail, from, to)
+      if (useHeadTail && detail.content) {
+        const preview = headTailPreview(detail.content.text)
+        const trimmed = preview.truncated
+          ? { ...detail, content: { ...detail.content, text: preview.text, truncated: true } }
+          : detail
+        renderArtifactRead(ctx.fmt, trimmed, from, to)
+      } else {
+        renderArtifactRead(ctx.fmt, detail, from, to)
+      }
     }
   } else {
     return usage('Use artifact publish, read, list, or open')

@@ -32,6 +32,27 @@ export interface SwarmCommandEnv {
   readonly io: CliIo
 }
 
+function splitCsvPreservingGroups(values: readonly string[]): string[] {
+  const out: string[] = []
+  for (const raw of values) {
+    let depth = 0
+    let start = 0
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i]!
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1
+      else if ((ch === ')' || ch === ']' || ch === '}') && depth > 0) depth -= 1
+      else if (ch === ',' && depth === 0) {
+        const piece = raw.slice(start, i).trim()
+        if (piece !== '') out.push(piece)
+        start = i + 1
+      }
+    }
+    const tail = raw.slice(start).trim()
+    if (tail !== '') out.push(tail)
+  }
+  return out
+}
+
 function parseHarnessFlag(raw: string | undefined): SwarmHarness {
   if (raw === undefined) return 'mixed'
   if (!isSwarmHarness(raw)) {
@@ -148,12 +169,14 @@ async function cmdSwarmBrief(ctx: SwarmCommandEnv, args: readonly string[]): Pro
     'skill-path': { kind: 'string' },
     role: { kind: 'string' },
     format: { kind: 'string' },
+    owns: { kind: 'string[]' },
+    contract: { kind: 'string' },
   })
   const runId = parsed.positionals[0]
   if (!runId) {
     throw clientError(
       'invalid_request',
-      'usage: swarmboard swarm brief <run-id> [--harness <h>] [--worker <p> | --workers N] [--lead <p>] [--task <id>] [--peers a,b] [--topic <t>] [--blind] [--role lead|worker|all]',
+      'usage: swarmboard swarm brief <run-id> [--harness <h>] [--worker <p> | --workers N] [--lead <p>] [--task <id>] [--peers a,b] [--topic <t>] [--owns <a,b>] [--contract <text>] [--blind] [--role lead|worker|all]',
     )
   }
 
@@ -180,6 +203,8 @@ async function cmdSwarmBrief(ctx: SwarmCommandEnv, args: readonly string[]): Pro
     return canonicalTaskKey(ref)
   })
   const peers = splitCsvValues(getStringListFlag(parsed.flags, 'peers'))
+  const owns = splitCsvPreservingGroups(getStringListFlag(parsed.flags, 'owns'))
+  const contract = getStringFlag(parsed.flags, 'contract')
   const topic = getStringFlag(parsed.flags, 'topic')
   const blind = getBoolFlag(parsed.flags, 'blind') === true
   const skillPath = getStringFlag(parsed.flags, 'skill-path')
@@ -211,6 +236,8 @@ async function cmdSwarmBrief(ctx: SwarmCommandEnv, args: readonly string[]): Pro
     workers: workersList,
     taskIds,
     ...(peers.length > 0 ? { peers } : {}),
+    ...(owns.length > 0 ? { owns } : {}),
+    ...(contract !== undefined ? { contract } : {}),
     ...(topic !== undefined ? { topic } : {}),
     blind,
     ...(skillPath !== undefined ? { skillPath } : {}),

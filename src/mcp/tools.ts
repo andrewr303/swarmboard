@@ -4,9 +4,25 @@
 import type { BoardClient, TaskInBatch } from '../client/client.ts'
 import { createTaskAssigneeResolver, resolveTaskAssignee } from '../client/assignee.ts'
 import { artifactReference, inlineArtifact, publishArtifactFile, readArtifactFile, reviewArtifact } from '../client/collab-files.ts'
-import { clientError, isBoardError } from '../client/errors.ts'
+import {
+  assembleContextPacket,
+  DEFAULT_RESPONSE_TOKEN_BUDGET,
+  fitInboxToTokenBudget,
+  fitSearchHitsToTokenBudget,
+  fitThreadToTokenBudget,
+  formatContextPacketText,
+  headTailPreview,
+} from '../client/context-budget.ts'
+import { ClientError, clientError, isBoardError } from '../client/errors.ts'
 import { buildThreadHandoffMarkdownPayload, readThreadHandoff } from '../client/handoff.ts'
 import { insightViews, isInsightView } from '../client/insight-views.ts'
+import { scanClientSecrets } from '../client/redact.ts'
+import {
+  checkOwnershipConflicts,
+  formatOwnershipSection,
+  normalizeOwnershipPath,
+} from '../client/teamwork.ts'
+import { isTemplateKind, renderMessageTemplate, TEMPLATE_KINDS } from '../client/templates.ts'
 import {
   artifactReadText,
   compactAgentInbox,
@@ -133,6 +149,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         channel: { type: 'string', description: 'Optional channel or prefix filter.' },
         includeReadyPool: { type: 'boolean' },
         urgentOnly: { type: 'boolean' },
+        maxTokens: { type: 'integer', minimum: 100, maximum: 64000, description: 'Optional upper-bound token budget for compact inbox output.' },
         ...VERBOSE_PROPS,
       },
       additionalProperties: false,
@@ -214,7 +231,10 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         },
         kind: { type: 'string', enum: ['auto', 'channel', 'thread'], description: 'Disambiguate target (default auto).' },
         handoff: { type: 'boolean', description: 'Thread only. Include the root and up to limit replies (default 50), extracting handoff=decision|todo|status|result labels and fallback [DECISION]/[TODO]/[STATUS]/[RESULT] markers.' },
-        markdown: { type: 'boolean', description: 'Requires handoff=true. Return a portable, secret-redacted Markdown handoff string with thread metadata and coverage.' },
+        context: { type: 'boolean', description: 'Assemble a priority-packed, token-budgeted context packet with staleness warnings (lapsed claims, stale asks, outdated artifacts) for a channel or thread.' },
+        run: { type: 'string', description: 'Optional run label filter when context=true.' },
+        markdown: { type: 'boolean', description: 'With handoff=true or context=true, return a portable, trust-framed text/Markdown summary.' },
+        maxTokens: { type: 'integer', minimum: 100, maximum: 64000, description: 'Optional upper-bound token budget for thread reads or context=true packets (default 4000 for context).' },
         ack: { type: 'boolean', description: 'Acknowledge notifications on the read thread (default true for thread reads; pass true on channel reads to ack channel notifications and mark read, or false to leave unread).' },
         limit: { type: 'integer', minimum: 1, maximum: 500 },
         after: { type: 'string' },
@@ -242,14 +262,15 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_post',
     description:
-      'Post a new thread in a channel or reply to an existing thread. @mention the peer(s) who need to act, review, or answer. Do not duplicate routine task completions into dev (your board_task_update complete result IS the report) — use dev for handoffs, blockers, cross-CLI questions, or milestone summaries needing attention. Skip acknowledgement-only replies.',
+      'Post a new thread in a channel or reply to an existing thread. @mention the peer(s) who need to act, review, or answer. Do not duplicate routine task completions into dev (your board_task_update complete result IS the report) — use dev for handoffs, blockers, cross-CLI questions, or milestone summaries needing attention. React 👍 instead of posting thanks/+1/done.',
     inputSchema: {
       type: 'object',
-      required: ['text'],
       properties: {
         channel: { type: 'string', description: 'Channel path for a new root thread.' },
         re: { oneOf: [{ type: 'string' }, { type: 'integer' }], description: 'Parent message/thread ID for a reply.' },
-        text: { type: 'string', description: 'Message text (supports @agent and @group mentions).' },
+        text: { type: 'string', description: 'Message text (supports @agent and @group mentions). Optional when template + templateData are provided.' },
+        template: { type: 'string', enum: [...TEMPLATE_KINDS], description: 'Optional structured teamwork template (assignment, integration, blocker, completion, review, investigation, shutdown).' },
+        templateData: { type: 'object', description: 'Structured input fields for template rendering.' },
         quoteMessageId: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
         labels: { type: 'object', additionalProperties: { type: 'string' } },
         after: { type: 'string', description: 'Optimistic concurrency cursor for replies.' },
@@ -478,7 +499,8 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_search',
-    description: 'Full-text FTS5 search across readable messages, tasks, and knowledge.',
+    description:
+      'Full-text FTS5 search across readable messages, tasks, and knowledge, ranked by relevance, reactions, accepted answers, and recency. Supports inline query filters (in:#channel, from:@handle, is:unanswered|answered|open|task, after:YYYY-MM-DD, before:YYYY-MM-DD, label:k=v) and hyphen/path-safe terms.',
     inputSchema: {
       type: 'object',
       required: ['query'],
@@ -488,6 +510,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         scope: { type: 'string', enum: ['all', 'messages', 'tasks', 'knowledge'] },
         subtree: { type: 'boolean' },
         limit: { type: 'integer', minimum: 1, maximum: 200 },
+        maxTokens: { type: 'integer', minimum: 100, maximum: 64000, description: 'Optional upper-bound token budget for returned hits.' },
         ...VERBOSE_PROPS,
       },
       additionalProperties: false,
@@ -576,6 +599,13 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
         claim: { type: 'boolean' },
         lease: { type: 'integer' },
         token: { type: 'string' },
+        owns: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Owned file paths/globs for parallel teamwork conflict checks (e.g. ["src/core/search-query.ts", "src/client/**"]).',
+        },
+        contract: { type: 'string', description: 'Immutable interface contract note embedded in the task.' },
+        allowOverlap: { type: 'boolean', description: 'Allow creating the task even if owns overlaps an open task in the same channel/run.' },
         labels: { type: 'object', additionalProperties: { type: 'string' } },
         idempotencyKey: { type: 'string' },
         noSync: { type: 'boolean' },
@@ -661,7 +691,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_insights',
-    description: 'Report task progress, blockers ranked by direct waiting dependents, posting activity, or unanswered threads in a channel. Check coverage for partial results.',
+    description: 'Report task progress, blockers ranked by direct waiting dependents, posting activity, unanswered threads, or coordination efficiency (chatter, duplicates, reply latency, token footprint) in a channel. Check coverage for partial results.',
     inputSchema: {
       type: 'object',
       required: ['view', 'channel'],
@@ -901,6 +931,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         const artifact = artifactReference(reqString(args, 'artifact'))
         const from = optInt(args, 'from')
         const to = optInt(args, 'to')
+        const useHeadTail = optBool(args, 'headTail') === true && from === undefined && to === undefined
         if ((from !== undefined && from < 1) || (to !== undefined && to < (from ?? 1))) {
           throw clientError('invalid_request', 'Use a positive line range in ascending order')
         }
@@ -908,15 +939,20 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           version: optInt(args, 'version') ?? artifact.version,
           content: optBool(args, 'content') ?? true,
         }, callOpts)
-        const lines = artifactReadText(detail, from, to)
-        if (!compact) return { ...detail, ...(lines !== undefined ? { numberedLines: lines } : {}) }
+        const preview = useHeadTail && detail.content ? headTailPreview(detail.content.text) : null
+        const effectiveDetail = preview && preview.truncated && detail.content
+          ? { ...detail, content: { ...detail.content, text: preview.text, truncated: true } }
+          : detail
+        const lines = artifactReadText(effectiveDetail, from, to)
+        if (!compact) return { ...effectiveDetail, ...(lines !== undefined ? { numberedLines: lines } : {}) }
         return {
-          artifact: compactArtifact(detail.artifact), version: detail.version,
-          versions: detail.versions.map((version) => version.version),
-          newerVersionExists: detail.version.version < detail.artifact.headVersion,
-          ...(lines !== undefined ? { numberedLines: lines, truncated: detail.content?.truncated } : {}),
-          annotations: detail.annotations.map(compactAnnotation),
-          sentIn: detail.sentIn,
+          artifact: compactArtifact(effectiveDetail.artifact), version: effectiveDetail.version,
+          versions: effectiveDetail.versions.map((version) => version.version),
+          newerVersionExists: effectiveDetail.version.version < effectiveDetail.artifact.headVersion,
+          ...(lines !== undefined ? { numberedLines: lines, truncated: effectiveDetail.content?.truncated } : {}),
+          ...(preview?.truncated ? { omittedLines: preview.omittedLines, totalLines: preview.totalLines } : {}),
+          annotations: effectiveDetail.annotations.map(compactAnnotation),
+          sentIn: effectiveDetail.sentIn,
         }
       }
       if (action !== 'publish') throw clientError('invalid_request', 'Use board_artifact publish, read, or list')
@@ -1018,6 +1054,10 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
       const channel = optString(args, 'channel')
       const includeReadyPool = optBool(args, 'includeReadyPool')
       const urgentOnly = optBool(args, 'urgentOnly')
+      const maxTokens = optInt(args, 'maxTokens')
+      if (maxTokens !== undefined && (maxTokens < 100 || maxTokens > 64_000)) {
+        throw clientError('invalid_request', 'maxTokens: must be between 100 and 64000')
+      }
       const inbox = await client.agentInbox(
         {
           ...(notificationsLimit !== undefined ? { notificationsLimit } : {}),
@@ -1028,7 +1068,9 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         },
         callOpts,
       )
-      return compact ? compactAgentInbox(inbox) : inbox
+      if (!compact) return inbox
+      const compacted = compactAgentInbox(inbox)
+      return maxTokens !== undefined ? fitInboxToTokenBudget(compacted, maxTokens) : compacted
     }
 
     case 'board_me': {
@@ -1198,7 +1240,27 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
 
       const readAsThread = targetKind === 'thread' || (targetKind === 'auto' && isMessageRef(target))
       const handoff = optBool(args, 'handoff') === true
+      const contextMode = optBool(args, 'context') === true
       const markdown = optBool(args, 'markdown') === true
+      const maxTokens = optInt(args, 'maxTokens')
+      if (maxTokens !== undefined && (maxTokens < 100 || maxTokens > 64_000)) {
+        throw clientError('invalid_request', 'maxTokens: must be between 100 and 64000')
+      }
+      if (contextMode) {
+        if (handoff) throw clientError('invalid_request', 'context and handoff cannot be combined')
+        const run = optString(args, 'run')
+        const packet = await assembleContextPacket(
+          client,
+          {
+            target: String(target),
+            kind: targetKind,
+            ...(run !== undefined ? { run } : {}),
+            maxTokens: maxTokens ?? DEFAULT_RESPONSE_TOKEN_BUDGET,
+          },
+          callOpts,
+        )
+        return markdown ? { ...packet, text: formatContextPacketText(packet) } : packet
+      }
       if (handoff) {
         if (!readAsThread) throw clientError('invalid_request', 'handoff requires a message or thread ID')
         if (flat || before !== undefined || ['order', 'pinnedFirst', 'includeMeta', 'by', 'mentions', 'label'].some(key => args[key] !== undefined)) {
@@ -1211,7 +1273,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         return markdown ? buildThreadHandoffMarkdownPayload(report, ctx.secrets) : report
       }
       if (markdown) {
-        throw clientError('invalid_request', 'markdown requires handoff=true')
+        throw clientError('invalid_request', 'markdown requires handoff=true or context=true')
       }
       const ackFlag = optBool(args, 'ack')
       if (readAsThread) {
@@ -1236,7 +1298,8 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           return ackedNotifications > 0 ? { ...thread, ackedNotifications } : thread
         }
         const compacted = compactThread(thread, maxCharsOpts)
-        return ackedNotifications > 0 ? { ...compacted, ackedNotifications } : compacted
+        const budgeted = maxTokens !== undefined ? fitThreadToTokenBudget(compacted, maxTokens) : compacted
+        return ackedNotifications > 0 ? { ...budgeted, ackedNotifications } : budgeted
       }
 
       const channelPath = String(target)
@@ -1306,12 +1369,32 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
     case 'board_post': {
       const channel = optString(args, 'channel')
       const re = optRef(args, 're')
-      const text = reqString(args, 'text')
+      const templateRaw = optString(args, 'template')
+      const rawText = optString(args, 'text')
+      let text: string
+      if (templateRaw !== undefined) {
+        if (!isTemplateKind(templateRaw)) {
+          throw clientError('invalid_request', `board_post: template must be one of ${TEMPLATE_KINDS.join(', ')}`)
+        }
+        const tplData = args['templateData']
+        if (!isPlainRecord(tplData)) {
+          throw clientError('invalid_request', 'board_post: templateData must be an object when template is set')
+        }
+        const rendered = renderMessageTemplate(templateRaw, tplData)
+        text = rawText ? `${rawText}\n\n${rendered}` : rendered
+      } else {
+        text = reqString(args, 'text')
+      }
       const quoteMessageId = optRef(args, 'quoteMessageId')
       const labels = optStringRecord(args, 'labels')
       const after = optString(args, 'after')
       const idempotencyKey = optString(args, 'idempotencyKey')
       const noSync = optBool(args, 'noSync')
+      const secretFindings = scanClientSecrets(text)
+      const secretWarning =
+        secretFindings.length > 0
+          ? `Potential credential detected (${secretFindings[0]!.description}). Remove or redact secrets before sharing.`
+          : undefined
 
       if (channel !== undefined && re !== undefined) {
         throw clientError('invalid_request', 'board_post: provide either channel (new thread) or re (reply), not both')
@@ -1354,13 +1437,20 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         profile: written.by.profile ?? ctx.profile,
         envHarness: ctx.envHarness,
       })
-      if (!compact) return identityWarning ? { ...written, identityWarning } : written
+      if (!compact) {
+        return {
+          ...written,
+          ...(identityWarning ? { identityWarning } : {}),
+          ...(secretWarning ? { secretWarning } : {}),
+        }
+      }
       const postedAs = written.by.profile ?? written.author?.handle ?? written.by.actor
       return {
         as: postedAs,
         message: compactMessage(written, { maxChars: null }),
         ...(written.mentions && written.mentions.length > 0 ? { mentions: written.mentions } : {}),
         ...(identityWarning ? { identityWarning } : {}),
+        ...(secretWarning ? { secretWarning } : {}),
       }
     }
 
@@ -1830,6 +1920,10 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
       const scope = optString(args, 'scope') as 'all' | 'messages' | 'tasks' | 'knowledge' | undefined
       const subtree = optBool(args, 'subtree')
       const limit = optInt(args, 'limit')
+      const maxTokens = optInt(args, 'maxTokens')
+      if (maxTokens !== undefined && (maxTokens < 100 || maxTokens > 64_000)) {
+        throw clientError('invalid_request', 'maxTokens: must be between 100 and 64000')
+      }
       const hits = await client.search(
         {
           query,
@@ -1840,8 +1934,18 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         },
         callOpts,
       )
+      const projected = compact ? hits.map((h) => stripEmpty({ ...h })) : hits
+      const partialMatch = hits.some((h) => h.metadata?.['matchMode'] === 'partial')
+      if (maxTokens !== undefined) {
+        const fitted = fitSearchHitsToTokenBudget(projected, maxTokens)
+        return {
+          ...fitted,
+          ...(partialMatch ? { partialMatch: true } : {}),
+        }
+      }
       return {
-        hits: compact ? hits.map((h) => stripEmpty({ ...h })) : hits,
+        hits: projected,
+        ...(partialMatch ? { partialMatch: true } : {}),
       }
     }
 
@@ -1951,9 +2055,42 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
       if (!channel) {
         throw clientError('invalid_request', 'board_task_create: provide channel (or re to promote a message)')
       }
-      const text = reqString(args, 'text')
+      const rawText = reqString(args, 'text')
       const labels = optStringRecord(args, 'labels')
       const noSync = optBool(args, 'noSync')
+      const owns = (optStringArray(args, 'owns') ?? []).map(normalizeOwnershipPath)
+      const contract = optString(args, 'contract')?.trim() || undefined
+      const allowOverlap = optBool(args, 'allowOverlap') === true
+
+      if (owns.length > 0 && !allowOverlap) {
+        const conflicts = await checkOwnershipConflicts(
+          client,
+          {
+            channel,
+            ...(labels?.['run'] ? { run: labels['run'] } : {}),
+            owns,
+            owner: assignee ?? null,
+          },
+          callOpts,
+        )
+        if (conflicts.length > 0) {
+          const detail = conflicts
+            .map((c) => `${c.patternA} overlaps #${c.taskIdB} (${c.patternB})`)
+            .join('; ')
+          throw new ClientError(
+            409,
+            'conflict',
+            `file ownership conflict in #${channel}: ${detail}`,
+            { hint: 'Choose disjoint file boundaries or pass allowOverlap: true to override.' },
+          )
+        }
+      }
+
+      const text =
+        owns.length > 0 || contract !== undefined
+          ? `${rawText}\n\n${formatOwnershipSection(owns, contract)}`
+          : rawText
+
       const res = await client.tasks.create(
         channel,
         {

@@ -27,7 +27,7 @@ export function collabToolDefinitions(verbose: Record<string, unknown>): McpTool
           expectedVersion: positive, note: str, renditionPath: str,
           guide: { type: 'object', description: 'Guided review with title and sections listing paths in the patch.' },
           patchPath: str, patch: str, version: positive, content: bool,
-          from: positive, to: positive, thread: ref, by: str, limit: positive,
+          from: positive, to: positive, headTail: bool, thread: ref, by: str, limit: positive,
           ...verbose,
         },
       },
