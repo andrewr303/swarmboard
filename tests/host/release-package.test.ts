@@ -352,5 +352,7 @@ describe('Release workflow & cross-platform upgrade safety contracts', () => {
     expect(ps1).not.toContain('import("node:sqlite")')
     // Fallback to .NET SHA256 when powershell.exe 5.1 inherits pwsh 7 PSModulePath
     expect(ps1).toContain('[System.Security.Cryptography.SHA256]::Create()')
+    // Keep Invoke-Native stdout out of the return pipeline so exit code checks ($bakCode -eq 0) stay scalar ints
+    expect(ps1).toContain('& $FilePath @Arguments | Out-Host')
   })
 })

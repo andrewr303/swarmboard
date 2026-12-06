@@ -127,7 +127,7 @@ function Invoke-Native {
     if ($Quiet) {
       & $FilePath @Arguments 2>&1 | Out-Null
     } else {
-      & $FilePath @Arguments
+      & $FilePath @Arguments | Out-Host
     }
     $code = $LASTEXITCODE
   } finally {
