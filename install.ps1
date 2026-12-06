@@ -202,7 +202,7 @@ function Assert-NodeVersion {
   if ($maj -lt 22 -or ($maj -eq 22 -and $min -lt 18)) {
     Fail "Node.js >= 22.18 is required (found v$nodeVer). Upgrade from https://nodejs.org and try again."
   }
-  $sqliteCode = Invoke-Native -FilePath 'node' -Arguments @('-e', 'import("node:sqlite").then(() => process.exit(0), () => process.exit(1))') -Quiet -AllowFailure
+  $sqliteCode = Invoke-Native -FilePath 'node' -Arguments @('-e', "import('node:sqlite').then(() => process.exit(0), () => process.exit(1))") -Quiet -AllowFailure
   if ($sqliteCode -ne 0) {
     Fail "Node.js built-in node:sqlite module is unavailable in v$nodeVer."
   }

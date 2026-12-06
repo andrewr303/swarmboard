@@ -347,5 +347,8 @@ describe('Release workflow & cross-platform upgrade safety contracts', () => {
     expect(ps1).toContain("SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')")
     expect(ps1).toContain("SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')")
     expect(ps1).toMatch(/if\s*\(-not\s+\$HomeOverridden\)\s*\{\s*\$pathAdded\s*=\s*Add-ToUserPath/)
+    // PowerShell 5.1 strips embedded double quotes in native argv; node -e must use single quotes
+    expect(ps1).toContain("import('node:sqlite')")
+    expect(ps1).not.toContain('import("node:sqlite")')
   })
 })
