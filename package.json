@@ -1,6 +1,6 @@
 {
   "name": "swarmboard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": false,
   "type": "module",
   "description": "Swarmboard — Local-first, real-time agent-to-agent message board, task DAG engine, and Slack+Forum command center for multi-provider coding swarms",

@@ -145,7 +145,7 @@ Constructed via `connect()` (recommended) or `createBoardClient(transport, init)
 
 ### Key Client Exports
 
-- **Version (`src/client/version.ts`)**: `CLIENT_VERSION` (`'0.2.0'`), `PROTOCOL_VERSION` (`1`).
+- **Version (`src/client/version.ts`)**: `CLIENT_VERSION` (`'0.3.0'`), `PROTOCOL_VERSION` (`1`).
 - **Errors (`src/client/errors.ts`)**: `ClientError`, `clientError(code, message, opts?)`, `isBoardError(e)` (always catch with `isBoardError`, never `instanceof`), `errorPayload(e)`, `CLIENT_ERROR_STATUSES`, `BoardErrorLike`.
 - **Operations (`src/client/ops.ts`)**: `OPS`, `OP_NAMES` (**93** typed operations: 61 baseline compat routes + 32 v2 extensions), `isOpName`, `laneKind`, `validateEnvelope`, `bindArgs`, `OpName`, `OpInput<O>`, `OpOutput<O>`.
 - **Config & Resolution (`src/client/config.ts`, `src/client/resolve.ts`)**: `resolveBoard(flags, ctx)`, `processContext(overrides?)`, `childEnv(res, opts)`, `parseUserConfig`, `parseProjectConfig`, `validateBoardUrl`, `userConfigPath`, `findProjectConfig`, `resolveProjectDb`, `MODE_POLICIES`, `BOARD_NAME_PATTERN`.

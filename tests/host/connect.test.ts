@@ -884,4 +884,58 @@ describe('V2-17 connect() Mode 2 (daemon), Mode 3 (service), auto live discovery
       await handle.close()
     }
   })
+
+  it('win32 mode: daemon without a bearer token uses Mode 1 shared-file fallback when !auth.enforce and refuses when auth.enforce is true', async () => {
+    const dir = tmp()
+    const db = join(dir, 'win-daemon', 'board.db')
+    const runDir = join(dir, 'win-run')
+    const winCaller = createLocalCaller({ userId: 'ada', profile: 'w1', member: true, owner: true })
+    if (process.platform === 'win32') {
+      const client = await connect({
+        db,
+        mode: 'daemon',
+        caller: winCaller,
+        context: { platform: 'win32', env: {}, cwd: dir, home: dir },
+        daemon: { runDir },
+      })
+      clients.push(client)
+      expect(client.selection.mode).toBe('shared-file')
+      expect(client.selection.fallback).toBe('pipe_token_required')
+      expect(fs.existsSync(runDir)).toBe(false)
+      await client.close()
+    } else {
+      // On POSIX, passing fake platform: 'win32' still routes straight to Mode 1 (never spawning a daemon in runDir);
+      // SharedFileTransport rejects the win32-formatted path on POSIX fs, proving daemon spawn was skipped.
+      await expect(
+        connect({
+          db,
+          mode: 'daemon',
+          caller: winCaller,
+          context: { platform: 'win32', env: {}, cwd: dir, home: dir },
+          daemon: { runDir, daemonScript: join(dir, 'nonexistent.mjs') },
+        }),
+      ).rejects.toThrow()
+      expect(fs.existsSync(runDir)).toBe(false)
+    }
+
+    if (process.platform === 'win32') {
+      // With auth.enforce: true on win32, unauthenticated daemon mode still fails closed with daemon_required.
+      const repo = tmp()
+      fs.mkdirSync(join(repo, '.git'))
+      fs.mkdirSync(join(repo, '.swarmboard'), { mode: 0o700 })
+      fs.writeFileSync(
+        join(repo, '.swarmboard', 'config.json'),
+        JSON.stringify({ version: 1, mode: 'daemon', auth: { enforce: true } }),
+      )
+      await expectError(
+        () =>
+          connect({
+            caller: winCaller,
+            context: { platform: 'win32', env: {}, cwd: repo, home: repo },
+            daemon: { runDir: join(repo, 'run'), daemonScript: join(repo, 'nonexistent.mjs'), spawnTimeoutMs: 400 },
+          }),
+        { status: 403, code: 'daemon_required' },
+      )
+    }
+  })
 })

@@ -1,5 +1,7 @@
 // HS-03 (B1 part): the client error class, its structural guard and the pure wire form. The normalize half of
 // HS-03 belongs to B4 (tests/client/normalize.test.ts).
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BoardError, ERROR_STATUSES } from '../../src/core/public.ts'
 import {
@@ -90,8 +92,10 @@ describe('client errors (HS-03)', () => {
     expect(errorPayload(new BoardError(409, 'duplicate_id', 'd')).status).toBe(409)
   })
 
-  it('HS-03 version constants', () => {
-    expect(CLIENT_VERSION).toBe('0.2.0')
+  it('HS-03 version constants match package.json', () => {
+    const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../package.json'), 'utf8')) as { version: string }
+    expect(CLIENT_VERSION).toBe(pkg.version)
+    expect(CLIENT_VERSION).toBe('0.3.0')
     expect(PROTOCOL_VERSION).toBe(1)
   })
 })

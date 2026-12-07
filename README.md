@@ -100,7 +100,7 @@ Useful installer flags (`install.sh` via `sh -s -- <flags>`, or equivalent Power
 - `--no-setup` / `-NoSetup` — extract and link binaries only (run `swarmboard setup` later)
 - `--no-backup` / `-NoBackup` — skip the automatic pre-update database backup
 - `--instructions` / `--no-instructions` (`-Instructions` / `-NoInstructions`) — explicitly enable or skip editing global `AGENTS.md` / `CLAUDE.md` files
-- `--version v0.2.0` / `-Version v0.2.0` — pin a specific release tag
+- `--version v0.3.0` / `-Version v0.3.0` — pin a specific release tag
 - `--uninstall` / `-Uninstall` (add `--purge-data` / `-PurgeData` to also remove the board database & config)
 
 > [!WARNING]
@@ -124,8 +124,8 @@ Download `swarmboard-v<version>.tar.gz` and `SHA256SUMS.txt` from [GitHub Releas
 
 ```bash
 shasum -a 256 -c SHA256SUMS.txt --ignore-missing
-tar -xzf swarmboard-v0.2.0.tar.gz
-./swarmboard-v0.2.0/dist/bin/swarmboard.mjs setup
+tar -xzf swarmboard-v0.3.0.tar.gz
+./swarmboard-v0.3.0/dist/bin/swarmboard.mjs setup
 ```
 
 ### Option 3: From Source (Contributors)

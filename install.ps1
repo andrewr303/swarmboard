@@ -47,6 +47,7 @@ function Join-Paths {
 }
 
 $Repo = if ($env:SWARMBOARD_REPO) { $env:SWARMBOARD_REPO } else { 'andrewr303/swarmboard' }
+$VersionExplicit = (-not [string]::IsNullOrWhiteSpace($Version)) -or (-not [string]::IsNullOrWhiteSpace($env:SWARMBOARD_VERSION))
 if ([string]::IsNullOrWhiteSpace($Version)) {
   $Version = if ($env:SWARMBOARD_VERSION) { $env:SWARMBOARD_VERSION } else { 'latest' }
 }
@@ -126,7 +127,7 @@ function Invoke-Native {
     if ($Quiet) {
       & $FilePath @Arguments 2>&1 | Out-Null
     } else {
-      & $FilePath @Arguments
+      & $FilePath @Arguments | Out-Host
     }
     $code = $LASTEXITCODE
   } finally {
@@ -147,6 +148,9 @@ function Invoke-NodeWithHome {
     [switch]$AllowFailure
   )
   $keys = @('HOME', 'USERPROFILE')
+  if ($HomeOverridden) {
+    $keys += @('APPDATA', 'LOCALAPPDATA')
+  }
   if ($ClearBoardEnv) {
     $keys += @('SWARMBOARD_DB', 'SWARMBOARD_DIR', 'SWARMBOARD_URL', 'BOARD_URL')
   }
@@ -157,6 +161,10 @@ function Invoke-NodeWithHome {
   try {
     [Environment]::SetEnvironmentVariable('HOME', $TargetHome, 'Process')
     [Environment]::SetEnvironmentVariable('USERPROFILE', $TargetHome, 'Process')
+    if ($HomeOverridden) {
+      [Environment]::SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')
+      [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')
+    }
     if ($ClearBoardEnv) {
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DB', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DIR', '', 'Process')
@@ -194,7 +202,7 @@ function Assert-NodeVersion {
   if ($maj -lt 22 -or ($maj -eq 22 -and $min -lt 18)) {
     Fail "Node.js >= 22.18 is required (found v$nodeVer). Upgrade from https://nodejs.org and try again."
   }
-  $sqliteCode = Invoke-Native -FilePath 'node' -Arguments @('-e', 'import("node:sqlite").then(() => process.exit(0), () => process.exit(1))') -Quiet -AllowFailure
+  $sqliteCode = Invoke-Native -FilePath 'node' -Arguments @('-e', "import('node:sqlite').then(() => process.exit(0), () => process.exit(1))") -Quiet -AllowFailure
   if ($sqliteCode -ne 0) {
     Fail "Node.js built-in node:sqlite module is unavailable in v$nodeVer."
   }
@@ -253,6 +261,25 @@ function New-BackupDestinationPath {
     $candidate = Join-Path $backupDir "board-$ts-$seq.db"
   }
   return $candidate
+}
+
+function Get-Sha256Hex {
+  param([Parameter(Mandatory = $true)][string]$FilePath)
+  if (Get-Command Get-FileHash -ErrorAction SilentlyContinue) {
+    return (Get-FileHash -Algorithm SHA256 -Path $FilePath).Hash.ToLowerInvariant()
+  }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  try {
+    $stream = [System.IO.File]::OpenRead($FilePath)
+    try {
+      $bytes = $sha.ComputeHash($stream)
+    } finally {
+      $stream.Dispose()
+    }
+    return ([System.BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant())
+  } finally {
+    $sha.Dispose()
+  }
 }
 
 function Resolve-LatestTag {
@@ -346,10 +373,17 @@ function Invoke-ExistingCli {
   if (-not [string]::IsNullOrWhiteSpace($CmdPath) -and (Test-Path -LiteralPath $CmdPath)) {
     $saved = @{}
     $keys = @('HOME', 'USERPROFILE', 'SWARMBOARD_DB', 'SWARMBOARD_DIR', 'SWARMBOARD_URL', 'BOARD_URL')
+    if ($HomeOverridden) {
+      $keys += @('APPDATA', 'LOCALAPPDATA')
+    }
     foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
     try {
       [Environment]::SetEnvironmentVariable('HOME', $HomeDir, 'Process')
       [Environment]::SetEnvironmentVariable('USERPROFILE', $HomeDir, 'Process')
+      if ($HomeOverridden) {
+        [Environment]::SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')
+        [Environment]::SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')
+      }
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DB', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_DIR', '', 'Process')
       [Environment]::SetEnvironmentVariable('SWARMBOARD_URL', '', 'Process')
@@ -498,7 +532,7 @@ try {
     $checkoutBuildScript = if ($checkoutRoot) { Join-Paths @($checkoutRoot, 'scripts', 'build-release.mjs') } else { '' }
     $checkoutVersion = $null
 
-    if ($checkoutPkgPath -and (Test-Path -LiteralPath $checkoutPkgPath) -and (Test-Path -LiteralPath $checkoutSrcDir) -and (Test-Path -LiteralPath $checkoutBuildScript)) {
+    if (((-not $VersionExplicit) -or ($Version -eq 'latest')) -and $checkoutPkgPath -and (Test-Path -LiteralPath $checkoutPkgPath) -and (Test-Path -LiteralPath $checkoutSrcDir) -and (Test-Path -LiteralPath $checkoutBuildScript)) {
       try {
         $checkoutPkg = Get-Content -LiteralPath $checkoutPkgPath -Raw | ConvertFrom-Json
         if ($checkoutPkg -and $checkoutPkg.name -eq 'swarmboard') {
@@ -595,7 +629,7 @@ try {
       if (-not $expectedSha) {
         Fail "Checksum entry for $archiveName not found in SHA256SUMS.txt"
       }
-      $actualSha = (Get-FileHash -Algorithm SHA256 -Path $ArchiveFile).Hash.ToLowerInvariant()
+      $actualSha = Get-Sha256Hex -FilePath $ArchiveFile
       if ($actualSha -ne $expectedSha) {
         Fail "SHA-256 mismatch for $archiveName (expected $expectedSha, got $actualSha)"
       }
@@ -716,11 +750,13 @@ try {
     try { Remove-Item -LiteralPath $OldBackup -Recurse -Force } catch {}
   }
 
-  # Write .cmd shims and ensure BinDir is on User PATH (never Machine PATH)
+  # Write .cmd shims and ensure BinDir is on User PATH (never Machine PATH; skip User PATH for isolated -HomeDir)
   Write-WinCmdShims -AppDirectory $Dir -TargetBinDir $BinDir
-  $pathAdded = Add-ToUserPath -Directory $BinDir
-  if ($pathAdded) {
-    Write-Log "Added $BinDir to your User PATH (restart open terminals to pick it up everywhere)."
+  if (-not $HomeOverridden) {
+    $pathAdded = Add-ToUserPath -Directory $BinDir
+    if ($pathAdded) {
+      Write-Log "Added $BinDir to your User PATH (restart open terminals to pick it up everywhere)."
+    }
   }
 
   $InstalledVer = Get-PackageVersion -AppDirectory $Dir

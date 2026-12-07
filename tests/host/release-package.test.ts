@@ -322,3 +322,37 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
     expect(fs.existsSync(path.join(home, '.config', 'swarmboard'))).toBe(false)
   }, 60_000)
 })
+
+describe('Release workflow & cross-platform upgrade safety contracts', () => {
+  it('release.yml requires matching tag on manual runs, refuses to overwrite existing releases, and verifies Unix + Windows upgrades', () => {
+    const workflow = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8')
+    expect(workflow).toMatch(/workflow_dispatch:[\s\S]*?tag:[\s\S]*?required:\s*true/)
+    expect(workflow).not.toContain('TAG="$EXPECTED_TAG"')
+    expect(workflow).toContain('if [ "$TAG" != "$EXPECTED_TAG" ]; then')
+    expect(workflow).toContain('CLIENT_VERSION')
+    expect(workflow).not.toContain('--clobber')
+    expect(workflow).not.toContain('gh release upload')
+    expect(workflow).toContain('gh release view "$TAG"')
+    expect(workflow).toContain('refusing to overwrite published release assets')
+    expect(workflow).toContain('ubuntu-latest')
+    expect(workflow).toContain('windows-latest')
+    expect(workflow).toContain('scripts/verify-upgrade.mjs')
+    expect(workflow).toMatch(/publish:[\s\S]*?needs:[\s\S]*?build-and-verify[\s\S]*?verify-upgrade/)
+  })
+
+  it('install.ps1 honors explicit -Version inside checkouts and isolates APPDATA/User PATH for -HomeDir', () => {
+    const ps1 = fs.readFileSync(path.join(REPO_ROOT, 'install.ps1'), 'utf8')
+    expect(ps1).toContain('$VersionExplicit')
+    expect(ps1).toContain("(-not $VersionExplicit) -or ($Version -eq 'latest')")
+    expect(ps1).toContain("SetEnvironmentVariable('APPDATA', $AppDataRoot, 'Process')")
+    expect(ps1).toContain("SetEnvironmentVariable('LOCALAPPDATA', $LocalAppDataRoot, 'Process')")
+    expect(ps1).toMatch(/if\s*\(-not\s+\$HomeOverridden\)\s*\{\s*\$pathAdded\s*=\s*Add-ToUserPath/)
+    // PowerShell 5.1 strips embedded double quotes in native argv; node -e must use single quotes
+    expect(ps1).toContain("import('node:sqlite')")
+    expect(ps1).not.toContain('import("node:sqlite")')
+    // Fallback to .NET SHA256 when powershell.exe 5.1 inherits pwsh 7 PSModulePath
+    expect(ps1).toContain('[System.Security.Cryptography.SHA256]::Create()')
+    // Keep Invoke-Native stdout out of the return pipeline so exit code checks ($bakCode -eq 0) stay scalar ints
+    expect(ps1).toContain('& $FilePath @Arguments | Out-Host')
+  })
+})
