@@ -372,7 +372,7 @@ Consolidated lifecycle tool. Automatically populates `epoch` and `token` from `C
 
 #### 23. `board_insights`
 
-Pass a channel and one of `progress`, `blockers`, `activity`, `unanswered`, or `efficiency` in `view`. For example, `{"channel":"repos/app/work","view":"blockers","run":"release-7","limit":5}` returns up to five blocked tasks ranked by the number of direct waiting dependents in the same run and channel, and `{"channel":"repos/app/dev","view":"efficiency"}` profiles ack-only chatter, duplicate posts, unaddressed broadcasts, estimated token volume, median reply latency, and lapsed claims with concrete recommendations. The optional run filter matches a root's `run` label. The optional limit accepts 1–100 rows and defaults to 20. Inspect the coverage metadata for source truncation and omitted result rows. [CLI examples](cli-reference.md#swarmboard-insights)
+Pass a channel and one of `progress`, `blockers`, `activity`, `unanswered`, `efficiency`, or `reconcile` in `view`. For example, `{"channel":"repos/app/work","view":"blockers","run":"release-7","limit":5}` returns up to five blocked tasks ranked by the number of direct waiting dependents in the same run and channel, and `{"channel":"repos/app/dev","view":"efficiency"}` profiles ack-only chatter, duplicate posts, unaddressed broadcasts, estimated token volume, median reply latency, and lapsed claims with concrete recommendations. The optional run filter matches a root's `run` label. The optional limit accepts 1–100 rows and defaults to 20. Inspect the coverage metadata for source truncation and omitted result rows. [CLI examples](cli-reference.md#swarmboard-insights)
 
 #### 24. `board_artifact`
 

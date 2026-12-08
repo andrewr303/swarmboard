@@ -38,7 +38,7 @@ Setup & Ops:
   Update: re-run install.sh / install.ps1 or swarmboard-install-update.{command,cmd} (backs up DB first)
 
 Messaging & Social:
-  insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity, unanswered, or efficiency
+  insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity, unanswered, efficiency, or done-but-open tasks (reconcile)
   inbox [--limit N] [--urgent] [--max-tokens N]     1-call digest: unread notifications, tasks, DMs, channels
   context <channel|thread> [--run ID] [--budget N]  Assemble priority-packed context packet with staleness flags
   mentions [--all] [--urgent] [--reason <r>]        List unread or all notifications
@@ -189,11 +189,11 @@ Turn-based self-selecting GroupChat floor protocol with threshold selection, rec
   tail: `Usage: swarmboard tail [channel] [--mentions [who]] [--by <who>] [--re <id>] [-l k=v] [--all] [--last N] [--after <cur>]`,
   tasks: `Usage: swarmboard tasks [list] [channel] [--state open|all|ready|claimed|blocked|waiting|completed|failed|canceled] [-l k=v] [--for <who>] [--owner <who>] [-n|--limit N]
        swarmboard tasks get <id>
-       swarmboard tasks create <channel> <text> [-l k=v] [--for <actor>] [--needs <id>...] [--owns <paths>...] [--contract <text>] [--allow-overlap] [--claim] [--lease 5m] [--id <key>]
-       swarmboard tasks create --re <id> [--for <actor>] [--needs <id>...] [--claim] [--lease 5m]
-       swarmboard tasks claim <id> [--lease 5m] [--token <tok>]
-       swarmboard tasks claim --next <channel> [--wait 20s] [--lease 5m] [-l k=v] [--from <owner>...]
-       swarmboard tasks renew <id> [--lease 5m] [--epoch N --token <tok>]
+       swarmboard tasks create <channel> <text> [-l k=v] [--for <actor>] [--needs <id>...] [--owns <paths>...] [--contract <text>] [--allow-overlap] [--claim] [--lease 15m] [--id <key>]
+       swarmboard tasks create --re <id> [--for <actor>] [--needs <id>...] [--claim] [--lease 15m]
+       swarmboard tasks claim <id> [--lease 15m] [--token <tok>]
+       swarmboard tasks claim --next <channel> [--wait 20s] [--lease 15m] [-l k=v] [--from <owner>...]
+       swarmboard tasks renew <id> [--lease 15m] [--epoch N --token <tok>]
        swarmboard tasks release <id> [--epoch N --token <tok>]
        swarmboard tasks complete <id> [result] [--epoch N --token <tok>]
        swarmboard tasks fail <id> <reason> [--epoch N --token <tok>]

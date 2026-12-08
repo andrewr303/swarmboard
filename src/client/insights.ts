@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { ChannelPath, LabelValue, type MessageView } from '../core/public.ts'
 import type { BoardClient } from './client.ts'
 import { clientError } from './errors.ts'
+import { findDoneButOpen } from './reconcile.ts'
 import { isInsightView, type InsightView } from './insight-views.ts'
 import type { CallOptions } from './types.ts'
 
@@ -23,10 +24,10 @@ const QUERY = {
       FROM tasks, json_each(task, '$.needs') AS need
       WHERE task->>'state' = 'waiting' GROUP BY need.value
     )
-    SELECT task->>'id' AS id, task->>'text' AS text, task->>'kind' AS kind,
+    SELECT task->>'id' AS id, task->>'state' AS state, task->>'text' AS text, task->>'kind' AS kind,
       task->>'reason' AS reason, coalesce(total, 0) AS waitingDependents
     FROM tasks LEFT JOIN dependents ON dependents.id = task->>'id'
-    WHERE task->>'state' = 'blocked'
+    WHERE task->>'state' = 'blocked' OR (task->>'state' IN ('ready', 'claimed') AND total > 0)
     ORDER BY waitingDependents DESC, cast(task->>'id' AS INTEGER) LIMIT ?`,
   progress: `SELECT phase, count(*) AS total,
     sum(state = 'ready') AS ready, sum(state = 'claimed') AS claimed,
@@ -65,9 +66,7 @@ async function readWindow(client: BoardClient, input: BoardInsightsInput, opts?:
       const task = message.task
       if (message.deleted || !task || !inRun(message.labels.run)) return []
       if (view === 'blockers') {
-        if (task.state === 'waiting') return [{ state: task.state, needs: task.needs }]
-        if (task.state !== 'blocked') return []
-        return [{ id: message.id, state: task.state, text: message.text.slice(0, 240),
+        return [{ id: message.id, state: task.state, text: message.text.slice(0, 240), needs: task.needs,
           kind: task.blocked?.kind ?? null, reason: task.blocked?.reason ?? null }]
       }
       const lapsed = task.state === 'claimed' && task.claim && Date.parse(task.claim.until) <= now
@@ -415,6 +414,24 @@ async function readEfficiencyReport(
   }
 }
 
+// Open tasks whose thread already says the work is finished. Evidence is the
+// task's latest reply plus later same-channel posts that cite the task id.
+async function readReconcileReport(client: BoardClient, input: BoardInsightsInput, limit: number, opts?: CallOptions) {
+  const { channel, run } = input
+  const label = run && !/[|\r\n\u2028\u2029]/u.test(run) ? { label: { run } } : {}
+  const [msgPage, taskPage] = await Promise.all([
+    client.channel(channel).messages({ limit: WINDOW + 1 }, opts),
+    client.tasks.list({ channel, state: 'open', limit: WINDOW + 1, ...label }, opts),
+  ])
+  const tasks = taskPage.tasks.slice(0, WINDOW).filter(({ message }) => run === undefined || message.labels.run === run)
+  const messages = msgPage.messages.slice(-WINDOW)
+  const rows = findDoneButOpen(tasks, messages, Date.now())
+  return { channel, view: input.view, ...(run !== undefined ? { run } : {}),
+    rows: rows.slice(0, limit).map((row): Record<string, unknown> => ({ ...row })),
+    coverage: { scanned: tasks.length, cursor: taskPage.cursor || msgPage.cursor,
+      truncated: taskPage.tasks.length > WINDOW || msgPage.messages.length > WINDOW, rowsTruncated: rows.length > limit } }
+}
+
 export async function getBoardInsights(client: BoardClient, input: BoardInsightsInput, opts?: CallOptions) {
   const limit = input.limit ?? 20
   if (!ChannelPath.safeParse(input.channel).success || !isInsightView(input.view)
@@ -424,6 +441,9 @@ export async function getBoardInsights(client: BoardClient, input: BoardInsights
   }
   if (input.view === 'efficiency') {
     return readEfficiencyReport(client, input, limit, opts)
+  }
+  if (input.view === 'reconcile') {
+    return readReconcileReport(client, input, limit, opts)
   }
   const { records, ...coverage } = await readWindow(client, input, opts)
   const db = new DatabaseSync(':memory:')

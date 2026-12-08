@@ -61,14 +61,33 @@ it('ranks explicit holds by direct waiting dependents within the selected run an
   const input = { view: 'blockers' as const, channel: 'work', run }
   const report = await getBoardInsights(member, { ...input, limit: 2 })
   expect(report.rows).toEqual([
-    { id: second, text: 'Missing schema', kind: 'input', reason: 'Waiting for input', waitingDependents: 2 },
-    { id: first, text: 'Missing fixture', kind: 'input', reason: 'Waiting for input', waitingDependents: 1 },
+    { id: second, state: 'blocked', text: 'Missing schema', kind: 'input', reason: 'Waiting for input', waitingDependents: 2 },
+    { id: first, state: 'blocked', text: 'Missing fixture', kind: 'input', reason: 'Waiting for input', waitingDependents: 1 },
   ])
   expect(report.coverage).toMatchObject({ truncated: false, rowsTruncated: true })
   expect((await getBoardInsights(restricted, input)).rows).toEqual([])
   await member.tasks.unblock(second)
-  expect((await getBoardInsights(member, input)).rows.map(row => [row.id, row.waitingDependents]))
-    .toEqual([[first, 1], [idle, 0]])
+  // The unblocked task is still holding up two waiting tasks, so it stays ranked first as a ready holder.
+  expect((await getBoardInsights(member, input)).rows.map(row => [row.id, row.state, row.waitingDependents]))
+    .toEqual([[second, 'ready', 2], [first, 'blocked', 1], [idle, 'blocked', 0]])
+})
+
+it('ranks ready and claimed tasks that waiting tasks need, even with no explicit block', async () => {
+  const { member } = fixture()
+  const create = async (text: string, needs: string[] = []) => (await member.tasks.create('work', { text, needs })).task.id
+  const root = await create('Ready root')
+  const claimed = await create('Claimed root')
+  await create('Ready leaf')
+  const mid = await create('Middle', [root, claimed])
+  await create('Tail', [mid])
+  await create('Also needs root', [root])
+  await member.tasks.claim(claimed)
+  const report = await getBoardInsights(member, { view: 'blockers', channel: 'work' })
+  // Waiting tasks and ready tasks nobody needs are not blockers; only actionable holders are.
+  expect(report.rows).toEqual([
+    { id: root, state: 'ready', text: 'Ready root', kind: null, reason: null, waitingDependents: 2 },
+    { id: claimed, state: 'claimed', text: 'Claimed root', kind: null, reason: null, waitingDependents: 1 },
+  ])
 })
 
 it('discloses when waiting dependents can fall outside the source window', async () => {
@@ -109,4 +128,40 @@ it('marks a bounded source window as partial even when only one actor is returne
   const report = await getBoardInsights(member, { channel: 'work', view: 'activity', run: 'r' })
   expect(report.coverage).toMatchObject({ scanned: 499, truncated: true, rowsTruncated: false })
   expect(report.rows).toMatchObject([{ actor: root.by.actor, posts: 499, replies: 499 }])
+})
+
+it('reconcile lists open tasks whose thread says the work is finished, labelled by cause', async () => {
+  const { member, restricted } = fixture()
+  const task = async (text: string) => (await member.tasks.create('work', { text })).task.id
+  const forgotten = await task('Forgotten')
+  const writeFailed = await task('Write failed')
+  const superseded = await task('Superseded')
+  const remaining = await task('Has remaining work')
+  const none = await task('Remaining none')
+  const progress = await task('Plain progress note')
+  const cited = await task('Reported in channel')
+  const live = await task('Live claim')
+  const closed = await task('Already completed')
+  await member.reply(forgotten, '[RESULT] Completed in commit 55a9d9e; tests passed.')
+  await member.reply(writeFailed, 'Done. Claim refused: earlier attempt holds lease, so reporting here.')
+  await member.reply(superseded, 'Lead integrated this; shipped in PR #4664.')
+  await member.reply(remaining, 'Completed the API. Remaining: UI wiring.')
+  await member.reply(none, 'Completed everything. Remaining: none.')
+  await member.reply(progress, 'Progress update: sidebar half built.')
+  await member.post('work', `Task ${cited} is done and merged.`)
+  await member.reply(live, 'Completed.')
+  await member.tasks.claim(live, { lease: 600 })
+  await member.reply(closed, 'Completed.')
+  await (await member.tasks.claim(closed)).complete('ok')
+
+  const report = await getBoardInsights(member, { channel: 'work', view: 'reconcile' })
+  const byId = new Map(report.rows.map(row => [String(row['id']), row]))
+  expect([...byId.keys()].sort()).toEqual([forgotten, writeFailed, superseded, none, cited].sort())
+  expect(byId.get(forgotten)).toMatchObject({ cause: 'forgotten', proof: true, state: 'ready' })
+  expect(byId.get(writeFailed)).toMatchObject({ cause: 'write-failed' })
+  expect(byId.get(superseded)).toMatchObject({ cause: 'superseded' })
+  expect(byId.get(cited)).toMatchObject({ cause: 'forgotten', proof: false })
+  expect(report.rows[0]).toMatchObject({ id: forgotten })
+  expect(report.coverage).toMatchObject({ truncated: false, rowsTruncated: false })
+  expect((await getBoardInsights(restricted, { channel: 'work', view: 'reconcile' })).rows).toEqual([])
 })

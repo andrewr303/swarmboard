@@ -277,7 +277,7 @@ describe('HOST-8: Authenticator, 4 loopback CSRF guards, login cookies, and Tail
     expect(pipeAuth.caller.actor.id).toBe('local:user:alice+agy')
 
     // Token profile binding: mismatch -> 403 profile_mismatch; empty -> 403 agent_cannot_impersonate_human
-    await expectReject(
+    const tokenMismatch = await expectReject(
       devAuth.authenticate(
         new Request('http://localhost/api/v2/rpc/me', {
           headers: { authorization: `Bearer ${issued.token}`, 'x-board-profile': 'codex' },
@@ -287,6 +287,7 @@ describe('HOST-8: Authenticator, 4 loopback CSRF guards, login cookies, and Tail
       403,
       'profile_mismatch',
     )
+    expect(tokenMismatch.hint).toContain('--as agy')
     await expectReject(
       devAuth.authenticate(
         new Request('http://localhost/api/v2/rpc/me', {

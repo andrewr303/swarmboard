@@ -184,11 +184,27 @@ describe('HOST-4: Local identity resolver & safe g1 narrowing (V2-11)', () => {
       403,
       'agent_cannot_impersonate_human',
     )
-    expectErr(
+    // Env-bound mismatch names the exact retry: unset the binding variable so --as binds directly.
+    const envBound = expectErr(
       () => resolveLocalIdentity({ env: { SWARMBOARD_AGENT: 'agy' }, as: 'codex', isTTY: true, boardDir: dir, userId: 'alice' }),
       403,
       'profile_mismatch',
     )
+    expect(envBound.hint).toContain('env -u SWARMBOARD_AGENT')
+    expect(envBound.hint).toContain('--as codex')
+    const boardProfileBound = expectErr(
+      () => resolveLocalIdentity({ env: { BOARD_PROFILE: 'agy' }, as: 'codex', isTTY: true, boardDir: dir, userId: 'alice' }),
+      403,
+      'profile_mismatch',
+    )
+    expect(boardProfileBound.hint).toContain('env -u BOARD_PROFILE')
+
+    // --as-bound cardless mismatch keeps the agent-card remedy, naming the target profile.
+    const asBound = resolveLocalIdentity({ env: {}, as: 'agy', isTTY: false, boardDir: dir, userId: 'alice' })
+    const asBoundErr = expectErr(() => asBound.provider.callerFor('codex'), 403, 'profile_mismatch')
+    expect(asBoundErr.hint).toContain('agent card')
+    expect(asBoundErr.hint).toContain('"codex"')
+    expect(asBoundErr.hint).not.toContain('env -u')
 
     // Env precedence: SWARMBOARD_AGENT > BOARD_PROFILE > FUSION_AGENT_ID
     const prec = resolveLocalIdentity({

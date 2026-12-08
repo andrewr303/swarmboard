@@ -738,6 +738,7 @@ export class Authenticator {
             403,
             'profile_mismatch',
             `token is bound to profile "${record.profile}" and cannot act as "${prof.value}"`,
+            { hint: `omit --as or pass --as ${record.profile}; mint a separate token for "${prof.value}" to switch profiles` },
           )
         }
       }
