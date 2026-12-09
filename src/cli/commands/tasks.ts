@@ -537,7 +537,7 @@ async function tasksRenew(ctx: CommandEnv, args: readonly string[]): Promise<num
     token: { kind: 'string' },
   })
   const id = parsed.positionals[0]
-  if (!id) throw clientError('invalid_request', 'usage: swarmboard tasks renew <id> [--lease 5m]')
+  if (!id) throw clientError('invalid_request', 'usage: swarmboard tasks renew <id> [--lease 15m]')
   const leaseS = parseDurationSeconds(getStringFlag(parsed.flags, 'lease'), 'lease')
   const actor = await resolveClaimActor(ctx.client)
   const proof = await requireProof(

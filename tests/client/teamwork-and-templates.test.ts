@@ -897,8 +897,14 @@ describe('Swarm brief teamwork integration (`buildSwarmBriefs` & `swarm brief`)'
     expect(bundle.leadBrief).toContain('@agy-tw-demo-1')
     expect(bundle.leadBrief).toContain('Interface contract:')
 
+    expect(bundle.leadBrief).toContain('Worker write failures')
+    expect(bundle.leadBrief).toContain('env -u SWARMBOARD_AGENT')
+
     const brief1 = bundle.workerBriefs[0]!.brief
     const brief2 = bundle.workerBriefs[1]!.brief
+    expect(brief1).toContain('If board writes fail')
+    expect(brief1).toContain('env -u SWARMBOARD_AGENT')
+    expect(brief1).toContain('swarmboard doctor --as agy-tw-demo-1')
     expect(brief1).toContain('### File Ownership Protocol')
     expect(brief1).toContain('Modify only your assigned files')
     expect(parseOwnershipBlock(brief1)).toEqual({

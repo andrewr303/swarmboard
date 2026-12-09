@@ -412,14 +412,14 @@ export function writeAgentCard(boardDir: string, card: AgentCardFile): string {
   return cardPath
 }
 
-function readEnvProfile(env: Env): string | null {
+function readEnvProfile(env: Env): { profile: string; key: string } | null {
   const keys = ['SWARMBOARD_AGENT', 'BOARD_PROFILE', 'FUSION_AGENT_ID'] as const
   for (const key of keys) {
     const raw = env[key]
     if (raw === undefined) continue
     const trimmed = raw.trim()
     if (trimmed === '') continue
-    return assertProfile(trimmed, key)
+    return { profile: assertProfile(trimmed, key), key }
   }
   return null
 }
@@ -507,7 +507,16 @@ export function resolveLocalIdentity(opts: ResolveLocalIdentityOptions = {}): Re
     resIdentity?.profile != null && resIdentity.profileSource !== 'flag:as'
       ? assertProfile(resIdentity.profile, 'resolution.identity.profile')
       : null
-  const envProfile = readEnvProfile(env) ?? resEnvProfile
+  const envRead = readEnvProfile(env)
+  const envProfile = envRead?.profile ?? resEnvProfile
+  // Which variable bound this profile, when one did: names the exact retry for a mismatched --as.
+  const envKey =
+    envRead?.key ??
+    (resIdentity?.profileSource?.startsWith('env:')
+      ? resIdentity.profileSource.slice('env:'.length)
+      : resEnvProfile !== null
+        ? 'SWARMBOARD_AGENT'
+        : null)
   const effectiveAs: string | null | undefined =
     opts.as !== undefined
       ? opts.as
@@ -555,7 +564,12 @@ export function resolveLocalIdentity(opts: ResolveLocalIdentityOptions = {}): Re
         throw clientError(
           'profile_mismatch',
           `cardless agent "${baseProfile}" is locked to its own profile and cannot act as "${target}"`,
-          { hint: `add an agent card at agents/${baseProfile}.json with an "as" allowlist to switch profiles` },
+          {
+            hint:
+              envProfile !== null && envKey !== null
+                ? `this shell binds ${envKey}=${baseProfile}: unset ${envKey} for this command (POSIX: env -u ${envKey} swarmboard me --as ${target}) so --as ${target} binds directly, or act as ${baseProfile}`
+                : `add an agent card at agents/${baseProfile}.json with an "as" allowlist including "${target}" to switch profiles`,
+          },
         )
       }
       if (!matchesAsAllowlist(target, card.as)) {
@@ -596,7 +610,7 @@ export function resolveLocalIdentity(opts: ResolveLocalIdentityOptions = {}): Re
     throw unauthorized(
       'non-interactive session has no agent identity: refusing to act as the local human principal',
       'agent_identity_required',
-      { hint: 'set SWARMBOARD_AGENT=<profile> or pass --as <profile>' },
+      { hint: 'set SWARMBOARD_AGENT=<profile> or pass --as <profile> (e.g. swarmboard inbox --as <profile>)' },
     )
   }
 

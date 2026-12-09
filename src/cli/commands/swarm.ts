@@ -344,8 +344,10 @@ async function cmdSwarmStatus(ctx: SwarmCommandEnv, args: readonly string[]): Pr
       for (const b of blockers) {
         const waitingDeps = Number(b['waitingDependents'] ?? 0)
         const depNote = waitingDeps > 0 ? ` (blocks ${status.blockers.coverage.truncated ? 'at least ' : ''}${waitingDeps} waiting)` : ''
-        const kind = typeof b['kind'] === 'string' && b['kind'] ? b['kind'] : 'blocked'
-        const reason = typeof b['reason'] === 'string' && b['reason'] ? b['reason'] : '(no reason)'
+        const str = (key: string) => (typeof b[key] === 'string' && b[key] ? (b[key] as string) : undefined)
+        // Ready/claimed holders carry no block kind or reason; show their state and task text instead.
+        const kind = str('kind') ?? str('state') ?? 'blocked'
+        const reason = str('reason') ?? str('text') ?? '(no reason)'
         ctx.fmt.line(`  #${String(b['id'] ?? '?')} [${kind}]${depNote}: ${reason}`)
       }
     }

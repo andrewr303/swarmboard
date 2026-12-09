@@ -691,7 +691,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   },
   {
     name: 'board_insights',
-    description: 'Report task progress, blockers ranked by direct waiting dependents, posting activity, unanswered threads, or coordination efficiency (chatter, duplicates, reply latency, token footprint) in a channel. Check coverage for partial results.',
+    description: 'Report task progress, blockers ranked by direct waiting dependents, posting activity, unanswered threads, coordination efficiency (chatter, duplicates, reply latency, token footprint), or reconcile (read-only list of open tasks whose thread already reports them done, with a cause label) in a channel. Check coverage for partial results.',
     inputSchema: {
       type: 'object',
       required: ['view', 'channel'],
