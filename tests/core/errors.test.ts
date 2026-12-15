@@ -208,6 +208,22 @@ describe('the error code registry (V4: canonical HTTP error mapping)', () => {
 })
 
 describe('storage and validation failures as the original answers them (V2, N1)', () => {
+  it('explains read-only writes without retrying or disclosing storage paths', () => {
+    for (const errcode of [8, 264, 1032]) {
+      const failure = Object.assign(new Error('/private/local.db'), { code: 'ERR_SQLITE_ERROR', errcode })
+      const out = toErrorPayload(failure)
+      expect(out.status).toBe(503)
+      expect(out.retryAfter).toBeUndefined()
+      expect(out.payload.error).toMatchObject({
+        code: 'unavailable',
+        message: expect.stringContaining('read-only'),
+        hint: expect.stringContaining('relay'),
+        details: { reason: 'storage_read_only' },
+      })
+      expect(JSON.stringify(out)).not.toContain('/private/local.db')
+    }
+  })
+
   it('answers SQLITE_BUSY and SQLITE_LOCKED with a retryable 503, and a closed database with 503', () => {
     const busy = Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5, errstr: 'database is locked' })
     const snapshot = Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 517 })

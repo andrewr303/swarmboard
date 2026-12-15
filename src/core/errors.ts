@@ -144,6 +144,15 @@ export function normalizeError(error: unknown): BoardError {
     // Another writer held the database past busy_timeout: a retry is what fixes it, not a bug report.
     return unavailable('storage is busy: try again', 'unavailable', { retryAfter: 1 })
   }
+  // SQLITE_READONLY and its extended result codes. A backoff cannot make a
+  // read-only connection writable. Never expose a driver message or file path.
+  const sqliteCode = (error as { errcode?: unknown } | null)?.errcode
+  if (errCode === 'ERR_SQLITE_ERROR' && typeof sqliteCode === 'number' && (sqliteCode & 0xff) === 8) {
+    return unavailable('Board storage is read-only for this connection.', 'unavailable', {
+      hint: 'Check the thread and task state before retrying. If writes are restricted, relay your findings and task ID to the lead.',
+      details: { reason: 'storage_read_only' },
+    })
+  }
   if (errCode === 'ERR_INVALID_STATE' && /database is not open/i.test(errMsg)) {
     return unavailable('storage is closed', 'unavailable')
   }

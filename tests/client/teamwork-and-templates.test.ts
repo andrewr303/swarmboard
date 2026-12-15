@@ -903,6 +903,11 @@ describe('Swarm brief teamwork integration (`buildSwarmBriefs` & `swarm brief`)'
     const brief1 = bundle.workerBriefs[0]!.brief
     const brief2 = bundle.workerBriefs[1]!.brief
     expect(brief1).toContain('If board writes fail')
+    expect(brief1).toContain('swarmboard inbox --channel swarms/tw-demo/')
+    expect(brief1).toContain('[TODO] @peer need=verify')
+    expect(bundle.leadBrief).toContain('--handoff --after')
+    expect(bundle.leadBrief).toContain('Relay under your own profile')
+    expect(brief1).not.toContain('relay them under your profile')
     expect(brief1).toContain('env -u SWARMBOARD_AGENT')
     expect(brief1).toContain('swarmboard doctor --as agy-tw-demo-1')
     expect(brief1).toContain('### File Ownership Protocol')

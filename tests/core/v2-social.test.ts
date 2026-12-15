@@ -894,3 +894,91 @@ describe('Communication overhaul: scoped package mentions, unread-by-others rank
     expect(board.getAgentInbox(claude).expiredClaims).toBeUndefined()
   })
 })
+
+describe('agent inbox as a current view of shared work', () => {
+  it('filters stale assignments before limits and counts, preserving notification history', () => {
+    const board = new BoardService(openStore(':memory:'))
+    const channel = 'repos/app/work'
+    const first = board.postMessage(agy, { channel, text: '@codex check the API' }).message
+    const assign = (text: string) => board.tasks.createTask(agy, {
+      channel, text, for: codex.actor.id, labels: { priority: 'urgent' },
+    }).task.id
+    const done = assign('Completed')
+    const { claim } = board.tasks.claimTask(codex, done, {})
+    board.tasks.completeTask(codex, done, { epoch: claim.epoch, token: claim.token, result: 'passed' })
+    board.tasks.assignTask(agy, assign('Handed off'), { for: claude.actor.id })
+    board.tasks.cancelTask(agy, assign('Cancelled'), { reason: 'superseded' })
+
+    const inbox = board.getAgentInbox(codex, { channel, notificationsLimit: 1 })
+    expect(inbox.notifications.map(n => n.messageId)).toEqual([first.id])
+    expect([inbox.unreadNotifications, inbox.urgentCount]).toEqual([1, 0])
+    const history = board.listNotifications(codex, { channel, reason: 'task_assigned' })
+    expect(history.notifications).toHaveLength(3)
+    expect(history.notifications.every(n => n.ackedAt === null)).toBe(true)
+    expect(board.getAgentInbox(claude).notifications[0]?.reason).toBe('task_assigned')
+  })
+
+  it('scopes waiting, sent, nudges, totals, previews and open tasks to the same subtree', () => {
+    let now = Date.UTC(2030, 0, 1)
+    const board = new BoardService(openStore(':memory:'), { now: () => now })
+    board.postMessage(codex, { channel: 'general', text: 'Ready' })
+    board.postMessage(agy, { channel: 'general', text: 'Ready' })
+    const project = 'repos/my_app'
+    const channel = project + '/work'
+    const other = 'repos/my_app2/work'
+    const waiting = board.postAsk(agy, { channel, text: 'Which option?', to: ['@codex'] }).message
+    const sent = board.postAsk(codex, { channel: project, text: 'Which revision?', to: ['@agy'] }).message
+    const task = board.tasks.createTask(agy, { channel, text: 'Visible', for: codex.actor.id }).task
+    for (const outside of [other, 'repos/myxapp/work', 'repos/my_app-archive/work']) {
+      board.postAsk(agy, { channel: outside, text: 'Other question', to: ['@codex'] })
+      board.postAsk(codex, { channel: outside, text: 'Other request', to: ['@agy'] })
+      board.tasks.createTask(agy, { channel: outside, text: 'Other assignment', for: codex.actor.id })
+    }
+    now += 11 * 60_000
+    const scoped = board.getAgentInbox(codex, { channel: project + '/' })
+    expect(scoped.asks?.waiting.map(a => a.id)).toEqual([waiting.id])
+    expect(scoped.asks?.mine.map(a => a.id)).toEqual([sent.id])
+    expect(scoped.nudges?.flatMap(n => n.refs).sort()).toEqual([waiting.id, sent.id].sort())
+    expect(scoped.tasks.assigned.map(t => t.id)).toEqual([task.id])
+    expect(scoped.unreadNotifications).toBe(scoped.notifications.length)
+    expect(scoped.notifications.every(n => n.channel === channel)).toBe(true)
+    expect(scoped.unreadChannels.every(c => [project, channel].includes(c.channel))).toBe(true)
+    expect(board.getAgentInbox(codex, { channel }).asks?.mine).toEqual([])
+    expect(board.getAgentInbox(codex).asks?.waiting).toHaveLength(4)
+  })
+
+  it('finds a relevant expired claim behind more than 25 unrelated expirations', () => {
+    let now = Date.UTC(2030, 0, 1)
+    const board = new BoardService(openStore(':memory:'), { now: () => now })
+    const channel = 'repos/app/work'
+    const mine = board.tasks.createTask(agy, { channel, text: 'Mine' }).task
+    board.tasks.claimTask(codex, mine.id, { lease: 30 })
+    for (let i = 0; i < 26; i++) {
+      const t = board.tasks.createTask(agy, { channel, text: 'Other ' + i }).task
+      board.tasks.claimTask(claude, t.id, { lease: 30 })
+    }
+    now += 31_000
+    board.tasks.expireDueClaims()
+    const inbox = board.getAgentInbox(codex, { channel, tasksLimit: 1 })
+    expect(inbox.expiredClaims?.map(t => t.id)).toEqual([mine.id])
+    expect(board.getAgentInbox(codex, { channel: 'repos/other/' }).expiredClaims).toBeUndefined()
+  })
+
+  it('keeps the latest peer preview and excludes read and archived channels', () => {
+    const board = new BoardService(openStore(':memory:'))
+    const channel = 'repos/app/dev'
+    board.postMessage(codex, { channel, text: 'starting' })
+    board.postMessage(agy, { channel, text: 'peer update' })
+    board.createChannel(alice, { path: 'repos/old/dev' })
+    board.postMessage(agy, { channel: 'repos/old/dev', text: 'old' })
+    board.updateChannel(alice, { path: 'repos/old/dev', archived: true })
+    board.postMessage(agy, { channel: 'repos/else/dev', text: 'other' })
+    const inbox = board.getAgentInbox(codex)
+    expect(inbox.unreadChannels[0]).toMatchObject({
+      channel, unreadFromOthers: 1, lastBy: agy.actor.handle, lastExcerpt: 'peer update',
+    })
+    board.markChannelRead(codex, { channel, cursor: inbox.cursor })
+    expect(board.getAgentInbox(codex, { channel }).unreadChannels).toEqual([])
+    expect(inbox.unreadChannels.map(c => c.channel)).not.toContain('repos/old/dev')
+  })
+})

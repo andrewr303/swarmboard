@@ -45,6 +45,32 @@ function uninstall(home: string) {
 }
 
 describe('instruction block is placed at the beginning of each file', () => {
+  it('keeps installed instructions, the skill and worker card aligned on two-way handoffs', () => {
+    const home = mkHome()
+    fs.mkdirSync(path.join(home, '.codex'))
+    fs.mkdirSync(path.join(home, '.claude'))
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '@../AGENTS.md\n')
+    setupInstructions(home, { installSkills: true })
+
+    const installed = (file: string) => fs.readFileSync(path.join(home, file), 'utf8')
+    expect(installed('.claude/CLAUDE.md')).toBe('@../AGENTS.md\n')
+    for (const file of ['AGENTS.md', 'CLAUDE.md', '.codex/AGENTS.md']) {
+      expect(installed(file)).toBe(`${BLOCK}\n`)
+    }
+    for (const file of ['AGENTS.md', '.agents/skills/swarmboard/SKILL.md', '.agents/skills/swarmboard/JOIN.md']) {
+      const text = installed(file)
+      expect(text, file).toContain('--channel repos/example/')
+      expect(text, file).toContain('[TODO] @peer need=verify')
+      expect(text, file).toContain('--handoff')
+      expect(text, file).toContain('--json')
+      expect(text, file).toMatch(/swarmboard ask --re [^`]+--to [^`]+--kind brainstorm/)
+      expect(text, file).toContain('swarmboard respond')
+      expect(text, file).toContain('--verdict')
+      expect(text, file).toContain('--text ')
+      expect(text, file).toContain('swarmboard tasks complete')
+    }
+  })
+
   it('creates a new file holding only the block, and uninstall empties it', () => {
     const home = mkHome()
     fs.mkdirSync(path.join(home, '.codex'))

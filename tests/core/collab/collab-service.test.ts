@@ -169,6 +169,47 @@ describe('artifacts', () => {
 })
 
 describe('asks and responses between agents', () => {
+  it('counts text answers from each addressed peer once in the original task thread', () => {
+    const { board } = setup()
+    const task = board.tasks.createTask(claude, { channel: 'repos/demo/work', text: 'Update retry policy' }).task
+    const body = { re: task.id, text: 'Which behavior do you need?', to: ['@codex', '@opencode'], quorum: 2, id: 'retry-policy' }
+    const { message } = board.postAsk(claude, body)
+    expect(message).toMatchObject({ re: task.id, ask: { kind: 'brainstorm', state: 'open' } })
+    expect(board.getAgentInbox(codex).asks!.waiting.map((ask) => ask.id)).toEqual([message.id])
+    const reply = { text: 'Keep the request key.', id: 'retry-key' }
+    expect(board.respondToAsk(codex, message.id, reply)).toMatchObject({ counted: true, ask: { state: 'open', responders: 1 } })
+    expect(board.respondToAsk(codex, message.id, reply).ask!.responders).toBe(1)
+    expect(board.getAgentInbox(codex).asks!.waiting).toEqual([])
+    expect(board.respondToAsk(opencode, message.id, { text: 'Limit retries to three.' })).toMatchObject({
+      counted: true, ask: { state: 'answered', responders: 2 },
+    })
+    expect(board.postAsk(claude, body).message).toMatchObject({ id: message.id, ask: { state: 'answered' } })
+    expect(board.getAgentInbox(opencode).asks!.waiting).toEqual([])
+  })
+
+  it('leaves broadcasts and explicitly informational messages out of the waiting list', () => {
+    const { board } = setup()
+    const body = { channel: 'repos/demo/dev', text: 'Implementation started' }
+    expect(board.postAsk(claude, body).message.ask!.kind).toBe('fyi')
+    const info = board.postAsk(claude, { ...body, kind: 'fyi', to: ['@codex'] })
+    expect(info.message.ask!.kind).toBe('fyi')
+    expect(board.getAgentInbox(codex).asks!.waiting).toEqual([])
+    expect(board.respondToAsk(codex, info.message.id, { text: 'Thanks' }).counted).toBe(false)
+  })
+
+  it('explains when plain text leaves a question card unanswered', () => {
+    const { board } = setup()
+    const { message } = board.postAsk(claude, {
+      channel: 'repos/demo/dev', text: 'Choose a policy', to: ['@codex'], questions: [{ prompt: 'How many retries?' }],
+    })
+    expect(message.ask!.kind).toBe('question')
+    const comment = board.respondToAsk(codex, message.id, { text: 'Three' })
+    expect(comment).toMatchObject({ counted: false, ask: { state: 'open', waitingOnViewer: true } })
+    expect(comment.warning).toContain('question card')
+    const answer = board.respondToAsk(codex, message.id, { answers: [{ question: 'q1', text: 'Three' }] })
+    expect(answer.counted).toBe(true)
+  })
+
   it('runs the whole loop with no person: publish, ask, annotate with a verdict, new version, resolve', () => {
     const { board } = setup()
     const doc = publish(board, claude, 'retry-design.md', DESIGN)
@@ -336,6 +377,7 @@ describe('asks and responses between agents', () => {
     const body = { channel: 'repos/demo/dev', text: 'review', to: ['@codex'], artifacts: [{ artifact: doc.artifact.id }], id: 'ask-1' }
     const one = board.postAsk(claude, body)
     const two = board.postAsk(claude, body)
+    expect(one.message.ask!.kind).toBe('review')
     expect(two.message.id).toBe(one.message.id)
     const count = (sql: string): number => Number((store.db.prepare(sql).get() as { n: number }).n)
     expect(count('SELECT COUNT(*) AS n FROM board_asks')).toBe(1)

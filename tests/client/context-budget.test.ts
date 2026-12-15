@@ -285,6 +285,45 @@ describe('headTailPreview', () => {
 })
 
 describe('budgeted payload trimmers (inbox, thread, search)', () => {
+  it('protects waiting asks and addressed notifications from large low-priority sections', () => {
+    const ask = {
+      id: '42', root: '40', channel: 'repos/app/work', kind: 'brainstorm' as const, by: 'lead', to: ['worker'],
+      state: 'open' as const, stopped: true, holds: 0, questions: 0, artifacts: [], excerpt: 'Which interface?',
+      createdAt: '2026-12-01T00:00:00.000Z', responders: 0,
+    }
+    const inbox: CompactAgentInbox = {
+      actor: 'worker', cursor: '50', unreadNotifications: 1, urgentCount: 0, onlinePeers: 0,
+      asks: { waiting: [ask], mine: Array(10).fill(ask) },
+      notifications: [makeCompactNotification('43', 'Please confirm')],
+      expiredClaims: [{ id: '10', channel: 'work', text: '界'.repeat(150), expirations: 2, reason: 'lease_expired' }],
+      nudges: [{ kind: 'silent_claim', refs: ['10'], text: 'x'.repeat(300) }],
+    }
+    const result = fitInboxToTokenBudget(inbox, 650)
+    expect(result.asks).toEqual({ waiting: [ask], mine: [] })
+    expect(result.notifications).toEqual(inbox.notifications)
+    expect(result.tokenBudget?.omitted).toBe(12)
+    expect(result.tokenBudget?.used).toBe(estimateTokens(JSON.stringify(result)))
+    expect(result.tokenBudget!.used).toBeLessThanOrEqual(650)
+  })
+
+  it('skips oversized metadata, shortens escaped excerpts and leaves the full digest untouched', () => {
+    const excerpt = 'Check this ' + '😀"\\'.repeat(100)
+    const inbox: CompactAgentInbox = {
+      actor: 'worker', cursor: '50', unreadNotifications: 2, urgentCount: 0, onlinePeers: 0,
+      notifications: [
+        { ...makeCompactNotification('41', 'Too large'), channel: 'x'.repeat(600) },
+        makeCompactNotification('42', excerpt),
+      ],
+    }
+    const result = fitInboxToTokenBudget(inbox, 450)
+    expect(result.notifications?.map((n) => n.messageId)).toEqual(['42'])
+    expect(result.notifications?.[0]?.excerpt).toMatch(/^Check this .*…$/u)
+    expect(inbox.notifications?.[1]?.excerpt).toBe(excerpt)
+    expect(result.tokenBudget?.omitted).toBe(1)
+    expect(result.tokenBudget?.used).toBe(estimateTokens(JSON.stringify(result)))
+    expect(result.tokenBudget!.used).toBeLessThanOrEqual(450)
+  })
+
   it('fitInboxToTokenBudget preserves core header, packs sections in priority order, and stays within tight budget', () => {
     const inbox: CompactAgentInbox = {
       actor: 'local:user:alice+agy',

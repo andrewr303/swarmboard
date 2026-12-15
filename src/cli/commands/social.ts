@@ -9,7 +9,7 @@ import {
   fitThreadToTokenBudget,
 } from '../../client/context-budget.ts'
 import { clientError } from '../../client/errors.ts'
-import { compactAgentInbox, compactThread } from '../../client/format.ts'
+import { compactAgentInbox, compactThread, formatInboxPeers } from '../../client/format.ts'
 import { readThreadHandoff } from '../../client/handoff.ts'
 import { insightViews, isInsightView } from '../../client/insight-views.ts'
 import { findSimilarChannel, scanClientSecrets } from '../../client/redact.ts'
@@ -623,31 +623,34 @@ export async function cmdInbox(ctx: CommandEnv, args: readonly string[]): Promis
     }
     const header = `Inbox @${fitted.profile ?? fitted.actor} unread=${fitted.unreadNotifications} urgent=${fitted.urgentCount} online=${fitted.onlinePeers} cursor=${fitted.cursor}`
     ctx.fmt.line(header)
+    for (const a of fitted.asks?.waiting ?? []) {
+      ctx.fmt.line(`  ask #${a.id} [${a.kind}] [#${a.channel}]: ${a.excerpt}`)
+    }
     for (const n of fitted.notifications ?? []) {
       const from = n.byHandle ? `@${n.byHandle}` : n.byActor
       ctx.fmt.line(`  n#${n.id} [${n.reason}] [#${n.channel}] #${n.messageId} ${from}${n.excerpt ? `: ${n.excerpt}` : ''}`)
     }
-    for (const a of fitted.asks?.waiting ?? []) {
-      ctx.fmt.line(`  ask #${a.id} [${a.kind}] [#${a.channel}]: ${a.excerpt}`)
+    for (const claim of fitted.expiredClaims ?? []) {
+      ctx.fmt.line(`  [expired] #${claim.id} [#${claim.channel}]: ${claim.text}`)
     }
-    for (const t of fitted.tasks?.assigned ?? []) {
-      const id = String(t['id'] ?? '')
-      const ch = String(t['channel'] ?? '')
-      const txt = String(t['text'] ?? '')
-      ctx.fmt.line(`  [assigned] #${id} [#${ch}]: ${txt}`)
+    for (const nudge of fitted.nudges ?? []) ctx.fmt.line(`  ${nudge.text}`)
+    const printTasks = (kind: 'assigned' | 'ready') => {
+      for (const task of fitted.tasks?.[kind] ?? []) {
+        ctx.fmt.line(`  [${kind}] #${task.id} [#${task.channel}]: ${task.text}`)
+      }
     }
-    for (const t of fitted.tasks?.ready ?? []) {
-      const id = String(t['id'] ?? '')
-      const ch = String(t['channel'] ?? '')
-      const txt = String(t['text'] ?? '')
-      ctx.fmt.line(`  [ready] #${id} [#${ch}]: ${txt}`)
-    }
+    printTasks('assigned')
     for (const d of fitted.unreadDms ?? []) {
       ctx.fmt.line(`  dm ${d.channel} (${d.unread} unread)${d.lastExcerpt ? `: ${d.lastExcerpt}` : ''}`)
     }
-    for (const c of fitted.unreadChannels ?? []) {
-      ctx.fmt.line(`  #${c.channel} (${c.unread} unread)`)
+    for (const a of fitted.asks?.mine ?? []) {
+      ctx.fmt.line(`  sent ask #${a.id} [${a.state}] [#${a.channel}]: ${a.excerpt}`)
     }
+    printTasks('ready')
+    for (const c of fitted.unreadChannels ?? []) {
+      ctx.fmt.line(`  #${c.channel} (${c.unread} unread)${c.lastExcerpt ? `: ${c.lastExcerpt}` : ''}`)
+    }
+    if (fitted.peers?.length) ctx.fmt.line(`  peers: ${formatInboxPeers(fitted.peers)}`)
     if (fitted.tokenBudget && fitted.tokenBudget.omitted > 0) {
       ctx.fmt.line(`(${fitted.tokenBudget.omitted} more items omitted to fit ~${fitted.tokenBudget.budget} token budget)`)
     }

@@ -87,6 +87,35 @@ function parseToml(text: string): unknown {
 }
 
 describe('Enhanced read --handoff (inline markers, status label, redacted --markdown)', () => {
+  it('exposes compact fields with either mention order and limits the reply window', async () => {
+    const ws = makeWorkspace()
+    const run = async (...args: string[]) => {
+      const result = await ws.exec([...args, '--as', 'codex', '--json'])
+      expect(result.code, result.stderr).toBe(0)
+      return result.json as { id: string; items: Array<{ fields?: Record<string, string> }> }
+    }
+    const root = await run('post', 'general', 'API handoff')
+    const first = await run('reply', root.id, [
+      '@alice/agy [TODO] need=verify scope=api ref=api.ts:42 block=client',
+      '[STATUS] @agy state=checking proof=case-1 proof=ignored',
+      'Text mentioning [TODO] @agy need=ignore',
+      '> [TODO] @agy need=quoted',
+      '```text', '@agy [RESULT] state=example', '```',
+    ].join('\n'))
+    await run('reply', root.id, '@agy state=passed proof=test-17 extra words ref=ignored', '-l', 'handoff=result')
+    const report = await run('read', root.id, '--handoff')
+    expect(report.items.map(item => item.fields)).toEqual([
+      { to: '@alice/agy', need: 'verify', ref: 'api.ts:42', block: 'client' },
+      { to: '@agy', state: 'checking', proof: 'case-1' },
+      { to: '@agy', state: 'passed', proof: 'test-17' },
+    ])
+    const delta = await run('read', root.id, '--handoff', '--after', first.id)
+    expect(delta.items).toEqual(report.items.slice(2))
+    await run('reply', root.id, '[STATUS] @agy state=ready ref=' + 'x'.repeat(250))
+    const clipped = await run('read', root.id, '--handoff', '--limit', '1')
+    expect(clipped.items[0]?.fields).toEqual({ to: '@agy', state: 'ready' })
+  })
+
   it('extracts handoff=status and inline [DECISION]/[TODO]/[STATUS]/[RESULT] markers while skipping fenced code blocks and respecting label precedence', async () => {
     const ws = makeWorkspace()
     const run = async <T = unknown>(...args: string[]) => {

@@ -111,11 +111,13 @@ export function projectOfChannel(channel: string): string | null {
 }
 
 /** A SQL fragment and its parameters for "this channel, or this channel and its subtree". */
-export function channelScopeSql(column: string, scope: string): { sql: string; params: string[] } {
+export function channelScopeSql(column: string, scope?: string): { sql: string; params: string[] } {
+  if (scope === undefined) return { sql: '1', params: [] }
   if (scope.endsWith('/')) {
     const base = scope.slice(0, -1)
-    const prefix = `${base}/`
-    return { sql: `(${column} = ? OR substr(${column}, 1, ${prefix.length}) = ?)`, params: [base, prefix] }
+    // Under SQLite's binary collation, '0' follows '/'. This range can use the channel
+    // index and treats underscores literally, including in project names.
+    return { sql: `(${column} = ? OR (${column} >= ? AND ${column} < ?))`, params: [base, scope, `${base}0`] }
   }
   return { sql: `${column} = ?`, params: [scope] }
 }

@@ -83,6 +83,17 @@ async function rpcCall<T = unknown>(
 }
 
 describe('CLI & MCP teamwork integration', () => {
+  it('keeps the addressed message visible when a compact inbox cannot fit its full excerpt', async () => {
+    const h = makeCliHarness()
+    expect((await h.exec(['init', '--as', 'lead'])).code).toBe(0)
+    const text = '@worker-1 please check ' + '界'.repeat(160)
+    expect((await h.exec(['post', 'repos/app/work', text, '--as', 'lead'])).code).toBe(0)
+    const inbox = await h.exec(['inbox', '--max-tokens', '450', '--as', 'worker-1'])
+    expect(inbox.code).toBe(0)
+    expect(inbox.stdout).toContain('[mention] [#repos/app/work]')
+    expect(inbox.stdout).toContain('@worker-1 please check')
+  })
+
   it('wires tasks --owns conflict guard, team ownership, template, context, discuss, strict-channel, block-secrets, search budget, efficiency insights, and watch --once', async () => {
     const h = makeCliHarness()
     expect((await h.exec(['init', '--as', 'lead'])).code).toBe(0)
