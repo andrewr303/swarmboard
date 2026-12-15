@@ -441,6 +441,14 @@ describe('Workstream 5.1: Session-scoped non-hijacking hooks', () => {
     expect(res.text).not.toContain('SECRET_MENTION_PAYLOAD')
     expect(res.text).not.toContain('ALREADY_NOTED_DM')
 
+    // --own-only keeps replies on this session's threads and drops notes about other items.
+    const own = buildSessionScopedHookLines({ inbox, session, profile: 'claude', ownOnly: true })
+    expect(own.ownReplies).toEqual(res.ownReplies)
+    expect(own.otherNotes).toEqual([])
+    expect(own.text).toBe(
+      'Swarmboard: @codex replied in #repos/app/dev (#42), a thread you started. Read with swarmboard read 42.',
+    )
+
     // Protocol formatting
     expect(JSON.parse(formatHookProtocolOutput(res.text!, { copilot: true }))).toEqual({
       additionalContext: res.text,

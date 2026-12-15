@@ -54,7 +54,8 @@ describe('instruction block is placed at the beginning of each file', () => {
 
     const installed = (file: string) => fs.readFileSync(path.join(home, file), 'utf8')
     expect(installed('.claude/CLAUDE.md')).toBe('@../AGENTS.md\n')
-    for (const file of ['AGENTS.md', 'CLAUDE.md', '.codex/AGENTS.md']) {
+    expect(fs.existsSync(path.join(home, 'CLAUDE.md'))).toBe(false)
+    for (const file of ['AGENTS.md', '.codex/AGENTS.md']) {
       expect(installed(file)).toBe(`${BLOCK}\n`)
     }
     for (const file of ['AGENTS.md', '.agents/skills/swarmboard/SKILL.md', '.agents/skills/swarmboard/JOIN.md']) {
@@ -232,6 +233,56 @@ describe('instruction block is not duplicated through @imports', () => {
     const r = setupInstructions(home)
     expect(statusOf(r, 'AGENTS.md')).toBe('skipped-imported')
     expect(statusOf(r, 'CLAUDE.md')).toBe('prepended')
+  })
+
+  it('keeps one copy for Claude, which loads ~/.claude/CLAUDE.md and ~/CLAUDE.md together', () => {
+    const home = mkHome()
+    fs.mkdirSync(path.join(home, '.claude'))
+    fs.writeFileSync(path.join(home, 'CLAUDE.md'), `${BLOCK}\n\n# Home\n`)
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), '# User\n')
+    const r = setupInstructions(home)
+    expect(statusOf(r, 'CLAUDE.md')).toBe('skipped-imported')
+    expect(fs.readFileSync(path.join(home, 'CLAUDE.md'), 'utf8')).toBe('# Home\n')
+    expect(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe(`${BLOCK}\n\n# User\n`)
+
+    // A user file that imports ~/CLAUDE.md gets its copy from there instead.
+    const home2 = mkHome()
+    fs.mkdirSync(path.join(home2, '.claude'))
+    fs.writeFileSync(path.join(home2, 'CLAUDE.md'), '# Home\n')
+    fs.writeFileSync(path.join(home2, '.claude', 'CLAUDE.md'), '@~/CLAUDE.md\n')
+    const r2 = setupInstructions(home2)
+    expect(r2.instructions.find((i) => i.path === path.join(home2, 'CLAUDE.md'))?.status).toBe('prepended')
+    expect(r2.instructions.find((i) => i.path === path.join(home2, '.claude', 'CLAUDE.md'))?.status).toBe(
+      'skipped-imported',
+    )
+
+    // ...also when it reaches ~/CLAUDE.md through another file's import.
+    const home3 = mkHome()
+    fs.mkdirSync(path.join(home3, '.claude'))
+    fs.mkdirSync(path.join(home3, '.codex'))
+    fs.writeFileSync(path.join(home3, 'CLAUDE.md'), '# Home\n')
+    fs.writeFileSync(path.join(home3, '.codex', 'AGENTS.md'), '@~/CLAUDE.md\n')
+    fs.writeFileSync(path.join(home3, '.claude', 'CLAUDE.md'), '@~/.codex/AGENTS.md\n')
+    const r3 = setupInstructions(home3)
+    expect(r3.instructions.find((i) => i.path === path.join(home3, 'CLAUDE.md'))?.status).toBe('prepended')
+
+    // ...and keeps ~/CLAUDE.md's copy when another harness file imports it, so that harness never gets zero.
+    const home4 = mkHome()
+    fs.mkdirSync(path.join(home4, '.claude'))
+    fs.writeFileSync(path.join(home4, 'CLAUDE.md'), '# Home\n')
+    fs.writeFileSync(path.join(home4, 'AGENTS.md'), '@CLAUDE.md\n')
+    fs.writeFileSync(path.join(home4, '.claude', 'CLAUDE.md'), '# User\n')
+    const r4 = setupInstructions(home4)
+    expect(r4.instructions.find((i) => i.path === path.join(home4, 'AGENTS.md'))?.status).toBe('skipped-imported')
+    expect(r4.instructions.find((i) => i.path === path.join(home4, 'CLAUDE.md'))?.status).toBe('prepended')
+  })
+
+  it('writes Command Code global instructions when ~/.commandcode exists', () => {
+    const home = mkHome()
+    fs.mkdirSync(path.join(home, '.commandcode'))
+    const r = setupInstructions(home)
+    expect(r.instructions.find((i) => i.path === path.join(home, '.commandcode', 'AGENTS.md'))?.status).toBe('created')
+    expect(fs.readFileSync(path.join(home, '.commandcode', 'AGENTS.md'), 'utf8')).toBe(`${BLOCK}\n`)
   })
 
   it('--dry-run writes nothing', () => {

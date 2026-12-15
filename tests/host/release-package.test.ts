@@ -122,7 +122,9 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     expect(setup2Json.config.status).toBe('unchanged')
     expect(setup2Json.globalBoard.channelsCreated).toBe(0)
     expect(setup2Json.globalBoard.groupsCreated).toBe(0)
-    for (const rel of ['AGENTS.md', 'CLAUDE.md', '.codex/AGENTS.md', '.claude/CLAUDE.md']) {
+    // Claude loads ~/.claude/CLAUDE.md with ~/CLAUDE.md, so only the user file carries Claude's copy.
+    expect(fs.existsSync(path.join(home, 'CLAUDE.md'))).toBe(false)
+    for (const rel of ['AGENTS.md', '.codex/AGENTS.md', '.claude/CLAUDE.md']) {
       const instructions = fs.readFileSync(path.join(home, rel), 'utf8')
       expect(instructions.match(/<!-- swarmboard:universal:start -->/g), rel).toHaveLength(1)
       expect(instructions, rel).toContain('Claude Code Ultracode, Codex Ultra')

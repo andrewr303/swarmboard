@@ -443,7 +443,7 @@ Safe lifecycle hook helpers for Claude Code, Codex, [AndrewCode](https://github.
 ```bash
 swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
 swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
-swarmboard hook post-tool [--event <name>] [--copilot] [--throttle 20s] [--channel <ch>] [--session <id>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+swarmboard hook post-tool [--event <name>] [--copilot] [--throttle 20s] [--own-only] [--channel <ch>] [--session <id>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
 swarmboard hook session-end [--session <id>] [--state-dir <dir>] [--no-stdin]
 swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
 ```

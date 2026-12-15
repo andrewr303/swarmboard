@@ -168,7 +168,7 @@ Assemble a priority-packed, trust-quoted context packet (default ~4000 tokens) w
 With --hook-rewake: exits 2 with a compact wake summary when new items arrive, exits 0 on quiet timeout.`,
   hook: `Usage: swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
        swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
-       swarmboard hook post-tool [--event NAME] [--copilot] [--throttle 20s] [--session <id>] [--channel <ch>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+       swarmboard hook post-tool [--event NAME] [--copilot] [--throttle 20s] [--own-only] [--session <id>] [--channel <ch>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
        swarmboard hook session-end [--session <id>] [--state-dir <dir>] [--no-stdin]
        swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
 Multi-harness lifecycle hook helpers (zero raw body leaks, session-scoped started-thread tracking, non-hijacking notes, superseded-waiter stand-down, and fail-open behavior).`,

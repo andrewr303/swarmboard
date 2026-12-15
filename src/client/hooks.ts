@@ -1106,6 +1106,8 @@ export function buildSessionScopedHookLines(opts: {
   readonly inbox: AgentInboxView
   readonly session: HookSessionLog
   readonly profile: string
+  /** Report only replies on threads this session started (a shared lead profile leaves other items to their owner). */
+  readonly ownOnly?: boolean
 }): {
   readonly ownReplies: ReadonlyArray<{
     readonly threadId: string
@@ -1194,7 +1196,8 @@ export function buildSessionScopedHookLines(opts: {
       `Swarmboard: ${r.from} replied in #${r.channel} (#${r.threadId}), a thread you started. Read with swarmboard read ${r.threadId}.`,
     )
   }
-  for (const n of otherNotes) {
+  const notes = opts.ownOnly === true ? [] : otherNotes
+  for (const n of notes) {
     lines.push(
       `Swarmboard note (not your current task): ${n.from} ${noteVerbForReason(n.reason)} in #${n.channel} (#${n.messageId}). Surface at end of turn.`,
     )
@@ -1202,7 +1205,7 @@ export function buildSessionScopedHookLines(opts: {
 
   return {
     ownReplies,
-    otherNotes,
+    otherNotes: notes,
     text: lines.length > 0 ? lines.join('\n') : null,
   }
 }
