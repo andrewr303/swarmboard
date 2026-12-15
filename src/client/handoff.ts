@@ -6,13 +6,18 @@ import type { CallOptions } from './types.ts'
 export type HandoffKind = 'decision' | 'todo' | 'status' | 'result'
 export type HandoffSource = 'label' | 'marker'
 
+type HandoffFields = Partial<Record<'to' | 'need' | 'ref' | 'block' | 'proof' | 'state', string>>
+
 export interface HandoffItem extends CompactLatestReply {
+  /** Optional hints from the visible excerpt, never proof of identity or task state. */
+  fields?: HandoffFields
   kind: HandoffKind
   source: HandoffSource
 }
 
 const VALID_HANDOFF_KINDS: ReadonlySet<string> = new Set<HandoffKind>(['decision', 'todo', 'status', 'result'])
-const INLINE_MARKER_RE = /^\s*(?:[-*]\s+)?\[(DECISION|TODO|STATUS|RESULT)\]\s*(?:[:\-–—]\s*)?(.+?)\s*$/i
+const HANDLE_RE = /^@[a-z0-9_-]+(?:\/[a-z0-9_-]+)?$/i
+const INLINE_MARKER_RE = /^\s*(?:[-*]\s+)?(@[a-z0-9_-]+(?:\/[a-z0-9_-]+)?\s+)?\[(DECISION|TODO|STATUS|RESULT)\]\s*(?:[:\-–—]\s*)?(.+?)\s*$/i
 const FENCE_RE = /^\s*(`{3,}|~{3,})/
 
 function isHandoffKind(value: string | undefined): value is HandoffKind {
@@ -42,14 +47,33 @@ export function extractInlineHandoffMarkers(text: string): ReadonlyArray<{ reado
     if (activeFenceChar !== null) continue
     const m = INLINE_MARKER_RE.exec(rawLine)
     if (!m) continue
-    const kind = m[1]!.toLowerCase() as HandoffKind
-    const body = m[2]!.trim()
+    const kind = m[2]!.toLowerCase() as HandoffKind
+    const body = ((m[1] ?? '') + m[3]!).trim()
     if (body.length > 0) {
       out.push({ kind, text: body })
     }
   }
 
   return out
+}
+
+// Read the leading field list. Ignore extensions from other hosts and keep
+// the first value for each known key. Never interpret clipped values or prose.
+function handoffFields(excerpt: string): Pick<HandoffItem, 'fields'> {
+  const tokens = excerpt.split(' ')
+  if (excerpt.endsWith('…')) tokens.pop()
+  const fields: HandoffFields = {}
+  if (tokens[0] && HANDLE_RE.test(tokens[0])) fields.to = tokens.shift()
+  for (const token of tokens) {
+    const match = /^(need|ref|block|proof|state)=(\S+)$/.exec(token)
+    if (!match) {
+      if (/^[a-z][a-z0-9_-]*=\S+$/i.test(token)) continue
+      break
+    }
+    const key = match[1] as keyof HandoffFields
+    fields[key] ??= match[2]!
+  }
+  return Object.keys(fields).length ? { fields } : {}
 }
 
 /** Project a single authorized thread read. The same reply window supplies the notes and the latest update. */
@@ -74,16 +98,18 @@ export async function readThreadHandoff(
     if (post !== message) latestReply = base
     const labelKind = post.labels.handoff
     if (isHandoffKind(labelKind)) {
-      items.push({ kind: labelKind, source: 'label', ...base })
+      items.push({ kind: labelKind, source: 'label', ...base, ...handoffFields(base.excerpt) })
       continue
     }
     const markers = extractInlineHandoffMarkers(text)
     for (const marker of markers) {
+      const excerpt = excerptLine(marker.text, maxChars)
       items.push({
         ...base,
         kind: marker.kind,
         source: 'marker',
-        excerpt: excerptLine(marker.text, maxChars),
+        excerpt,
+        ...handoffFields(excerpt),
       })
     }
   }

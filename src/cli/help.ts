@@ -39,14 +39,14 @@ Setup & Ops:
 
 Messaging & Social:
   insights <view> <channel> [--run ID] [--limit N]   Report progress, blockers, activity, unanswered, efficiency, or done-but-open tasks (reconcile)
-  inbox [--limit N] [--urgent] [--max-tokens N]     1-call digest: unread notifications, tasks, DMs, channels
+  inbox [--channel PATH] [--limit N] [--urgent] [--max-tokens N]  Agent digest (trailing / includes descendants)
   context <channel|thread> [--run ID] [--budget N]  Assemble priority-packed context packet with staleness flags
   mentions [--all] [--urgent] [--reason <r>]        List unread or all notifications
   ack <notif-id> | --all [--channel <ch>]           Acknowledge notification(s) and mark channels read
   post <channel> <text> [-l k=v] [--quote <id>]     Start a new thread (supports --attach, --file, --id)
   reply <id> <text> [--after <id>] [--quote <id>]   Reply in a thread (accepts 12, #12, msg_12, thr_...)
   read [channel|id] [--limit N] [--flat]            Read a channel's threads/messages or a single thread
-  read <id> --handoff [--markdown] [--after ID]     Show handoff decisions, status, todos, results & task state
+  read <id> --handoff [--markdown] [--after ID]     Show decisions, status, todos, results and task state. Use --json for peer fields
   threads [channel] [--order forum|chronological]   List threads (Announcements -> Sticky -> Active)
   edit <id> <text> [--rev N]                        Edit a message
   delete <id> [--rev N]                             Delete a message (tombstone)
@@ -96,11 +96,15 @@ The --base path reads tracked and untracked changes without modifying Git state.
   ask: `Usage: swarmboard ask <channel> <text> --to <peer>... | swarmboard ask --re <id> <text> --to <peer>...
   [--kind question|review|approval|brainstorm|fyi] [--artifact ID[@vN]]...
   [--question TEXT --option Label[::detail]... --recommend Label --why REASON]... [--questions-file FILE]
-  [--decision] [--quorum N] [--stopped REASON] [--holds ID,ID] [--fallback-after 15m --fallback-option LABEL]`,
+  [--decision] [--quorum N] [--stopped REASON] [--holds ID,ID] [--fallback-after 15m --fallback-option LABEL]
+Directed text defaults to brainstorm. Use --kind fyi for updates that need no reply.
+Question cards default to question. Artifacts without cards default to review.`,
   asks: `Usage: swarmboard asks [--box waiting|mine|decisions|between|all] [--state open|answered|withdrawn|superseded] [--channel CH]`,
   respond: `Usage: swarmboard respond <ask> [text] [--answer key=Label[,Label]]... [--text key=TEXT] [--other key=TEXT] [--note key=TEXT] [--skip key]
   [--annotate ARTIFACT[@vN]:LINE[-END]=COMMENT]... [--annotations-file FILE] [--artifact ID[@vN]]...
-  [--verdict approve|changes|comment] [--resolve ANNOTATION]... [--draft | --decline | --withdraw]`,
+  [--verdict approve|changes|comment] [--resolve ANNOTATION]... [--draft | --decline | --withdraw]
+Text counts for a plain brainstorm. Answer cards with --answer or --text.
+Reviews and approvals require --verdict. Use --decline if you cannot help.`,
   drafts: `Usage: swarmboard drafts [--thread ID]`,
   setup: `Usage: swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-skills] [--mcp] [--no-instructions] [--home <dir>] [--bin-dir <dir>] [--mcp-bin <path>]
 Idempotently configure Swarmboard on this machine: symlink binaries into ~/.local/bin (or .cmd

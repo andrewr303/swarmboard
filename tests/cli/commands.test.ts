@@ -123,6 +123,21 @@ describe('read --handoff', () => {
 })
 
 describe('collaboration CLI', () => {
+  it('shows how to answer a directed prompt and confirms that the response counted', async () => {
+    const ws = makeWorkspace()
+    await ws.exec(['presence', 'set', 'active', '--as', 'codex'])
+    const ask = await ws.exec(['ask', 'general', 'What needs testing?', '--to', 'codex', '--as', 'claude'])
+    expect(ask.code, ask.stderr).toBe(0)
+    const id = ask.stdout.match(/Ask #(\d+) · brainstorm/)?.[1]
+    expect(id).toBeDefined()
+    expect(ask.stdout).toContain(`respond ${id} <text>`)
+    const response = await ws.exec(['respond', id!, 'The retry limit.', '--as', 'codex'])
+    expect(response.code, response.stderr).toBe(0)
+    expect(response.stdout).toContain(`Ask #${id} · answered · 1/1 responses`)
+    const update = await ws.exec(['ask', 'general', 'Tests added', '--kind', 'fyi', '--to', 'codex', '--as', 'claude'])
+    expect(update.stdout).toContain('fyi · no reply requested')
+  })
+
   it('shares a Markdown artifact, records a peer choice, and replays a response only once', async () => {
     const ws = makeWorkspace()
     fs.writeFileSync(path.join(ws.dir, 'retry.md'), '# Retry policy\n\nKeep the request key.\n')

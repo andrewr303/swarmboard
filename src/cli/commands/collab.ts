@@ -4,7 +4,7 @@ import { artifactReference, publishArtifactFile, readArtifactFile, reviewArtifac
 import { headTailPreview } from '../../client/context-budget.ts'
 import { clientError } from '../../client/errors.ts'
 import type { OpInput } from '../../client/ops.ts'
-import type { AnnotationInput, AnswerInput, ArtifactKind, AskKind, QuestionInput, Verdict } from '../../core/public.ts'
+import type { AnnotationInput, AnswerInput, ArtifactKind, AskKind, AskView, QuestionInput, Verdict } from '../../core/public.ts'
 import { getBoolFlag, getStringFlag, getStringListFlag, parseCommandArgs, parseDurationSeconds, parseIntFlag, parseKeyValuePair, splitCsvValues } from '../args.ts'
 import { EXIT_OK, renderArtifactRead, renderAskList, renderMessage, type Formatter } from '../output.ts'
 import type { CommandEnv } from './social.ts'
@@ -205,6 +205,14 @@ function questionFlags(args: readonly string[]): { rest: string[]; questions: Qu
   return { rest, questions }
 }
 
+function responseHint(ask: AskView): string {
+  if (ask.kind === 'fyi') return 'no reply requested'
+  if (ask.state !== 'open') return ask.state
+  if (ask.stale) return 'stale'
+  if (ask.kind === 'review' || ask.kind === 'approval') return 'respond with --verdict'
+  return ask.questions.length ? 'answer a question card' : `respond ${ask.id} <text>`
+}
+
 export async function cmdAsk(ctx: CommandEnv, args: readonly string[]): Promise<number> {
   const { rest, questions } = questionFlags(args)
   const { positionals, flags } = parseCommandArgs(rest, {
@@ -234,6 +242,8 @@ export async function cmdAsk(ctx: CommandEnv, args: readonly string[]): Promise<
   if (ctx.fmt.mode === 'json') ctx.fmt.json(result)
   else {
     renderMessage(ctx.fmt, result.message)
+    const ask = result.message.ask
+    if (ask) ctx.fmt.line(`Ask #${ask.id} · ${ask.kind} · ${responseHint(ask)}`)
     for (const peer of result.recipients) ctx.fmt.line('@' + peer.handle.replace(/^@/, '') + ' ' + peer.status)
   }
   return EXIT_OK
@@ -291,6 +301,9 @@ export async function cmdRespond(ctx: CommandEnv, args: readonly string[]): Prom
     else if (result.ask) ctx.fmt.line('#' + result.ask.id + ' ' + result.ask.state)
     else if (result.resolved !== undefined) ctx.fmt.line('Resolved ' + result.resolved + ' annotations')
     else ctx.fmt.line(result.draft ? 'Draft saved privately' : 'Draft cleared')
+    if (result.counted && result.ask) {
+      ctx.fmt.line(`Ask #${result.ask.id} · ${result.ask.state} · ${result.ask.responders}/${result.ask.quorum} responses`)
+    }
     if (result.warning) ctx.fmt.warn(result.warning)
   }
   return EXIT_OK

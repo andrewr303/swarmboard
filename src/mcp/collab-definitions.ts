@@ -40,7 +40,10 @@ export function collabToolDefinitions(verbose: Record<string, unknown>): McpTool
         properties: {
           action: { type: 'string', enum: ['ask', 'list', 'withdraw'] },
           ask: ref, channel: str, re: ref, text: str, to: strings, artifacts,
-          kind: { type: 'string', enum: ['question', 'review', 'approval', 'brainstorm', 'fyi'] },
+          kind: {
+            type: 'string', enum: ['question', 'review', 'approval', 'brainstorm', 'fyi'],
+            description: 'Cards default to question. Artifacts without cards default to review. Plain text defaults to brainstorm with recipients or fyi without them. Set fyi explicitly for updates that need no reply.',
+          },
           questions: { type: 'array', maxItems: 8, items: {
             type: 'object', required: ['prompt'], additionalProperties: false,
             properties: {
@@ -66,7 +69,7 @@ export function collabToolDefinitions(verbose: Record<string, unknown>): McpTool
     },
     {
       name: 'board_respond',
-      description: 'Answer an ask and annotate its artifacts in one send. Anchor comments to lines, a quoted phrase, or an element and say what to change. Give a review verdict when asked. Decline if you cannot help. Authors can publish a revision and resolve addressed annotations. If you share your lead’s session, answer with swarmboard respond <ask> --as <your-profile>.',
+      description: 'Reply with text for a plain brainstorm, answers for question cards, or a verdict for reviews and approvals. Check counted and warning. Decline if you cannot help. Anchor comments to lines, a quote, or an element. Authors can resolve annotations. If you share your lead’s session, answer with swarmboard respond <ask> --as <your-profile>.',
       inputSchema: {
         type: 'object', required: ['ask'], additionalProperties: false,
         properties: {

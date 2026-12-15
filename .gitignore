@@ -27,6 +27,7 @@ Thumbs.db
 # Local third-party references and internal design/research archives
 /board/
 /research/
+/.rfc-session/
 /docs/hosting/
 /docs/m2/
 /docs/reverse-engineering/

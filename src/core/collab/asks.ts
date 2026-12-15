@@ -41,6 +41,7 @@ import {
   type AnswerInput,
   type ArtifactRef,
   type AskFallback,
+  type AskInput,
   type AskKind,
   type AskRecipientView,
   type AskState,
@@ -424,6 +425,14 @@ export function withdrawAskOfDeletedMessageInTx(host: CollabHost, messageId: num
 // ask
 // ---------------------------------------------------------------------------------------------
 
+function askKindOf(input: AskInput): AskKind {
+  if (input.kind) return input.kind
+  if (input.questions?.length) return 'question'
+  if (input.artifacts?.length) return 'review'
+  // A directed prompt expects a free-text answer. Broadcasts remain informational.
+  return input.to?.length ? 'brainstorm' : 'fyi'
+}
+
 export function postAsk(host: CollabHost, caller: CallerContext, rawInput: unknown): { message: MessageView; recipients: AskRecipientView[] } {
   const access = host.admit(caller)
   const input = AskBodySchema.parse(rawInput)
@@ -432,7 +441,7 @@ export function postAsk(host: CollabHost, caller: CallerContext, rawInput: unkno
 
   let questions = normalizeQuestions(input.questions)
   const attached = input.artifacts ?? []
-  const kind: AskKind = input.kind ?? (questions.length > 0 ? 'question' : attached.length > 0 ? 'review' : 'fyi')
+  const kind = askKindOf(input)
   if (kind === 'question' && questions.length === 0) throw badRequest('a question ask needs at least one question card')
   if (kind === 'fyi') {
     const extras = [
@@ -814,6 +823,21 @@ export function respondToAsk(host: CollabHost, caller: CallerContext, askRef: st
   return host.tx(() => applyResponse(host, caller, access, askRef, input))
 }
 
+function uncountedResponseWarning(db: DatabaseSync, ask: AskRow, actor: string, isRecipient: boolean): string | undefined {
+  if (ask.by_actor === actor) {
+    return 'Your response did not count because you asked it. A subagent must answer with its own profile.'
+  }
+  if (!isRecipient) {
+    return `Your response did not count because you are not one of its recipients (${handleOfActor(db, actor)}). A subagent must answer with its own profile.`
+  }
+  if (ask.kind === 'review' || ask.kind === 'approval') {
+    return 'Your response did not count yet. A review or approval needs a verdict (approve, changes or comment).'
+  }
+  if (ask.kind === 'question' || ask.kind === 'brainstorm') {
+    return 'Your comment was posted. Answer a question card to count toward the requested decision.'
+  }
+}
+
 function applyResponse(
   host: CollabHost,
   caller: CallerContext,
@@ -1107,15 +1131,9 @@ function applyResponse(
     db.prepare('DELETE FROM board_drafts WHERE owner = ? AND re_id = ?').run(caller.actor.id, targetId)
 
     const current = ask ? loadAskRow(db, targetId) : null
-    const didNotCount = ask !== null && ask.state === 'open' && !counted && !personDecides
-    const warning =
-      didNotCount && ask.by_actor === caller.actor.id
-        ? 'your response did not count toward the ask: you asked it. A subagent that shares your session must answer with its own profile.'
-        : didNotCount && !isRecipient
-          ? `your response did not count toward the ask: you are not one of its recipients (${handleOfActor(db, caller.actor.id)}). A subagent must answer with its own profile.`
-          : didNotCount && (ask.kind === 'review' || ask.kind === 'approval')
-            ? 'your response did not count yet: a review or approval needs a verdict (approve, changes or comment).'
-            : undefined
+    const warning = ask?.state === 'open' && !counted && !personDecides
+      ? uncountedResponseWarning(db, ask, caller.actor.id, isRecipient)
+      : undefined
     return {
       sent: true,
       message: host.view(host.loadMessage(messageId)!, access, caller),

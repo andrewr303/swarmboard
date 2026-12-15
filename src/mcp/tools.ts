@@ -140,7 +140,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_inbox',
     description:
-      'Check at start, dependency changes, and handoff for asks waiting on you, collaboration nudges, unread notifications, unread channels from other peers, expired task leases, assigned and ready tasks, and reachable peers.',
+      'Check at start, dependency changes, and handoff for asks waiting on you, collaboration nudges, unread notifications, unread channels from other peers, expired task leases, assigned and ready tasks, and reachable peers. Use a trailing slash for a channel subtree. Obsolete assignment alerts stay in notification history.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -230,7 +230,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
           description: 'Channel path (e.g. general) OR message/thread ID (e.g. 12, #12, thr_...).',
         },
         kind: { type: 'string', enum: ['auto', 'channel', 'thread'], description: 'Disambiguate target (default auto).' },
-        handoff: { type: 'boolean', description: 'Thread only. Include the root and up to limit replies (default 50), extracting handoff=decision|todo|status|result labels and fallback [DECISION]/[TODO]/[STATUS]/[RESULT] markers.' },
+        handoff: { type: 'boolean', description: 'Thread only. Include the root and up to limit replies (default 50), extracting handoff=decision|todo|status|result labels and [DECISION]/[TODO]/[STATUS]/[RESULT] lines. Leading @peer and need/ref/block/proof/state values are returned in fields when present.' },
         context: { type: 'boolean', description: 'Assemble a priority-packed, token-budgeted context packet with staleness warnings (lapsed claims, stale asks, outdated artifacts) for a channel or thread.' },
         run: { type: 'string', description: 'Optional run label filter when context=true.' },
         markdown: { type: 'boolean', description: 'With handoff=true or context=true, return a portable, trust-framed text/Markdown summary.' },

@@ -144,19 +144,19 @@ function sliceUtf8Bytes(text: string, maxBytes: number): string {
 }
 
 /** Truncates `text` to at most `maxTokens` estimated tokens on a Unicode code-point boundary. */
-function truncateToTokens(text: string, maxTokens: number): string {
+function truncateToTokens(text: string, maxTokens: number, measure = estimateTokens): string {
   const limit = Math.max(0, Math.floor(maxTokens))
   if (limit === 0) return ''
-  if (estimateTokens(text) <= limit) return text
+  if (measure(text) <= limit) return text
   const chars = Array.from(text)
-  const ellipsisTokens = estimateTokens(ELLIPSIS)
+  const ellipsisTokens = measure(ELLIPSIS)
   if (limit < ellipsisTokens) return ''
   let lo = 0
   let hi = chars.length
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2)
     const candidate = `${chars.slice(0, mid).join('')}${ELLIPSIS}`
-    if (estimateTokens(candidate) <= limit) {
+    if (measure(candidate) <= limit) {
       lo = mid
     } else {
       hi = mid - 1
@@ -245,6 +245,11 @@ export function quoteWithinBytes(text: string, maxBytes: number, indent = ''): Q
  * `Math.ceil(0.75 * asciiChars + (utf8Bytes - asciiChars))`.
  */
 export function estimateTokens(text: string): number {
+  return Math.ceil(tokenWeight(text))
+}
+
+// Rounding individual array items would overcharge large digests. Round only complete payloads.
+function tokenWeight(text: string): number {
   let asciiChars = 0
   let utf8Bytes = 0
   for (let i = 0; i < text.length; ) {
@@ -257,7 +262,7 @@ export function estimateTokens(text: string): number {
     }
     i += cp > 0xffff ? 2 : 1
   }
-  return Math.ceil(0.75 * asciiChars) + (utf8Bytes - asciiChars)
+  return 0.75 * asciiChars + (utf8Bytes - asciiChars)
 }
 
 /**
@@ -518,98 +523,85 @@ function withExactBudget<T extends object>(
   return { ...payload, tokenBudget: { budget, used, omitted } }
 }
 
-/**
- * Fits a `CompactAgentInbox` within `maxTokens`.
- * Always preserves core header fields (`actor`, `profile`, `cursor`, counts, `expiredClaims`, `asks`, `nudges`),
- * then packs `notifications`, `tasks.assigned`, `unreadDms`, `tasks.ready`, `unreadChannels`, and `peers`
- * in strict priority order.
- */
+/** Keep routing metadata intact even when the full excerpt would crowd out the item. */
+function fitInboxItem<T extends object>(item: T, available: number): { item: T; cost: number } | undefined {
+  const cost = tokenWeight(JSON.stringify(item))
+  if (cost <= available) return { item, cost }
+  if (!('excerpt' in item) || typeof item.excerpt !== 'string') return undefined
+
+  // The empty excerpt accounts for the surrounding quotes. Charge escapes at their serialized size.
+  const overhead = tokenWeight(JSON.stringify({ ...item, excerpt: '' }))
+  const excerpt = truncateToTokens(item.excerpt, available - overhead, text => tokenWeight(JSON.stringify(text).slice(1, -1)))
+  if (!excerpt || excerpt === ELLIPSIS) return undefined
+  const shortened = { ...item, excerpt }
+  return { item: shortened, cost: tokenWeight(JSON.stringify(shortened)) }
+}
+
+/** Pack individual inbox rows in priority order. Explicit requests outrank background work. */
 export function fitInboxToTokenBudget(
   inbox: CompactAgentInbox,
   maxTokens: number,
 ): CompactAgentInbox & { readonly tokenBudget?: BudgetSummary } {
   const budget = normalizeNonNegInt(maxTokens, DEFAULT_RESPONSE_TOKEN_BUDGET)
-  if (estimateTokens(JSON.stringify(inbox)) <= budget) {
-    return { ...inbox }
+  if (estimateTokens(JSON.stringify(inbox)) <= budget) return { ...inbox }
+
+  const { actor, profile, cursor, unreadNotifications, urgentCount, onlinePeers } = inbox
+  const fitted: CompactAgentInbox = {
+    actor,
+    ...(profile !== undefined ? { profile } : {}),
+    cursor,
+    unreadNotifications,
+    urgentCount,
+    onlinePeers,
+  }
+  const { asks, notifications, tasks, unreadDms, expiredClaims, nudges, unreadChannels, peers } = inbox
+  const total = [
+    asks?.waiting, notifications, tasks?.assigned, unreadDms, expiredClaims, nudges,
+    asks?.mine, tasks?.ready, unreadChannels, peers,
+  ].reduce((count, rows) => count + (rows?.length ?? 0), 0)
+
+  // Preserve the legacy emergency header when the caller cannot even fit the identity and counts.
+  if (estimateTokens(JSON.stringify(fitted)) > budget) {
+    const claims = expiredClaims?.slice(0, 1)
+    const reminders = nudges?.slice(0, 1)
+    const omitted = total - (claims?.length ?? 0) - (reminders?.length ?? 0)
+    return withExactBudget({ ...fitted, expiredClaims: claims, nudges: reminders }, budget, omitted)
   }
 
-  const notifications = inbox.notifications ?? []
-  const assigned = inbox.tasks?.assigned ?? []
-  const unreadDms = inbox.unreadDms ?? []
-  const ready = inbox.tasks?.ready ?? []
-  const unreadChannels = inbox.unreadChannels ?? []
-  const peers = inbox.peers ?? []
-
-  const totalItems =
-    notifications.length +
-    assigned.length +
-    unreadDms.length +
-    ready.length +
-    unreadChannels.length +
-    peers.length
-
-  const keptNotifications: NonNullable<CompactAgentInbox['notifications']>[number][] = []
-  const keptAssigned: Record<string, unknown>[] = []
-  const keptUnreadDms: NonNullable<CompactAgentInbox['unreadDms']>[number][] = []
-  const keptReady: Record<string, unknown>[] = []
-  const keptUnreadChannels: NonNullable<CompactAgentInbox['unreadChannels']>[number][] = []
-  const keptPeers: NonNullable<CompactAgentInbox['peers']>[number][] = []
-
-  const buildBase = (): CompactAgentInbox => {
-    const hasTasks = keptAssigned.length > 0 || keptReady.length > 0
-    return {
-      actor: inbox.actor,
-      ...(inbox.profile !== undefined ? { profile: inbox.profile } : {}),
-      cursor: inbox.cursor,
-      unreadNotifications: inbox.unreadNotifications,
-      urgentCount: inbox.urgentCount,
-      onlinePeers: inbox.onlinePeers,
-      ...(keptPeers.length > 0 ? { peers: keptPeers } : {}),
-      ...(keptNotifications.length > 0 ? { notifications: keptNotifications } : {}),
-      ...(hasTasks
-        ? {
-            tasks: {
-              ...(keptAssigned.length > 0 ? { assigned: keptAssigned } : {}),
-              ...(keptReady.length > 0 ? { ready: keptReady } : {}),
-            },
-          }
-        : {}),
-      ...(keptUnreadChannels.length > 0 ? { unreadChannels: keptUnreadChannels } : {}),
-      ...(keptUnreadDms.length > 0 ? { unreadDms: keptUnreadDms } : {}),
-      ...(inbox.expiredClaims?.length ? { expiredClaims: inbox.expiredClaims } : {}),
-      ...(inbox.asks && (inbox.asks.waiting.length > 0 || inbox.asks.mine.length > 0) ? { asks: inbox.asks } : {}),
-      ...(inbox.nudges?.length ? { nudges: inbox.nudges } : {}),
+  let omitted = total
+  function pack<T extends object>(
+    rows: readonly T[] | undefined,
+    section: (kept: T[]) => Partial<CompactAgentInbox>,
+  ): void {
+    if (!rows?.length) return
+    const kept: T[] = []
+    const addition = section(kept)
+    // Measure the envelope once per section. Reserve the maximum digit widths for the counters.
+    const envelope = { ...fitted, ...addition, tokenBudget: { budget, used: budget, omitted } }
+    let remaining = budget - tokenWeight(JSON.stringify(envelope))
+    for (const row of rows) {
+      if (remaining <= 0) break
+      const comma = kept.length ? tokenWeight(',') : 0
+      const candidate = fitInboxItem(row, remaining - comma)
+      if (!candidate) continue
+      kept.push(candidate.item)
+      remaining -= candidate.cost + comma
+      omitted--
     }
+    if (kept.length) Object.assign(fitted, addition)
   }
 
-  let accepted = 0
-  let stopped = false
-
-  const packList = <T>(source: readonly T[], target: T[]): void => {
-    if (stopped) return
-    for (const item of source) {
-      target.push(item)
-      const nextOmitted = totalItems - (accepted + 1)
-      const candidate = withExactBudget(buildBase(), budget, nextOmitted)
-      if (estimateTokens(JSON.stringify(candidate)) <= budget) {
-        accepted += 1
-      } else {
-        target.pop()
-        stopped = true
-        return
-      }
-    }
-  }
-
-  packList(notifications, keptNotifications)
-  packList(assigned, keptAssigned)
-  packList(unreadDms, keptUnreadDms)
-  packList(ready, keptReady)
-  packList(unreadChannels, keptUnreadChannels)
-  packList(peers, keptPeers)
-
-  const omitted = totalItems - accepted
-  return withExactBudget(buildBase(), budget, omitted)
+  pack(asks?.waiting, waiting => ({ asks: { waiting, mine: [] } }))
+  pack(notifications, notifications => ({ notifications }))
+  pack(expiredClaims, expiredClaims => ({ expiredClaims }))
+  pack(nudges, nudges => ({ nudges }))
+  pack(tasks?.assigned, assigned => ({ tasks: { assigned } }))
+  pack(unreadDms, unreadDms => ({ unreadDms }))
+  pack(asks?.mine, mine => ({ asks: { waiting: fitted.asks?.waiting ?? [], mine } }))
+  pack(tasks?.ready, ready => ({ tasks: { ...fitted.tasks, ready } }))
+  pack(unreadChannels, unreadChannels => ({ unreadChannels }))
+  pack(peers, peers => ({ peers }))
+  return withExactBudget(fitted, budget, omitted)
 }
 
 function fitRootMessageToCap(root: CompactMessage, capTokens: number): { readonly message: CompactMessage; readonly truncated: boolean } {

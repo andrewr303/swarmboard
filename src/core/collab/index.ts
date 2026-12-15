@@ -71,8 +71,8 @@ export class CollabService {
   }
 
   /** What the agent inbox digest gains: asks waiting on the caller, the caller's asks, nudges. */
-  digest(caller: CallerContext, access: Access): AgentInboxCollabFields {
-    return inboxDigest(this.host, caller, access)
+  digest(caller: CallerContext, access: Access, channel?: string): AgentInboxCollabFields {
+    return inboxDigest(this.host, caller, access, channel)
   }
 
   /** Called inside a message delete: an open ask on that message is withdrawn with it. */

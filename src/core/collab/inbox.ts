@@ -532,34 +532,48 @@ const NUDGES_MAX = 4
  * Nudge text is built from counts, ids, handles and channel paths only: never from message text,
  * prompts, option labels or fallback text, because agents read nudges with more trust than messages.
  */
-export function inboxDigest(host: CollabHost, caller: CallerContext, access: Access): AgentInboxCollabFields {
+export function inboxDigest(host: CollabHost, caller: CallerContext, access: Access, channel?: string): AgentInboxCollabFields {
   const db = host.store.db
   const nowMs = host.now()
   const nowIso = new Date(nowMs).toISOString()
   const me = caller.actor.id
   const dayAgo = new Date(nowMs - 24 * HOUR_MS).toISOString()
 
-  const waitingRows = (
-    db
-      .prepare(
-        `SELECT a.* FROM board_asks a JOIN board_ask_recipients r ON r.message_id = a.message_id
-         WHERE r.recipient = ? AND r.answered_at IS NULL AND r.declined_at IS NULL AND a.state = 'open' AND a.kind != 'fyi'
-           AND a.created_at >= ?
-         ORDER BY (a.stopped IS NOT NULL) DESC, (a.holds_json != '[]') DESC, a.created_at ASC LIMIT ?`,
-      )
-      .all(me, dayAgo, DIGEST_ASKS_MAX * 2) as unknown as AskRow[]
-  ).filter((row) => !askIsStale(row, nowMs))
-  const waiting = waitingRows.flatMap((row) => askDigest(host, access, row) ?? []).slice(0, DIGEST_ASKS_MAX)
+  const asks = channelScopeSql('a.channel', channel)
+  const tasks = channelScopeSql('t.channel', channel)
+  const presence = channelScopeSql('channel', channel)
 
-  const mineRows = (
-    db
-      .prepare(
-        `SELECT * FROM board_asks WHERE by_actor = ? AND (state = 'open' OR closed_at > ?)
-         ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(me, dayAgo, DIGEST_ASKS_MAX * 2) as unknown as AskRow[]
-  ).filter((row) => !askIsStale(row, nowMs))
-  const mine = mineRows.flatMap((row) => askDigest(host, access, row) ?? []).slice(0, DIGEST_ASKS_MAX)
+  // Apply scope before the cap. A burst of work in another repo must not hide
+  // the only request in this one.
+  const waitingRows = db.prepare(
+    `SELECT a.* FROM board_asks a JOIN board_ask_recipients r ON r.message_id = a.message_id
+     WHERE r.recipient = ? AND r.answered_at IS NULL AND r.declined_at IS NULL
+       AND a.state = 'open' AND a.kind != 'fyi' AND ${asks.sql}
+       AND a.created_at >= ?
+     ORDER BY (a.stopped IS NOT NULL) DESC, (a.holds_json != '[]') DESC, a.created_at ASC, a.message_id ASC`,
+  ).iterate(me, ...asks.params, dayAgo) as unknown as Iterable<AskRow>
+  const waiting: AskDigest[] = []
+  for (const row of waitingRows) {
+    if (askIsStale(row, nowMs)) continue
+    const digest = askDigest(host, access, row)
+    if (digest) waiting.push(digest)
+    if (waiting.length >= DIGEST_ASKS_MAX) break
+  }
+
+  const sentRows = db.prepare(
+    `SELECT a.* FROM board_asks a WHERE a.by_actor = ? AND (a.state = 'open' OR a.closed_at > ?)
+       AND ${asks.sql} ORDER BY a.created_at DESC, a.message_id DESC`,
+  ).iterate(me, dayAgo, ...asks.params) as unknown as Iterable<AskRow>
+  const mine: AskDigest[] = []
+  const mineRows: AskRow[] = []
+  for (const row of sentRows) {
+    if (askIsStale(row, nowMs)) continue
+    const digest = askDigest(host, access, row)
+    if (!digest) continue
+    mine.push(digest)
+    mineRows.push(row)
+    if (mine.length >= DIGEST_ASKS_MAX) break
+  }
 
   const nudges: Nudge[] = []
 
@@ -597,15 +611,15 @@ export function inboxDigest(host: CollabHost, caller: CallerContext, access: Acc
     .prepare(
       `SELECT t.task_id AS id, t.channel AS channel, m.created_at AS created_at FROM board_tasks t
        JOIN board_messages m ON m.id = t.task_id
-       WHERE t.claim_actor = ? AND t.state = 'claimed' AND t.claim_until_ms > ? ORDER BY t.task_id ASC LIMIT 20`,
+       WHERE t.claim_actor = ? AND t.state = 'claimed' AND t.claim_until_ms > ? AND ${tasks.sql} ORDER BY t.task_id ASC LIMIT 20`,
     )
-    .all(me, nowMs) as Array<{ id: number; channel: string; created_at: number }>
+    .all(me, nowMs, ...tasks.params) as Array<{ id: number; channel: string; created_at: number }>
   const peers = db
     .prepare(
       `SELECT agent, handle, channel, status FROM board_presence
-       WHERE expires_at > ? AND status IN ('active', 'busy') AND agent != ? ORDER BY updated_at DESC LIMIT 16`,
+       WHERE expires_at > ? AND status IN ('active', 'busy') AND agent != ? AND ${presence.sql} ORDER BY updated_at DESC LIMIT 16`,
     )
-    .all(nowIso, me) as Array<{ agent: string; handle: string; channel: string | null; status: string }>
+    .all(nowIso, me, ...presence.params) as Array<{ agent: string; handle: string; channel: string | null; status: string }>
 
   if (peers.length > 0) {
     for (const task of held) {

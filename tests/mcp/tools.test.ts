@@ -174,6 +174,27 @@ async function rpcCall<T = Record<string, unknown>>(
 }
 
 describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-presence', () => {
+  it('delivers directed plain text as a waiting ask and counts the recipient’s text answer', async () => {
+    const h = await createHarness({ profile: 'claude' })
+    const peer = await h.peerClient('codex')
+    const recipient = createMcpServer({ bridge: { ...h.bridge, connect: async () => peer } })
+    try {
+      await peer.presence.set({ status: 'active' })
+      const asked = await rpcCall<{ message: { id: string } }>(h.server, 'board_ask', {
+        channel: 'general', text: 'Where should retries stop?', to: ['@codex'],
+      })
+      expect(asked.isError, JSON.stringify(asked.data)).toBe(false)
+      const ask = asked.data.message.id
+      const inbox = await rpcCall(recipient, 'board_inbox')
+      expect(inbox.data).toMatchObject({ asks: { waiting: [{ id: ask, kind: 'brainstorm' }] } })
+      const sent = await rpcCall(recipient, 'board_respond', { ask, text: 'After three attempts.' })
+      expect(sent.data).toMatchObject({ counted: true, ask: { state: 'answered' } })
+    } finally {
+      await recipient.shutdown()
+      await h.cleanup()
+    }
+  })
+
   it('delivers a structured brainstorm between MCP profiles and validates publish roots', async () => {
     const h = await createHarness({ profile: 'claude' })
     const root = makeTempDir()

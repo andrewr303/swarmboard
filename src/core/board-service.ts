@@ -96,7 +96,6 @@ import {
   type ChannelTreePage,
   type ChannelView,
   type ChannelsPage,
-  type CompactTaskDigest,
   type EventsPage,
   type Explanation,
   type ExternalCopy,
@@ -133,7 +132,6 @@ import {
   type SyncedView,
   type SyncFindView,
   type SyncThreadView,
-  type TaskState,
   type TaskView,
   type ThreadPinBadge,
   type ThreadsPage,
@@ -142,6 +140,8 @@ import {
   type UploadTicket,
   type Via,
 } from './schemas.ts'
+import { inboxChannels, inboxExpiredClaims, inboxTasks } from './agent-inbox.ts'
+import { channelScopeSql } from './collab/host.ts'
 import { canonicalEmoji } from './emoji.ts'
 import {
   GROUP_FANOUT_MAX,
@@ -9032,6 +9032,7 @@ export class BoardService {
       after?: string
       limit?: number
     },
+    view: 'history' | 'inbox' = 'history',
   ): NotificationsPage {
     const head = this.store.getHeadIndex()
     if (!this.hasV2Tables()) {
@@ -9042,8 +9043,20 @@ export class BoardService {
     const limit = query.limit ?? 50
     const afterIndex = query.after !== undefined ? cursorAt(query.after) : undefined
 
-    const where: string[] = ['recipient IN (SELECT value FROM json_each(?))']
-    const params: (string | number)[] = [keysJson]
+    // Keep historical assignments available to mentions, wait and ack. Only the
+    // agent digest projects current work, before applying the page limit.
+    const scope = channelScopeSql('channel', query.channel)
+    const recipients = 'recipient IN (SELECT value FROM json_each(?))'
+    const conditions = [recipients, scope.sql]
+    if (view === 'inbox') {
+      conditions.push(`(reason != 'task_assigned' OR EXISTS (
+        SELECT 1 FROM board_tasks t WHERE t.task_id = n.root_id AND t.root_deleted = 0
+          AND t.for_actor = n.recipient AND t.state IN ('waiting', 'ready', 'claimed', 'blocked')
+      ))`)
+    }
+    const where = [...conditions]
+    const baseParams = [keysJson, ...scope.params]
+    const params: (string | number)[] = [...baseParams]
     if (unreadOnly) where.push('acked_at IS NULL')
     if (query.reason !== undefined) {
       where.push('reason = ?')
@@ -9052,17 +9065,6 @@ export class BoardService {
     if (query.priority !== undefined) {
       where.push('priority = ?')
       params.push(query.priority)
-    }
-    if (query.channel !== undefined) {
-      if (query.channel.endsWith('/')) {
-        const sub = query.channel.slice(0, -1)
-        const slashPrefix = `${sub}/`
-        where.push('(channel = ? OR substr(channel, 1, length(?)) = ?)')
-        params.push(sub, slashPrefix, slashPrefix)
-      } else {
-        where.push('channel = ?')
-        params.push(query.channel)
-      }
     }
     if (afterIndex !== undefined) {
       where.push('log_index > ?')
@@ -9074,12 +9076,13 @@ export class BoardService {
       .prepare(
         `SELECT id, log_index, recipient, reason, priority, source_group,
                 channel, thread, root_id, message_id, by_actor, excerpt,
-                created_at, read_at, acked_at
-         FROM board_notifications
+                created_at, read_at, acked_at,
+                (SELECT handle FROM board_actors a WHERE a.id = n.by_actor) AS by_handle
+         FROM board_notifications n
          WHERE ${where.join(' AND ')}
          ${orderSql}`,
       )
-      .all(...params) as Array<{
+      .iterate(...params) as Iterable<{
       id: number
       log_index: number
       recipient: string
@@ -9091,13 +9094,13 @@ export class BoardService {
       root_id: number
       message_id: number
       by_actor: string
+      by_handle: string | null
       excerpt: string
       created_at: string
       read_at: string | null
       acked_at: string | null
     }>
 
-    const actors = this.getActorsMap()
     const notifications: NotificationView[] = []
     for (const r of rows) {
       if (!access.readable(r.channel)) continue
@@ -9113,7 +9116,7 @@ export class BoardService {
         rootId: String(r.root_id),
         messageId: String(r.message_id),
         byActor: r.by_actor,
-        byHandle: actors.get(r.by_actor)?.handle ?? null,
+        byHandle: r.by_handle,
         excerpt: r.excerpt,
         createdAt: r.created_at,
         readAt: r.read_at,
@@ -9122,20 +9125,21 @@ export class BoardService {
       if (notifications.length >= limit) break
     }
 
-    const unreadRows = this.store.db
-      .prepare(
-        `SELECT channel, priority FROM board_notifications
-         WHERE recipient IN (SELECT value FROM json_each(?)) AND acked_at IS NULL`,
-      )
-      .all(keysJson) as Array<{ channel: string; priority: NotificationPriority }>
+    // History counts remain global, while a scoped digest counts only in-scope
+    // actionable rows. Priority and limit affect the page, not the totals.
+    const counts = this.store.db.prepare(
+      `SELECT channel, COUNT(*) AS unread, SUM(priority = 'urgent') AS urgent
+       FROM board_notifications n
+       WHERE ${view === 'inbox' ? conditions.join(' AND ') : recipients} AND acked_at IS NULL
+       GROUP BY channel`,
+    ).iterate(...(view === 'inbox' ? baseParams : [keysJson])) as Iterable<{ channel: string; unread: number; urgent: number }>
     let unread = 0
     let urgent = 0
-    for (const r of unreadRows) {
-      if (!access.readable(r.channel)) continue
-      unread += 1
-      if (r.priority === 'urgent') urgent += 1
+    for (const row of counts) {
+      if (!access.readable(row.channel)) continue
+      unread += row.unread
+      urgent += row.urgent
     }
-
     return {
       notifications,
       cursor: String(head),
@@ -9482,331 +9486,22 @@ export class BoardService {
   getAgentInbox(caller: CallerContext, rawQuery: unknown = {}): AgentInboxView {
     const { caller: access } = this.requireAdmitted(caller)
     const query = AgentInboxQuerySchema.parse(rawQuery)
-    const notificationsLimit = query.notificationsLimit ?? 20
     const tasksLimit = query.tasksLimit ?? 10
-    const includeReadyPool = query.includeReadyPool ?? true
-    const urgentOnly = query.urgentOnly ?? false
-
     const notifPage = this.queryNotifications(caller, access, {
       unreadOnly: true,
-      limit: notificationsLimit,
-      ...(urgentOnly ? { priority: 'urgent' as const } : {}),
-      ...(query.channel !== undefined ? { channel: query.channel } : {}),
-    })
+      limit: query.notificationsLimit ?? 20,
+      priority: query.urgentOnly ? 'urgent' : undefined,
+      channel: query.channel,
+    }, 'inbox')
 
-    const actors = this.getActorsMap()
     const nowMs = this.nowMs()
-    const nowIso = new Date(nowMs).toISOString()
-
-    const channelMatches = (ch: string): boolean => {
-      if (query.channel === undefined) return true
-      if (query.channel.endsWith('/')) {
-        const sub = query.channel.slice(0, -1)
-        return ch === sub || ch.startsWith(`${sub}/`)
-      }
-      return ch === query.channel
-    }
-
-    const toTaskDigest = (r: {
-      task_id: number
-      state: TaskState
-      owner: string
-      for_actor: string | null
-      claim_until_ms: number | null
-      data: string
-      replies: number
-      at: number | null
-    }): CompactTaskDigest => {
-      const msg = JSON.parse(r.data) as StoredMessage
-      const effectiveState: TaskState =
-        r.state === 'claimed' && r.claim_until_ms !== null && Number(r.claim_until_ms) <= nowMs
-          ? 'ready'
-          : r.state
-      let latestMsg: StoredMessage | null = null
-      const at = r.at === null ? null : Number(r.at)
-      if (at !== null && at !== Number(r.task_id)) {
-        const loaded = this.loadStoredMessage(at)
-        if (loaded && !loaded.deleted) {
-          latestMsg = loaded
-        } else {
-          const liveRow = this.store.db
-            .prepare('SELECT data FROM board_messages WHERE re = ? AND deleted = 0 ORDER BY id DESC LIMIT 1')
-            .get(Number(r.task_id)) as { data: string } | undefined
-          if (liveRow) latestMsg = JSON.parse(liveRow.data) as StoredMessage
-        }
-      }
-      return {
-        id: String(msg.id),
-        channel: msg.channel,
-        thread: msg.thread,
-        state: effectiveState,
-        for: r.for_actor,
-        owner: r.owner,
-        text: excerptOf(msg.text, 200),
-        replies: Number(r.replies),
-        createdAt: msg.createdAt,
-        latestReply: latestMsg
-          ? {
-              id: String(latestMsg.id),
-              by: latestMsg.by.actor,
-              handle: actors.get(latestMsg.by.actor)?.handle ?? null,
-              excerpt: excerptOf(latestMsg.text, 160),
-              createdAt: latestMsg.createdAt,
-            }
-          : null,
-      }
-    }
-
-    const assignedRows = this.store.db
-      .prepare(
-        `SELECT t.task_id, t.state, t.owner, t.for_actor, t.claim_until_ms, m.data, m.replies, m.at
-         FROM board_tasks t JOIN board_messages m ON m.id = t.task_id
-         WHERE t.root_deleted = 0 AND m.deleted = 0 AND m.re IS NULL
-           AND t.state IN ('waiting', 'ready', 'claimed', 'blocked')
-           AND ((t.for_actor = ? AND t.owner = ?) OR (t.state = 'claimed' AND t.claim_actor = ? AND t.claim_until_ms > ?))
-         ORDER BY t.priority DESC, t.task_id ASC`,
-      )
-      .all(caller.actor.id, caller.principal.id, caller.actor.id, nowMs) as Array<{
-      task_id: number
-      state: TaskState
-      owner: string
-      for_actor: string | null
-      claim_until_ms: number | null
-      data: string
-      replies: number
-      at: number | null
-    }>
-    const assigned: CompactTaskDigest[] = []
-    for (const r of assignedRows) {
-      const msg = JSON.parse(r.data) as StoredMessage
-      if (!access.readable(msg.channel) || !channelMatches(msg.channel)) continue
-      assigned.push(toTaskDigest(r))
-      if (assigned.length >= tasksLimit) break
-    }
-
-    const ready: CompactTaskDigest[] = []
-    if (includeReadyPool) {
-      const readyRows = this.store.db
-        .prepare(
-          `SELECT t.task_id, t.state, t.owner, t.for_actor, t.claim_until_ms, m.data, m.replies, m.at
-           FROM board_tasks t JOIN board_messages m ON m.id = t.task_id
-           WHERE t.root_deleted = 0 AND m.deleted = 0 AND m.re IS NULL
-             AND t.for_actor IS NULL AND t.owner = ?
-             AND (t.state = 'ready' OR (t.state = 'claimed' AND t.claim_until_ms <= ?))
-           ORDER BY t.priority DESC, t.task_id ASC`,
-        )
-        .all(caller.principal.id, nowMs) as Array<{
-        task_id: number
-        state: TaskState
-        owner: string
-        for_actor: string | null
-        claim_until_ms: number | null
-        data: string
-        replies: number
-        at: number | null
-      }>
-      for (const r of readyRows) {
-        const msg = JSON.parse(r.data) as StoredMessage
-        if (!access.readable(msg.channel) || !channelMatches(msg.channel)) continue
-        ready.push(toTaskDigest(r))
-        if (ready.length >= tasksLimit) break
-      }
-    }
-
-    // Unread channels & unread DMs (prioritizing channels with unread messages from OTHER actors)
-    const unreadDetails = new Map<
-      string,
-      { unread: number; unreadFromOthers: number; lastOtherId: number | null; participated: boolean }
-    >()
-    if (this.hasV2Tables()) {
-      const rows = this.store.db
-        .prepare(
-          `SELECT m.channel,
-                  COUNT(*) AS unread,
-                  SUM(CASE WHEN m.by_actor != ? THEN 1 ELSE 0 END) AS unread_from_others,
-                  MAX(CASE WHEN m.by_actor != ? THEN m.id ELSE NULL END) AS last_other_id,
-                  CASE
-                    WHEN rc.actor_id IS NOT NULL THEN 1
-                    WHEN EXISTS (
-                      SELECT 1 FROM board_messages pm
-                      WHERE pm.channel = m.channel AND pm.by_actor = ? AND pm.deleted = 0
-                    ) THEN 1
-                    ELSE 0
-                  END AS participated
-           FROM board_messages m
-           LEFT JOIN board_read_cursors rc ON rc.actor_id = ? AND rc.channel = m.channel
-           WHERE m.deleted = 0 AND m.id > COALESCE(rc.last_read_index, 0)
-           GROUP BY m.channel`,
-        )
-        .all(caller.actor.id, caller.actor.id, caller.actor.id, caller.actor.id) as Array<{
-        channel: string
-        unread: number
-        unread_from_others: number
-        last_other_id: number | null
-        participated: number
-      }>
-      for (const r of rows) {
-        unreadDetails.set(r.channel, {
-          unread: Number(r.unread),
-          unreadFromOthers: Number(r.unread_from_others ?? 0),
-          lastOtherId: r.last_other_id === null || r.last_other_id === undefined ? null : Number(r.last_other_id),
-          participated: Number(r.participated) === 1,
-        })
-      }
-    }
-
-    const rankedUnreadChannels: Array<{
-      hasOther: number
-      participated: number
-      entry: {
-        channel: string
-        kind: ChannelKind
-        unread: number
-        lastIndex: number
-        unreadFromOthers?: number
-        lastBy?: string
-        lastExcerpt?: string
-      }
-    }> = []
-    const unreadDms: Array<{
-      channel: string
-      peer: string
-      unread: number
-      lastExcerpt: string
-      lastIndex: number
-    }> = []
-
-    if (unreadDetails.size > 0) {
-      const chRows = this.store.db
-        .prepare(
-          `SELECT c.path, c.last_index, m.kind, m.archived
-           FROM board_channels c
-           LEFT JOIN board_channel_meta m ON m.path = c.path
-           ORDER BY c.last_index DESC`,
-        )
-        .all() as Array<{ path: string; last_index: number; kind: ChannelKind | null; archived: number | null }>
-      const mySlug = dmSlug(caller.actor.handle)
-      for (const c of chRows) {
-        const detail = unreadDetails.get(c.path)
-        if (!detail || detail.unread <= 0) continue
-        if (c.archived === 1) continue
-        if (!access.readable(c.path) || !channelMatches(c.path)) continue
-        const kind = c.kind ?? inferChannelKind(c.path)
-        if (kind === 'dm' || c.path.startsWith('dm/')) {
-          const peers = parseDmPeers(c.path)
-          const peer = peers ? (peers[0] === mySlug ? peers[1] : peers[0]) : c.path.slice(3)
-          const latest = this.store.db
-            .prepare('SELECT text FROM board_messages WHERE channel = ? AND deleted = 0 ORDER BY id DESC LIMIT 1')
-            .get(c.path) as { text: string } | undefined
-          unreadDms.push({
-            channel: c.path,
-            peer,
-            unread: detail.unread,
-            lastExcerpt: latest ? excerptOf(latest.text, 160) : '',
-            lastIndex: Number(c.last_index),
-          })
-        } else {
-          const previewRow = (
-            detail.lastOtherId !== null
-              ? this.store.db
-                  .prepare('SELECT by_actor, text FROM board_messages WHERE id = ? AND deleted = 0 LIMIT 1')
-                  .get(detail.lastOtherId)
-              : this.store.db
-                  .prepare('SELECT by_actor, text FROM board_messages WHERE channel = ? AND deleted = 0 ORDER BY id DESC LIMIT 1')
-                  .get(c.path)
-          ) as { by_actor: string; text: string } | undefined
-          const lastBy = previewRow ? (actors.get(previewRow.by_actor)?.handle ?? previewRow.by_actor) : undefined
-          const lastExcerpt = previewRow ? excerptOf(previewRow.text, 120) : undefined
-          rankedUnreadChannels.push({
-            hasOther: detail.unreadFromOthers > 0 ? 1 : 0,
-            participated: detail.participated ? 1 : 0,
-            entry: {
-              channel: c.path,
-              kind,
-              unread: detail.unread,
-              lastIndex: Number(c.last_index),
-              unreadFromOthers: detail.unreadFromOthers,
-              ...(lastBy ? { lastBy } : {}),
-              ...(lastExcerpt ? { lastExcerpt } : {}),
-            },
-          })
-        }
-      }
-    }
-
-    rankedUnreadChannels.sort(
-      (a, b) =>
-        b.hasOther - a.hasOther ||
-        b.participated - a.participated ||
-        b.entry.lastIndex - a.entry.lastIndex,
-    )
-    const unreadChannels = rankedUnreadChannels.map((item) => item.entry)
-
-    // Recently expired task claims relevant to this caller (previous claimant or assignee)
-    const expiredClaims: Array<{
-      id: string
-      channel: string
-      text: string
-      expirations: number
-      reason: 'lease_expired'
-    }> = []
-    const expiredRows = this.store.db
-      .prepare(
-        `SELECT t.task_id, t.channel, t.owner, t.for_actor, t.expirations, m.text,
-                (SELECT e.payload_json FROM board_events e
-                 WHERE e.type = 'task.expired' AND json_extract(e.payload_json, '$.id') = t.task_id
-                 ORDER BY e.log_index DESC LIMIT 1) AS last_expired_json,
-                (SELECT e.payload_json FROM board_events e
-                 WHERE e.type = 'task.claimed' AND json_extract(e.payload_json, '$.id') = t.task_id
-                 ORDER BY e.log_index DESC LIMIT 1) AS last_claimed_json
-         FROM board_tasks t
-         JOIN board_messages m ON m.id = t.task_id
-         WHERE t.root_deleted = 0 AND m.deleted = 0 AND m.re IS NULL
-           AND t.state = 'ready' AND t.expirations > 0
-         ORDER BY t.updated_index DESC
-         LIMIT 25`,
-      )
-      .all() as Array<{
-      task_id: number
-      channel: string
-      owner: string
-      for_actor: string | null
-      expirations: number
-      text: string
-      last_expired_json: string | null
-      last_claimed_json: string | null
-    }>
-    for (const r of expiredRows) {
-      if (!access.readable(r.channel) || !channelMatches(r.channel)) continue
-      let previousActor: string | undefined
-      if (r.last_expired_json) {
-        try {
-          const parsed = JSON.parse(r.last_expired_json) as { previousActor?: unknown }
-          if (typeof parsed.previousActor === 'string') previousActor = parsed.previousActor
-        } catch {
-          // ignore malformed payload
-        }
-      }
-      if (!previousActor && r.last_claimed_json) {
-        try {
-          const parsed = JSON.parse(r.last_claimed_json) as { by?: { actor?: unknown } }
-          if (typeof parsed.by?.actor === 'string') previousActor = parsed.by.actor
-        } catch {
-          // ignore malformed payload
-        }
-      }
-      const isMine =
-        previousActor === caller.actor.id || (r.for_actor === caller.actor.id && r.owner === caller.principal.id)
-      if (!isMine) continue
-      expiredClaims.push({
-        id: String(r.task_id),
-        channel: r.channel,
-        text: excerptOf(r.text, 160),
-        expirations: Number(r.expirations),
-        reason: 'lease_expired',
-      })
-      if (expiredClaims.length >= tasksLimit) break
-    }
+    const reader = { db: this.store.db, caller, access, channel: query.channel, nowMs }
+    const assigned = inboxTasks(reader, 'assigned', tasksLimit)
+    const ready = query.includeReadyPool === false ? [] : inboxTasks(reader, 'ready', tasksLimit)
+    const { unreadChannels, unreadDms } = this.hasV2Tables()
+      ? inboxChannels(reader)
+      : { unreadChannels: [], unreadDms: [] }
+    const expiredClaims = inboxExpiredClaims(reader, tasksLimit)
 
     let onlinePeers = 0
     let peers: { handle: string; status: PresenceStatus }[] = []
@@ -9818,7 +9513,7 @@ export class BoardService {
            ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'busy' THEN 1 ELSE 2 END,
                     updated_at DESC, agent ASC LIMIT 8`,
         )
-        .all(nowIso, caller.actor.id) as { handle: string; status: PresenceStatus; total: number }[]
+        .all(new Date(nowMs).toISOString(), caller.actor.id) as { handle: string; status: PresenceStatus; total: number }[]
       onlinePeers = Number(rows[0]?.total ?? 0)
       peers = rows.map(({ handle, status }) => ({ handle, status }))
     }
@@ -9836,7 +9531,7 @@ export class BoardService {
       onlinePeers,
       peers,
       ...(expiredClaims.length > 0 ? { expiredClaims } : {}),
-      ...(this.hasCollabTables() ? this.collab.digest(caller, access) : {}),
+      ...(this.hasCollabTables() ? this.collab.digest(caller, access, query.channel) : {}),
     }
   }
 
