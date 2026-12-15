@@ -341,7 +341,9 @@ async function cmdHookPostTool(ctx: HookCommandEnv, args: readonly string[]): Pr
     'include-subagents': { kind: 'boolean' },
     'no-stdin': { kind: 'boolean' },
     strict: { kind: 'boolean' },
+    'own-only': { kind: 'boolean' },
   })
+  const ownOnly = getBoolFlag(parsed.flags, 'own-only') === true
   const eventName = getStringFlag(parsed.flags, 'event')
   const copilot = getBoolFlag(parsed.flags, 'copilot') === true
   const throttleS = parseDurationSeconds(getStringFlag(parsed.flags, 'throttle'), 'throttle') ?? 20
@@ -418,6 +420,7 @@ async function cmdHookPostTool(ctx: HookCommandEnv, args: readonly string[]): Pr
         inbox,
         session,
         profile: inbox.profile ?? profile,
+        ownOnly,
       })
 
       const delta: Record<string, unknown> = {

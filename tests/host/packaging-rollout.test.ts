@@ -293,6 +293,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     write('.cursor/mcp.json', JSON.stringify({ mcpServers: { other: { url: 'http://127.0.0.1:9010/mcp' } } }, null, 2))
     write('.pi/agent/mcp.json', JSON.stringify({ mcpServers: { deja: { command: 'deja', args: ['mcp'] } } }, null, 2), 0o600)
     write('.andrewcode/mcp.json', JSON.stringify({ mcpServers: { deja: { command: 'deja', args: ['mcp'] } } }, null, 2))
+    write('.commandcode/settings.json', '{}\n')
     // Seed a legacy canonical skill directory to verify REN-F3 cleanup
     const legacySlug = ['corp', 'board'].join('')
     write(`.agents/skills/${legacySlug}/SKILL.md`, '# Legacy skill\n')
@@ -399,6 +400,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
       '.copilot/skills/swarmboard',
       '.pi/agent/skills/swarmboard',
       '.andrewcode/skills/swarmboard',
+      '.commandcode/skills/swarmboard',
     ]) {
       const skillMd = path.join(home, rel, 'SKILL.md')
       expect(fs.realpathSync(skillMd), rel).toBe(expectedSkill)
@@ -415,6 +417,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(piAgentsMd).toContain('<!-- swarmboard:universal:start -->')
     const andrewcodeAgentsMd = fs.readFileSync(path.join(home, '.andrewcode', 'AGENTS.md'), 'utf8')
     expect(andrewcodeAgentsMd).toContain('<!-- swarmboard:universal:start -->')
+    expect(fs.readFileSync(path.join(home, '.commandcode', 'AGENTS.md'), 'utf8')).toContain('<!-- swarmboard:universal:start -->')
 
     // .zshenv preserved + SWARMBOARD_DB exported
     const zshenv = fs.readFileSync(path.join(home, '.zshenv'), 'utf8')
@@ -437,7 +440,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     for (const m of run2.mcp) expect(m.status).toBe('unchanged')
     for (const s of run2.skills.symlinks) expect(s.status).toBe('unchanged')
     for (const i of run2.instructions) {
-      if (i.status !== 'skipped-absent') expect(i.status).toBe('unchanged')
+      if (i.status !== 'skipped-absent' && i.status !== 'skipped-imported') expect(i.status).toBe('unchanged')
     }
   }, 30_000)
 
