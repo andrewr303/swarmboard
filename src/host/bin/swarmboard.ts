@@ -195,7 +195,10 @@ function openBrowserBestEffort(url: string): boolean {
   try {
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open'
     const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url]
-    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' })
+    // windowsHide keeps `cmd /c start` from flashing a console window; the error listener stops a missing
+    // launcher (async ENOENT) from crashing the CLI after `open` already printed its URL.
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true })
+    child.on('error', () => {})
     child.unref()
     return true
   } catch {
@@ -719,7 +722,7 @@ export function createDefaultHostBridge(): CliHostBridge {
       const res = resolveBoard(ctx.flags, rCtx)
       const target = requireFileTarget(res, 'open')
       const { probeDaemon, startDaemon, udsControlRequest } = await import('../daemon/index.ts')
-      const token = readEnvToken(ctx.env)
+      let token = readEnvToken(ctx.env)
       const pathOpts = {
         platform: rCtx.platform,
         home: rCtx.home,
@@ -727,66 +730,120 @@ export function createDefaultHostBridge(): CliHostBridge {
         uid: rCtx.uid,
       }
 
-      let started = await startDaemon(target.db, {
-        ...pathOpts,
-        tcp: { host: req.host, port: req.port },
-        authEnforce: res.policy.authEnforce,
-        allowUnsafeFs: res.policy.allowUnsafeFs,
-      })
+      // Windows named-pipe listeners reject every request without a bearer token, even when auth.enforce is off,
+      // so `open` could neither activate the TCP listener nor mint a login code. When the OS user has not supplied
+      // a token, issue a short-lived one (what `swarmboard token issue` does) and revoke it once `open` is done.
+      let ephemeral: { readonly id: string; readonly revoke: () => void } | undefined
+      if (token === undefined && rCtx.platform === 'win32' && !res.policy.authEnforce) {
+        const [{ openBoardStore }, { TokenStore }, { resolveOsUser }, { createLocalCaller }] = await Promise.all([
+          import('../layout.ts'),
+          import('../auth/tokens.ts'),
+          import('../auth/local.ts'),
+          import('../../core/public.ts'),
+        ])
+        const user = resolveOsUser(ctx.env)
+        const caller = createLocalCaller({
+          userId: user,
+          handle: user,
+          name: user,
+          profile: null,
+          owner: true,
+          member: true,
+          assurance: 'local_unverified',
+          verified: false,
+        })
+        const withStore = <T,>(fn: (tokens: InstanceType<typeof TokenStore>) => T): T => {
+          const opened = openBoardStore(target, {
+            allowUnsafeFs: res.policy.allowUnsafeFs,
+            platform: rCtx.platform,
+            home: rCtx.home,
+            env: rCtx.env,
+            uid: rCtx.uid,
+          })
+          try {
+            return fn(new TokenStore(opened.store))
+          } finally {
+            opened.close()
+          }
+        }
+        const issued = withStore((tokens) => tokens.issueToken(caller, { ttlS: 120, note: 'swarmboard open (ephemeral)' }))
+        token = issued.token
+        ephemeral = {
+          id: issued.record.id,
+          revoke: () => {
+            try {
+              withStore((tokens) => tokens.revokeToken(issued.record.id, { actor: caller }))
+            } catch {
+              // best effort: the token also expires on its own after 120 seconds
+            }
+          },
+        }
+      }
 
-      if (started.hello.tcp === null && token !== undefined) {
-        const tcpRes = await udsControlRequest<{ error?: { code?: string; message?: string } }>(
+      try {
+        let started = await startDaemon(target.db, {
+          ...pathOpts,
+          tcp: { host: req.host, port: req.port },
+          authEnforce: res.policy.authEnforce,
+          allowUnsafeFs: res.policy.allowUnsafeFs,
+        })
+
+        if (started.hello.tcp === null && token !== undefined) {
+          const tcpRes = await udsControlRequest<{ error?: { code?: string; message?: string } }>(
+            started.paths.socketPath,
+            'POST',
+            '/_swarm/v1/listen-tcp',
+            { body: { host: req.host, port: req.port }, timeoutMs: 3_000, token },
+          )
+          if (tcpRes.status >= 400) {
+            throw new ClientError(
+              tcpRes.status,
+              tcpRes.data?.error?.code ?? 'daemon_unavailable',
+              tcpRes.data?.error?.message ?? 'failed to activate daemon TCP listener',
+            )
+          }
+          const refreshed = await probeDaemon(started.paths.dbRealpath, pathOpts)
+          if (refreshed.status === 'live') {
+            started = { ...started, endpoint: refreshed.endpoint, hello: refreshed.hello }
+          }
+        }
+
+        const boundTcp = started.hello.tcp ?? started.endpoint.tcp
+        const baseUrl = boundTcp ? formatHttpOrigin(boundTcp.host, boundTcp.port) : formatHttpOrigin(req.host, req.port)
+
+        let loginUrl: string | undefined
+        let expiresAt: string | undefined
+
+        const codeRes = await udsControlRequest<{ code?: string; expiresAt?: string; error?: { code?: string; message?: string } }>(
           started.paths.socketPath,
           'POST',
-          '/_swarm/v1/listen-tcp',
-          { body: { host: req.host, port: req.port }, timeoutMs: 3_000, token },
+          '/_swarm/v1/login-code',
+          { body: {}, timeoutMs: 3_000, ...(token !== undefined ? { token } : {}) },
         )
-        if (tcpRes.status >= 400) {
+        if (codeRes.status >= 400) {
           throw new ClientError(
-            tcpRes.status,
-            tcpRes.data?.error?.code ?? 'daemon_unavailable',
-            tcpRes.data?.error?.message ?? 'failed to activate daemon TCP listener',
+            codeRes.status,
+            codeRes.data?.error?.code ?? 'daemon_unavailable',
+            codeRes.data?.error?.message ?? 'failed to mint one-time login code',
           )
         }
-        const refreshed = await probeDaemon(started.paths.dbRealpath, pathOpts)
-        if (refreshed.status === 'live') {
-          started = { ...started, endpoint: refreshed.endpoint, hello: refreshed.hello }
+        if (typeof codeRes.data?.code === 'string') {
+          loginUrl = `${baseUrl}/_swarm/v1/login?code=${encodeURIComponent(codeRes.data.code)}`
+          if (typeof codeRes.data.expiresAt === 'string') expiresAt = codeRes.data.expiresAt
         }
-      }
 
-      const boundTcp = started.hello.tcp ?? started.endpoint.tcp
-      const baseUrl = boundTcp ? formatHttpOrigin(boundTcp.host, boundTcp.port) : formatHttpOrigin(req.host, req.port)
+        const targetToOpen = loginUrl ?? baseUrl
+        const opened = req.noBrowser === true ? false : openBrowserBestEffort(targetToOpen)
 
-      let loginUrl: string | undefined
-      let expiresAt: string | undefined
-
-      const codeRes = await udsControlRequest<{ code?: string; expiresAt?: string; error?: { code?: string; message?: string } }>(
-        started.paths.socketPath,
-        'POST',
-        '/_swarm/v1/login-code',
-        { body: {}, timeoutMs: 3_000, ...(token !== undefined ? { token } : {}) },
-      )
-      if (codeRes.status >= 400) {
-        throw new ClientError(
-          codeRes.status,
-          codeRes.data?.error?.code ?? 'daemon_unavailable',
-          codeRes.data?.error?.message ?? 'failed to mint one-time login code',
-        )
-      }
-      if (typeof codeRes.data?.code === 'string') {
-        loginUrl = `${baseUrl}/_swarm/v1/login?code=${encodeURIComponent(codeRes.data.code)}`
-        if (typeof codeRes.data.expiresAt === 'string') expiresAt = codeRes.data.expiresAt
-      }
-
-      const targetToOpen = loginUrl ?? baseUrl
-      const opened = req.noBrowser === true ? false : openBrowserBestEffort(targetToOpen)
-
-      return {
-        url: baseUrl,
-        ...(loginUrl !== undefined ? { loginUrl } : {}),
-        ...(expiresAt !== undefined ? { expiresAt } : {}),
-        opened,
-        pid: started.hello.pid,
+        return {
+          url: baseUrl,
+          ...(loginUrl !== undefined ? { loginUrl } : {}),
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+          opened,
+          pid: started.hello.pid,
+        }
+      } finally {
+        ephemeral?.revoke()
       }
     },
 
