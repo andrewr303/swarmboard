@@ -461,12 +461,21 @@ if ($Uninstall) {
   exit 0
 }
 
-# Verify built-in tar.exe is available
-$tarCmd = Get-Command tar.exe -ErrorAction SilentlyContinue
-if (-not $tarCmd) {
-  $tarCmd = Get-Command tar -ErrorAction SilentlyContinue
+# Verify built-in tar.exe is available. Prefer the OS-bundled bsdtar: a GNU tar earlier on PATH
+# (for example Git for Windows' usr\bin\tar.exe) treats "C:\..." as a remote host:path and fails.
+$TarExe = $null
+$systemRoot = if ($env:SystemRoot) { $env:SystemRoot } elseif ($env:windir) { $env:windir } else { 'C:\Windows' }
+$systemTar = Join-Paths @($systemRoot, 'System32', 'tar.exe')
+if (Test-Path -LiteralPath $systemTar -PathType Leaf) {
+  $TarExe = $systemTar
+} else {
+  $tarCmd = Get-Command tar.exe -ErrorAction SilentlyContinue
+  if (-not $tarCmd) {
+    $tarCmd = Get-Command tar -ErrorAction SilentlyContinue
+  }
+  if ($tarCmd) { $TarExe = $tarCmd.Source }
 }
-if (-not $tarCmd) {
+if (-not $TarExe) {
   Fail 'tar.exe is required to extract Swarmboard archives (included in Windows 10 1803+ and Windows 11).'
 }
 
@@ -640,7 +649,7 @@ try {
   # Extract archive with built-in Windows tar.exe
   $ExtractDir = Join-Path $TmpRoot 'extract'
   New-Item -ItemType Directory -Path $ExtractDir -Force | Out-Null
-  Invoke-Native -FilePath $tarCmd.Source -Arguments @('-xzf', $ArchiveFile, '-C', $ExtractDir) | Out-Null
+  Invoke-Native -FilePath $TarExe -Arguments @('-xzf', $ArchiveFile, '-C', $ExtractDir) | Out-Null
 
   $ExtractedRoot = $null
   foreach ($candidate in (Get-ChildItem -LiteralPath $ExtractDir -Directory)) {

@@ -13,6 +13,29 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 
+// On Windows, `pnpm` and `npm` are `.cmd` shims: execFileSync('pnpm') fails with ENOENT, and Node refuses to
+// spawn a `.cmd` directly (EINVAL). Route them through cmd.exe instead. Elsewhere, call the binary directly.
+function runPackageManager(name, args, options) {
+  if (process.platform === 'win32') {
+    return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', name, ...args], {
+      ...options,
+      windowsHide: true,
+    })
+  }
+  return execFileSync(name, args, options)
+}
+
+// Prefer the OS-bundled bsdtar on Windows (System32\tar.exe). A GNU tar earlier on PATH (e.g. Git for Windows)
+// treats `C:\...` as a remote host:path and fails.
+function resolveTar() {
+  if (process.platform === 'win32') {
+    const systemTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    if (fs.existsSync(systemTar)) return systemTar
+  }
+  return 'tar'
+}
+const TAR = resolveTar()
+
 const REQUIRED_DIST_FILES = Object.freeze([
   'core.mjs',
   'core.d.mts',
@@ -117,7 +140,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
   }
 
   if (!opts.skipBuild) {
-    execFileSync('pnpm', ['build'], {
+    runPackageManager('pnpm', ['build'], {
       cwd: REPO_ROOT,
       stdio: opts.json ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     })
@@ -232,13 +255,13 @@ export function buildRelease(argv = process.argv.slice(2)) {
 
     // 5. Pack standalone tarball
     if (fs.existsSync(standalonePath)) fs.unlinkSync(standalonePath)
-    execFileSync('tar', ['-czf', standalonePath, '-C', stageParent, bundleFolderName], {
+    execFileSync(TAR, ['-czf', standalonePath, '-C', stageParent, bundleFolderName], {
       env: tarEnv,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
 
     // Sanity-check tarball contents (no macOS ._ files, includes dist/bin/swarmboard.mjs + runtime deps)
-    const standaloneEntries = execFileSync('tar', ['-tzf', standalonePath], {
+    const standaloneEntries = execFileSync(TAR, ['-tzf', standalonePath], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -274,7 +297,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
       const npmFilename = `swarmboard-${version}.tgz`
       const npmPath = path.join(opts.outDir, npmFilename)
       if (fs.existsSync(npmPath)) fs.unlinkSync(npmPath)
-      execFileSync('npm', ['pack', '--pack-destination', opts.outDir, '--silent'], {
+      runPackageManager('npm', ['pack', '--pack-destination', opts.outDir, '--silent'], {
         cwd: REPO_ROOT,
         env: tarEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -282,7 +305,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
       if (!fs.existsSync(npmPath)) {
         throw new Error(`npm pack did not create expected archive ${npmPath}`)
       }
-      const npmEntries = execFileSync('tar', ['-tzf', npmPath], {
+      const npmEntries = execFileSync(TAR, ['-tzf', npmPath], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       })

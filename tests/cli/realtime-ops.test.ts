@@ -543,9 +543,13 @@ describe('HOST-5 CLI: doctor, backup (VACUUM INTO), tick, token, serve, and zero
       expect((unauthDoc.json as { daemon: { running: boolean; mode: string | null } }).daemon.running).toBe(true)
       expect((unauthDoc.json as { daemon: { mode: string | null } }).daemon.mode).toBeNull()
 
-      const unauthOpen = await ws.exec(['open', '--port', String(freePort), '--no-browser', '--json'], { env: baseEnv })
-      expect(unauthOpen.code).toBe(1)
-      expect(JSON.parse(unauthOpen.stderr).error.code).toBe('unauthorized')
+      // On Windows the CLI mints its own short-lived token for `open` (named pipes always require one), so the
+      // unauthenticated rejection below only applies to POSIX Unix-socket daemons. See the Windows-only test below.
+      if (process.platform !== 'win32') {
+        const unauthOpen = await ws.exec(['open', '--port', String(freePort), '--no-browser', '--json'], { env: baseEnv })
+        expect(unauthOpen.code).toBe(1)
+        expect(JSON.parse(unauthOpen.stderr).error.code).toBe('unauthorized')
+      }
 
       // With owner SWARMBOARD_TOKEN: doctor, daemon status, open (lazy listen-tcp + login-code), and daemon stop all succeed!
       const authEnv = { ...baseEnv, SWARMBOARD_TOKEN: ownerToken }
@@ -587,4 +591,45 @@ describe('HOST-5 CLI: doctor, backup (VACUUM INTO), tick, token, serve, and zero
       }
     }
   }, 30_000)
+
+  it.skipIf(process.platform !== 'win32')(
+    'open on a Windows named-pipe daemon issues a short-lived token for itself and revokes it',
+    async () => {
+      const ws = makeWorkspace()
+      expect((await ws.exec(['init', '--universal', '--json'])).code).toBe(0)
+      const env = { SWARMBOARD_TOKEN: '', BOARD_TOKEN: '' }
+
+      const probeSrv = net.createServer()
+      const freePort = await new Promise<number>((resolvePort, rejectPort) => {
+        probeSrv.once('error', rejectPort)
+        probeSrv.listen(0, '127.0.0.1', () => {
+          const addr = probeSrv.address()
+          resolvePort(typeof addr === 'object' && addr ? addr.port : 0)
+        })
+      })
+      await new Promise<void>((r) => probeSrv.close(() => r()))
+
+      try {
+        const opened = await ws.exec(['open', '--port', String(freePort), '--no-browser', '--json'], { env })
+        expect(opened.code, opened.stderr).toBe(0)
+        const payload = opened.json as { url: string; loginUrl?: string }
+        expect(payload.url).toBe(`http://127.0.0.1:${freePort}`)
+        expect(payload.loginUrl).toContain(`http://127.0.0.1:${freePort}/_swarm/v1/login?code=`)
+
+        // The ephemeral token must not outlive the command: none active, one issued-then-revoked.
+        const active = await ws.exec(['token', 'list', '--json'], { env })
+        expect(active.code, active.stderr).toBe(0)
+        expect((active.json as { tokens: unknown[] }).tokens).toEqual([])
+        const all = await ws.exec(['token', 'list', '--include-revoked', '--json'], { env })
+        expect(all.code, all.stderr).toBe(0)
+        const records = (all.json as { tokens: { note: string | null; revokedAt: string | null }[] }).tokens
+        expect(records).toHaveLength(1)
+        expect(records[0]?.note).toBe('swarmboard open (ephemeral)')
+        expect(records[0]?.revokedAt).not.toBeNull()
+      } finally {
+        await ws.exec(['daemon', 'stop', '--json'], { env })
+      }
+    },
+    30_000,
+  )
 })
