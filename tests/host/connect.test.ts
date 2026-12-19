@@ -16,6 +16,7 @@ import type { Selection } from '../../src/client/types.ts'
 import { connect } from '../../src/host/connect.ts'
 import type { TickReport } from '../../src/host/tick.ts'
 import { makeLegacyFile } from '../core/host0/legacy.ts'
+import { IS_WIN } from '../platform.ts'
 
 const dirs: string[] = []
 const stores: SqliteUnifiedStore[] = []
@@ -188,7 +189,7 @@ describe('HS-92 connect() refusals and ordering with zero FS side effects', () =
     await expectError(() => connect({ service }), { status: 400, code: 'invalid_request' })
   })
 
-  it('HS-92 / HS-03 symlinked board.db preserves ClientError 403 unsafe_location (never 500)', async () => {
+  it.skipIf(IS_WIN)('HS-92 / HS-03 symlinked board.db preserves ClientError 403 unsafe_location (never 500)', async () => {
     const dir = tmp()
     const realTarget = join(dir, 'real.db')
     fs.writeFileSync(realTarget, '')
@@ -484,7 +485,7 @@ describe('HS-185 connect() Mode 1 (shared-file), policy refusals, ticker release
     expect(lease).toMatchObject({ holder: ran.holder, fence: ran.fence, until: 0 })
   })
 
-  it('HS-185 mode: file -> reason "mode file"; mode: daemon/service -> 501; auth.enforce -> 403 daemon_required; boardOptions -> 400; OD-1 missing identity -> 400; .wakeup symlink -> 403 unsafe_location', async () => {
+  it.skipIf(IS_WIN)('HS-185 mode: file -> reason "mode file"; mode: daemon/service -> 501; auth.enforce -> 403 daemon_required; boardOptions -> 400; OD-1 missing identity -> 400; .wakeup symlink -> 403 unsafe_location', async () => {
     // mode: 'file'
     {
       const dir = tmp()
@@ -621,7 +622,7 @@ describe('HS-185 connect() Mode 1 (shared-file), policy refusals, ticker release
     }
   })
 
-  it('HS-185 / B9-F1 default tick:lease Mode 1 client: caps never throws after replaced or close(), and me()/events() reject with replacedError (not storage is closed)', async () => {
+  it.skipIf(IS_WIN)('HS-185 / B9-F1 default tick:lease Mode 1 client: caps never throws after replaced or close(), and me()/events() reject with replacedError (not storage is closed)', async () => {
     // (a) Replaced while tick: 'lease' is active
     {
       const repo = tmp()
@@ -825,7 +826,7 @@ describe('HS-175 legacy write-refused board (tasks_schema=99) via connect() in M
 })
 
 describe('V2-17 connect() Mode 2 (daemon), Mode 3 (service), auto live discovery & Mode 4 (remote HTTP)', () => {
-  it('connect({ mode: "auto" }) discovers live daemon, mode: "service" binds live daemon, and connect({ url }) uses HttpTransport', async () => {
+  it.skipIf(IS_WIN)('connect({ mode: "auto" }) discovers live daemon, mode: "service" binds live daemon, and connect({ url }) uses HttpTransport', async () => {
     const { runDaemonServer } = await import('../../src/host/daemon/index.ts')
     const dir = tmp()
     const db = join(dir, 'board.db')

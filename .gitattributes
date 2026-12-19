@@ -1,0 +1,13 @@
+# Keep LF in the working tree on every platform (Windows `core.autocrlf=true` otherwise rewrites checkouts to
+# CRLF, which breaks install.sh, the frozen schema SQL comparison, and byte-exact UI bundle checks).
+* text=auto eol=lf
+
+# cmd.exe needs CRLF for labels and goto; keep these byte-for-byte as committed.
+*.cmd -text
+*.bat -text
+
+*.woff2 binary
+*.woff binary
+*.ttf binary
+*.png binary
+*.ico binary

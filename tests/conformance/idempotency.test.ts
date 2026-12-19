@@ -12,6 +12,7 @@ import { localIdentity } from '../../src/client/identity.ts'
 import { SharedFileTransport, type TransportLogRecord } from '../../src/client/transport-file.ts'
 import { realHostFor } from './host-stub.ts'
 import { call, head, messageOf, post, readAll, rejection, type Rec } from './suite/util.ts'
+import { expectKilled } from '../platform.ts'
 
 const CRASH_CHILD = resolve(import.meta.dirname, 'proc', 'crash-child.ts')
 
@@ -152,7 +153,7 @@ describe('Mode 1 idempotency, token hygiene, crash replay, and log redaction (HS
           idempotencyKey: key,
           userId: 'ada',
         })
-        expect(res.signal).toBe('SIGKILL')
+        expectKilled(res)
         expect(res.stdout).toBe('')
 
         const expectedKeyId = keyedId('local:user:ada', null, 'post', key)
@@ -195,7 +196,7 @@ describe('Mode 1 idempotency, token hygiene, crash replay, and log redaction (HS
         idempotencyKey: key,
         userId: 'ada',
       })
-      expect(crashed.signal).toBe('SIGKILL')
+      expectKilled(crashed)
       expect(crashed.stdout).toBe('')
 
       const replayed = (await call(

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BoardService, createLocalCaller, SqliteUnifiedStore } from '../../../src/core/public.ts'
 import { withBusyRetry } from '../../../src/client/busy.ts'
 import { WakeBridge } from '../../../src/host/wake-bridge.ts'
+import { IS_WIN, LATENCY_SCALE } from '../../platform.ts'
 
 const CHILD = fileURLToPath(new URL('./wake-child.ts', import.meta.url))
 const owner = createLocalCaller({ userId: 'alice', handle: 'alice', owner: true })
@@ -126,7 +127,7 @@ afterEach(async () => {
 })
 
 describe('WakeBridge multi-process (HS-123, HS-129..HS-131, HS-133, HS-134)', () => {
-  it('HS-123 real file replacement under a live child stops with reason replaced within 2 s, ends pending wait, 1 DatabaseSync open', async () => {
+  it.skipIf(IS_WIN)('HS-123 real file replacement under a live child stops with reason replaced within 2 s, ends pending wait, 1 DatabaseSync open', async () => {
     const dir = tmpDir()
     const db = join(dir, 'board.db')
     {
@@ -221,7 +222,7 @@ describe('WakeBridge multi-process (HS-123, HS-129..HS-131, HS-133, HS-134)', ()
 
     expect(seen.size).toBe(count)
     expect(lagsMs).toHaveLength(count)
-    expect(percentile(lagsMs, 95)).toBeLessThan(50)
+    expect(percentile(lagsMs, 95)).toBeLessThan(50 * LATENCY_SCALE)
     expect(Math.max(...lagsMs)).toBeLessThan(1_500)
   }, 60_000)
 

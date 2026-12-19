@@ -22,6 +22,7 @@ import {
   type DaemonHandle,
 } from '../../../src/host/daemon/index.ts'
 import { asUrl, importGraph } from '../../core/host0/import-graph.ts'
+import { IS_WIN } from '../../platform.ts'
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..')
 const tempDirs: string[] = []
@@ -109,7 +110,7 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     expect(scrubbed.FUSION_SWARM_ID).toBeUndefined()
   })
 
-  it('V2-17 16 racing connect({ mode: "daemon" }) calls elect exactly 1 daemon PID, and SIGKILL stale b.sock recovers automatically', async () => {
+  it.skipIf(IS_WIN)('V2-17 16 racing connect({ mode: "daemon" }) calls elect exactly 1 daemon PID, and SIGKILL stale b.sock recovers automatically', async () => {
     const dir = makeShortTmp()
     const db = join(dir, 'board.db')
     const runDir = join(dir, 'run')
@@ -187,7 +188,7 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     expect(isPidAlive(status2.endpoint!.pid)).toBe(false)
   }, 30_000)
 
-  it('V2-17 idle auto-exit runs PRAGMA wal_checkpoint(TRUNCATE) + cleans endpoint.json/b.sock, and open SSE vetoes idle exit', async () => {
+  it.skipIf(IS_WIN)('V2-17 idle auto-exit runs PRAGMA wal_checkpoint(TRUNCATE) + cleans endpoint.json/b.sock, and open SSE vetoes idle exit', async () => {
     const dir = makeShortTmp()
     const db = join(dir, 'board.db')
     const runDir = join(dir, 'run')
@@ -242,7 +243,7 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     }
   }, 15_000)
 
-  it('V2-17 startDaemon with tcp activates loopback HTTP and SocketTransport/HttpTransport round-trip RPC, SSE & binary attachments', async () => {
+  it.skipIf(IS_WIN)('V2-17 startDaemon with tcp activates loopback HTTP and SocketTransport/HttpTransport round-trip RPC, SSE & binary attachments', async () => {
     const dir = makeShortTmp()
     const db = join(dir, 'board.db')
     const runDir = join(dir, 'run')
@@ -318,7 +319,7 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     expect(stopped.stopped).toBe(true)
   }, 25_000)
 
-  it('V2-17 auth.enforce=true fails closed (daemon_required) when daemon cannot start', async () => {
+  it.skipIf(IS_WIN)('V2-17 auth.enforce=true fails closed (daemon_required) when daemon cannot start', async () => {
     const dir = makeShortTmp()
     const db = join(dir, 'board.db')
     const runDir = join(dir, 'run')

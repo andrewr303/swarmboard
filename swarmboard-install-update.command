@@ -239,9 +239,29 @@ if [ "$DO_UNINSTALL" -eq 0 ]; then
   fi
 fi
 
-# Interactive prompt for global AGENTS.md / CLAUDE.md coordination note (non-TTY defaults yes)
+# Returns 0 and prints the first global instruction file that already carries the coordination note
+# (the managed <!-- swarmboard:universal --> block, or a copy pasted by hand under its heading).
+find_existing_instruction_note() {
+  for rel in AGENTS.md CLAUDE.md .claude/CLAUDE.md .codex/AGENTS.md .gemini/GEMINI.md \
+    .config/opencode/AGENTS.md .copilot/copilot-instructions.md .pi/agent/AGENTS.md \
+    .andrewcode/AGENTS.md .commandcode/AGENTS.md; do
+    candidate="$HOME_DIR/$rel"
+    [ -f "$candidate" ] || continue
+    if grep -Eq '<!-- swarmboard:universal:start -->|^#{1,6}[[:space:]]+Swarmboard coordination[[:space:]]*$' "$candidate" 2>/dev/null; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Interactive prompt for global AGENTS.md / CLAUDE.md coordination note (non-TTY defaults yes).
+# When the note is already installed there is nothing to ask: setup refreshes its managed block in place.
 if [ "$DO_UNINSTALL" -eq 0 ] && [ "$INSTRUCTIONS_DECIDED" -eq 0 ]; then
-  if [ -t 0 ]; then
+  if existing_note="$(find_existing_instruction_note)"; then
+    log "Swarmboard coordination note already present in $existing_note; refreshing it in place (no duplicate added)."
+    set -- "$@" --instructions
+  elif [ -t 0 ]; then
     printf '%s' "Add the Swarmboard coordination note to the top of your global AGENTS.md / CLAUDE.md files so every coding agent uses the board? [Y/n] "
     if IFS= read -r instr_answer; then
       case "$instr_answer" in

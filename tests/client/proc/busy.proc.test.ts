@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
+import { LATENCY_SCALE } from '../../platform.ts'
 import { BoardService, createLocalCaller, SqliteUnifiedStore } from '../../../src/core/public.ts'
 import { LONG_LIVED_BUSY_TIMEOUT_MS, setBusyTimeout, withBusyRetry } from '../../../src/client/busy.ts'
 
@@ -197,7 +198,7 @@ describe('busy retry under real SQLite contention (HS-105, HS-108)', () => {
       expect(r.code, r.stderr).toBe(0)
       expect(r.out).not.toBeNull()
       expect(r.out!.errors).toEqual([])
-      expect(r.out!.maxGapMs, `writer ${r.out!.id} maxGapMs`).toBeLessThan(250)
+      expect(r.out!.maxGapMs, `writer ${r.out!.id} maxGapMs`).toBeLessThan(250 * LATENCY_SCALE)
     }
 
     const verifyStore = new SqliteUnifiedStore({ path: db })

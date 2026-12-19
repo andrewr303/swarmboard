@@ -126,7 +126,7 @@ describe('the injected clock reaches every BoardService stamp', () => {
         if (entry.isDirectory()) walk(full)
         else if (entry.name.endsWith('.ts')) {
           const n = (fs.readFileSync(full, 'utf8').match(/Date\.now\(\)|new Date\(\)/g) ?? []).length
-          if (n > 0) counts[full.slice(root.length + 1)] = n
+          if (n > 0) counts[full.slice(root.length + 1).replaceAll('\\', '/')] = n
         }
       }
     }

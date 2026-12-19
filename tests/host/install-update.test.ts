@@ -8,10 +8,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { IS_WIN } from '../platform.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 const INSTALL_SH = path.join(REPO_ROOT, 'install.sh')
 const COMMAND_SH = path.join(REPO_ROOT, 'swarmboard-install-update.command')
+const INSTALL_COMMAND = path.join(REPO_ROOT, 'install.command')
 const INSTALL_PS1 = path.join(REPO_ROOT, 'install.ps1')
 const COMMAND_CMD = path.join(REPO_ROOT, 'swarmboard-install-update.cmd')
 const BUILD_RELEASE_SCRIPT = path.join(REPO_ROOT, 'scripts', 'build-release.mjs')
@@ -53,13 +55,14 @@ function cleanEnv(home: string, extra: Record<string, string> = {}): NodeJS.Proc
 }
 
 describe('installer scripts syntax and platform contracts', () => {
-  it('install.sh and swarmboard-install-update.command pass POSIX sh -n syntax checks', () => {
-    for (const scriptPath of [INSTALL_SH, COMMAND_SH]) {
+  it('install.sh, install.command and swarmboard-install-update.command pass POSIX sh -n syntax checks', () => {
+    for (const scriptPath of [INSTALL_SH, INSTALL_COMMAND, COMMAND_SH]) {
       const res = spawnSync('sh', ['-n', scriptPath], { encoding: 'utf8' })
       expect(res.status, `sh -n ${path.basename(scriptPath)} stderr: ${res.stderr}`).toBe(0)
       expect(res.stderr).toBe('')
     }
 
+    expect(fs.readFileSync(INSTALL_COMMAND, 'utf8').startsWith('#!/bin/sh\n')).toBe(true)
     const cmdSource = fs.readFileSync(COMMAND_SH, 'utf8')
     expect(cmdSource.startsWith('#!/bin/sh\n')).toBe(true)
     if (process.platform !== 'win32') {
@@ -153,6 +156,7 @@ describe('installer scripts syntax and platform contracts', () => {
     expect(report.ok).toBe(true)
     const names = report.installers.map((i) => i.filename).sort()
     expect(names).toEqual([
+      'install.command',
       'install.ps1',
       'install.sh',
       'swarmboard-install-update.cmd',
@@ -168,7 +172,8 @@ describe('installer scripts syntax and platform contracts', () => {
   })
 })
 
-describe('install.sh and swarmboard-install-update.command update flows (isolated temp HOME)', () => {
+// These run the POSIX installers under `sh`; Windows is covered by the install.ps1 flows below.
+describe.skipIf(IS_WIN)('install.sh and swarmboard-install-update.command update flows (isolated temp HOME)', () => {
   let tarballPath = ''
 
   beforeAll(() => {
@@ -417,4 +422,84 @@ describe('install.sh and swarmboard-install-update.command update flows (isolate
     const backupsDir = path.join(home, '.local', 'state', 'swarmboard', 'backups')
     expect(fs.readdirSync(backupsDir).filter((f) => f.endsWith('.db'))).toHaveLength(1)
   }, 60_000)
+})
+
+describe.skipIf(!IS_WIN)('install.ps1 flows (isolated -HomeDir)', () => {
+  let tarballPath = ''
+
+  beforeAll(() => {
+    const relOut = mkTmp('sb-ps1-rel-')
+    const raw = execFileSync(
+      process.execPath,
+      [BUILD_RELEASE_SCRIPT, '--skip-build', '--skip-npm-pack', '--out', relOut, '--json'],
+      { encoding: 'utf8' },
+    )
+    const report = JSON.parse(raw) as { artifacts: { kind: string; path: string }[] }
+    tarballPath = report.artifacts.find((a) => a.kind === 'standalone')!.path
+    expect(fs.existsSync(tarballPath)).toBe(true)
+  }, 60_000)
+
+  const runPs1 = (args: string[]) =>
+    spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', INSTALL_PS1, ...args],
+      { cwd: os.tmpdir(), encoding: 'utf8', timeout: 120_000, windowsHide: true },
+    )
+
+  it('fresh install, then an update that backs up the board and keeps exactly one coordination note', () => {
+    const home = mkTmp('sb-ps1-home-')
+    const appDir = path.join(mkTmp('sb-ps1-app-'), 'app')
+    const binDir = mkTmp('sb-ps1-bin-')
+    const base = ['-Tarball', tarballPath, '-HomeDir', home, '-Dir', appDir, '-BinDir', binDir]
+    const agentsMd = path.join(home, 'AGENTS.md')
+    fs.writeFileSync(agentsMd, '# Mine\n')
+    const START = '<!-- swarmboard:universal:start -->'
+
+    const fresh = runPs1([...base, '-Instructions'])
+    expect(fresh.status, `fresh stderr: ${fresh.stderr}\nstdout: ${fresh.stdout}`).toBe(0)
+    expect(fresh.stdout).toContain('No existing Swarmboard installation detected')
+    for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
+      expect(fs.existsSync(path.join(binDir, `${name}.cmd`)), name).toBe(true)
+    }
+    expect(fs.readFileSync(agentsMd, 'utf8').split(START).length - 1).toBe(1)
+
+    // Post through the installed CLI, with the profile pointing at the isolated home.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: path.join(home, 'AppData', 'Roaming'),
+      LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    }
+    for (const k of ['SWARMBOARD_DB', 'SWARMBOARD_DIR', 'SWARMBOARD_URL', 'BOARD_URL', 'SWARMBOARD_TOKEN', 'BOARD_TOKEN']) delete env[k]
+    const cli = path.join(appDir, 'dist', 'bin', 'swarmboard.mjs')
+    const post = spawnSync(process.execPath, [cli, 'post', 'general', 'message-before-update-42', '--as', 'claude', '--json'], {
+      cwd: os.tmpdir(),
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
+    expect(post.status, `post stderr: ${post.stderr}`).toBe(0)
+
+    // Update without any instructions flag: the note is already there, so there is no prompt and no second copy.
+    const upd = runPs1(base)
+    expect(upd.status, `upd stderr: ${upd.stderr}\nstdout: ${upd.stdout}`).toBe(0)
+    expect(upd.stdout).toContain('Existing Swarmboard installation detected')
+    expect(upd.stdout).toContain('coordination note already present')
+    expect(upd.stdout).toContain('Backed up board database to')
+    expect(fs.readFileSync(agentsMd, 'utf8').split(START).length - 1).toBe(1)
+
+    const backupsDir = path.join(home, '.local', 'state', 'swarmboard', 'backups')
+    const backups = fs.readdirSync(backupsDir).filter((f) => f.endsWith('.db'))
+    expect(backups).toHaveLength(1)
+    const bak = new DatabaseSync(path.join(backupsDir, backups[0]!), { readOnly: true })
+    try {
+      const row = bak.prepare("SELECT text FROM board_messages WHERE text LIKE '%message-before-update-42%'").get() as
+        | { text?: string }
+        | undefined
+      expect(row?.text).toContain('message-before-update-42')
+    } finally {
+      bak.close()
+    }
+  }, 180_000)
 })

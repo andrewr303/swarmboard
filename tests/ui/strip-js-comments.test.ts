@@ -4,6 +4,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error -- plain .mjs build helper without type declarations
@@ -57,7 +58,7 @@ describe('stripJsComments', () => {
   })
 
   it('keeps every UI module valid, smaller and stable', () => {
-    const dir = new URL('../../src/ui/', import.meta.url).pathname
+    const dir = fileURLToPath(new URL('../../src/ui/', import.meta.url))
     const files: string[] = []
     const walk = (d: string): void => {
       for (const entry of readdirSync(d, { withFileTypes: true })) {

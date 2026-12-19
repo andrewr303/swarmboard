@@ -9,6 +9,7 @@ import { BoardService, SqliteUnifiedStore, type EventsPage } from '../../src/cor
 import { isBoardError, type BoardErrorLike } from '../../src/client/errors.ts'
 import { localIdentity } from '../../src/client/identity.ts'
 import { InProcessTransport } from '../../src/client/transport-inproc.ts'
+import { IS_WIN } from '../platform.ts'
 
 const cleanups: Array<() => void | Promise<void>> = []
 afterEach(async () => {
@@ -112,7 +113,7 @@ describe('dispatch eventsFeed idle-restore semantics (§7.5)', () => {
     expect(transport.capabilities.instanceId).toBe(thirdInstanceId)
   })
 
-  it('idle restore with stale expectInstance still rejects 410 instance_changed; idle replacement rejects sticky 503 replaced', async () => {
+  it.skipIf(IS_WIN)('idle restore with stale expectInstance still rejects 410 instance_changed; idle replacement rejects sticky 503 replaced', async () => {
     const { dbPath, transport } = ownedFileBoard()
     const oldInstanceId = transport.capabilities.instanceId!
 

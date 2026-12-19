@@ -356,7 +356,8 @@ export function resolveBoard(flags: ResolveFlags, ctx: ResolveContext): Resoluti
         if (/^file:/i.test(raw)) {
           let path: string
           try {
-            path = fileURLToPath(raw)
+            // Follow the resolution context's platform (like every other path here), not the host that runs it.
+            path = fileURLToPath(raw, { windows: ctx.platform === 'win32' })
           } catch {
             throw clientError('invalid_url', 'the board flag is not a valid file: URL')
           }

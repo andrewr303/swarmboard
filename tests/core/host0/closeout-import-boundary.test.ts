@@ -2,6 +2,7 @@
 // of writing an import into the core, and lets the public entry through. Each negative control is one spelling
 // a transport file could use; the scanner is tests/core/host0/import-boundary.ts.
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { importBoundaryViolations, SCANNED_EXTENSIONS } from './import-boundary.ts'
 
@@ -44,8 +45,8 @@ describe('HOST-0 closeout: the transport import boundary (SEC-R1-1)', () => {
       ['another case', "import { loadRow } from '../Core/Index.ts'"],
       ['a stray quote before it on the line', "const q = /'/; import { loadRow } from '../core/index.ts'"],
       ['a detour through the parent', "import { loadRow } from '../../src/core/index.ts'"],
-      ['an absolute path', `import { loadRow } from '${join(ROOT, 'src', 'core', 'index.ts')}'`],
-      ['a file URL', `const m = await import('file://${join(ROOT, 'src', 'core', 'internal.ts')}')`],
+      ['an absolute path', `import { loadRow } from '${join(ROOT, 'src', 'core', 'index.ts').replaceAll('\\', '/')}'`],
+      ['a file URL', `const m = await import('${pathToFileURL(join(ROOT, 'src', 'core', 'internal.ts')).href}')`],
       ['createRequire', "import { createRequire } from 'node:module'\nconst r = createRequire(import.meta.url)\nconst m = r(name)"],
       ['eval', 'const m = eval(code)'],
       ['Function', 'const load = Function("p", "return import(p)")'],

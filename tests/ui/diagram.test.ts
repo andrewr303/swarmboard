@@ -2,6 +2,7 @@
 // state diagrams and Graphviz into a laid-out scene, plus the text measurement it relies on. The test
 // environment has no DOM; dgRender is exercised in the browser.
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { dgLines, dgScene, dgTextWidth } from '../../src/ui/review/diagram.ts'
 import type { DgEdge, DgKind, DgNode, DgPt, DgScene } from '../../src/ui/review/diagram.ts'
@@ -199,7 +200,7 @@ describe('mermaid flowchart', () => {
   })
 
   it('draws subgraphs as frames that hold their members and never overlap', () => {
-    const [readme] = mermaidFences(new URL('../../README.md', import.meta.url).pathname)
+    const [readme] = mermaidFences(fileURLToPath(new URL('../../README.md', import.meta.url)))
     const s = scene('mermaid', readme ?? '')
     expect(s.nodes).toHaveLength(11)
     expect(s.edges).toHaveLength(12)
@@ -220,7 +221,7 @@ describe('mermaid flowchart', () => {
   })
 
   it('fans out edge ends that meet the same side of a node', () => {
-    const [readme] = mermaidFences(new URL('../../README.md', import.meta.url).pathname)
+    const [readme] = mermaidFences(fileURLToPath(new URL('../../README.md', import.meta.url)))
     const s = scene('mermaid', readme ?? '')
     const d = node(s, 'D')
     const ends = s.edges.filter((e) => e.to === 'D').map((e) => e.points.at(-1) as DgPt)
@@ -236,8 +237,8 @@ describe('mermaid flowchart', () => {
 
   it('renders every mermaid block in the docs', () => {
     const fences = [
-      ...mermaidFences(new URL('../../README.md', import.meta.url).pathname),
-      ...mermaidFences(new URL('../../docs/architecture.md', import.meta.url).pathname),
+      ...mermaidFences(fileURLToPath(new URL('../../README.md', import.meta.url))),
+      ...mermaidFences(fileURLToPath(new URL('../../docs/architecture.md', import.meta.url))),
     ]
     expect(fences.length).toBeGreaterThanOrEqual(2)
     for (const f of fences) expectSane(scene('mermaid', f))

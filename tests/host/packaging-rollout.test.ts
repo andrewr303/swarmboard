@@ -7,6 +7,8 @@ import * as path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { parseUserConfig } from '../../src/client/config.ts'
+import { daemonPaths } from '../../src/host/daemon/index.ts'
+import { IS_WIN, nodeCmd } from '../platform.ts'
 import allowedCoreExports from '../core/host0/public-surface.allow.json' with { type: 'json' }
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
@@ -115,16 +117,17 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
       }
 
       // Direct execution + symlink execution (matching ~/.local/bin/<name>)
+      // Symlinks need elevated rights on Windows, which also has no shebang execution, so only the direct run applies.
       const sym = path.join(linkDir, bin.name)
-      fs.symlinkSync(full, sym)
+      if (!IS_WIN) fs.symlinkSync(full, sym)
 
-      for (const exe of [full, sym]) {
-        const ver = spawnSync(exe, ['--version'], { encoding: 'utf8' })
+      for (const exe of IS_WIN ? [full] : [full, sym]) {
+        const ver = spawnSync(...nodeCmd(exe, ['--version']), { encoding: 'utf8' })
         expect(ver.status, `${exe} --version exit`).toBe(0)
         const verOut = bin.versionOn === 'stdout' ? ver.stdout : ver.stderr
         expect(verOut, `${exe} --version output`).toMatch(bin.expectVersion)
 
-        const help = spawnSync(exe, ['--help'], { encoding: 'utf8' })
+        const help = spawnSync(...nodeCmd(exe, ['--help']), { encoding: 'utf8' })
         expect(help.status, `${exe} --help exit`).toBe(0)
         const helpOut = bin.versionOn === 'stdout' ? help.stdout : help.stderr
         expect(helpOut, `${exe} --help output`).toContain(bin.name)
@@ -134,7 +137,7 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
 
   it('canonical docs/skill/SKILL.md and JOIN.md exist and document required workflows', () => {
     const skill = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'skill', 'SKILL.md'), 'utf8')
-    expect(skill).toMatch(/^---\nname: swarmboard\n/)
+    expect(skill).toMatch(/^---\r?\nname: swarmboard\r?\n/)
     expect(skill).toContain('swarmboard setup --mcp')
     expect(skill).toContain('swarmboard <cmd> --as <profile>')
     expect(skill).toContain('board_inbox')
@@ -161,6 +164,14 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     const childEnv: NodeJS.ProcessEnv = {
       ...process.env,
       HOME: fakeHome,
+      // Windows resolves the profile from these, not HOME.
+      ...(IS_WIN
+        ? {
+            USERPROFILE: fakeHome,
+            APPDATA: path.join(fakeHome, 'AppData', 'Roaming'),
+            LOCALAPPDATA: path.join(fakeHome, 'AppData', 'Local'),
+          }
+        : {}),
     }
     delete childEnv['SWARMBOARD_DB']
     delete childEnv['SWARMBOARD_AGENT']
@@ -169,7 +180,7 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     delete childEnv['BOARD_TOKEN']
 
     // Init DB first so daemon starts against a valid v5 board
-    const initRes = spawnSync(swarmboardBin, ['init', '--db', dbPath, '--json'], {
+    const initRes = spawnSync(...nodeCmd(swarmboardBin, ['init', '--db', dbPath, '--json']), {
       env: childEnv,
       encoding: 'utf8',
     })
@@ -191,8 +202,7 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     try {
       // Spawn real standalone compiled CLI process (`daemon start --tcp --port <p> --json`)
       const startRes = spawnSync(
-        swarmboardBin,
-        ['daemon', 'start', '--db', dbPath, '--tcp', '--port', String(freePort), '--json'],
+        ...nodeCmd(swarmboardBin, ['daemon', 'start', '--db', dbPath, '--tcp', '--port', String(freePort), '--json']),
         {
           env: childEnv,
           encoding: 'utf8',
@@ -215,12 +225,15 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
       startedPid = started.status.pid
 
       // Verify start.lock was cleanly released in runDir (no leaked lock from premature exit)
-      const runDir = path.dirname(started.status.socketPath!)
+      // On Windows the socket path is a named pipe, so the run dir comes from the daemon's own path rules.
+      const runDir = IS_WIN
+        ? daemonPaths(dbPath, { home: fakeHome, env: childEnv }).runDir
+        : path.dirname(started.status.socketPath!)
       expect(fs.existsSync(path.join(runDir, 'start.lock'))).toBe(false)
       expect(fs.existsSync(path.join(runDir, 'endpoint.json'))).toBe(true)
 
       // Verify daemon stop prints valid JSON and terminates the daemon PID cleanly
-      const stopRes = spawnSync(swarmboardBin, ['daemon', 'stop', '--db', dbPath, '--json'], {
+      const stopRes = spawnSync(...nodeCmd(swarmboardBin, ['daemon', 'stop', '--db', dbPath, '--json']), {
         env: childEnv,
         encoding: 'utf8',
         timeout: 15_000,
@@ -256,6 +269,12 @@ describe('W4-B packaging & dist bundles (V2-22)', () => {
     }
   }, 30_000)
 })
+
+/** Where `setup --home <home>` writes the user config: %APPDATA% under the isolated home on Windows, XDG elsewhere. */
+const userConfigFile = (home: string): string =>
+  IS_WIN
+    ? path.join(home, 'AppData', 'Roaming', 'swarmboard', 'config.json')
+    : path.join(home, '.config', 'swarmboard', 'config.json')
 
 describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)', () => {
   function seedFakeHome(): string {
@@ -311,7 +330,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(report.ok).toBe(true)
     expect(report.dryRun).toBe(true)
     expect(report.bins).toHaveLength(3)
-    expect(fs.existsSync(path.join(home, '.config', 'swarmboard', 'config.json'))).toBe(false)
+    expect(fs.existsSync(userConfigFile(home))).toBe(false)
     expect(fs.existsSync(path.join(home, '.local', 'bin', 'swarmboard'))).toBe(false)
     expect(fs.existsSync(path.join(home, '.agents', 'skills', legacySlug, 'SKILL.md'))).toBe(true)
     expect(report.legacyCleanup).toContainEqual({
@@ -339,8 +358,8 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(run1.globalBoard.groupsCreated).toBe(10)
 
     // Global config parses with parseUserConfig (0 warnings!) and resolves global -> mode: 'daemon'
-    const cfgPath = path.join(home, '.config', 'swarmboard', 'config.json')
-    expect(fs.statSync(cfgPath).mode & 0o777).toBe(0o600)
+    const cfgPath = userConfigFile(home)
+    if (!IS_WIN) expect(fs.statSync(cfgPath).mode & 0o777).toBe(0o600)
     const parsedCfg = parseUserConfig(fs.readFileSync(cfgPath, 'utf8'), cfgPath, home)
     expect(parsedCfg.warnings).toEqual([])
     expect(parsedCfg.value.default).toBe('global')
@@ -349,25 +368,34 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
       mode: 'daemon',
     })
 
-    // All 3 bin symlinks resolve cleanly
+    // All 3 bins resolve cleanly: symlinks on POSIX, `node <script>` .cmd shims on Windows
     for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
       const link = path.join(home, '.local', 'bin', name)
+      if (IS_WIN) {
+        expect(fs.readFileSync(`${link}.cmd`, 'utf8'), name).toContain(path.join(DIST_DIR, 'bin', `${name}.mjs`))
+        continue
+      }
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
       expect(fs.realpathSync(link)).toBe(path.join(DIST_DIR, 'bin', `${name}.mjs`))
     }
+    // How a harness launches the MCP server: the bin path on POSIX, `node <script>` on Windows.
+    const mcpLaunch = IS_WIN
+      ? [process.execPath, path.join(DIST_DIR, 'bin', 'swarmboard-mcp.mjs')]
+      : [path.join(home, '.local', 'bin', 'swarmboard-mcp')]
 
     // Backups created once and original entries preserved across all harness MCP configs
     expect(fs.existsSync(path.join(home, '.claude.json.bak.swarmboard'))).toBe(true)
     const claudeCfg = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'))
     expect(claudeCfg.numStartups).toBe(5)
     expect(claudeCfg.mcpServers.existing).toEqual({ command: 'echo' })
-    expect(claudeCfg.mcpServers.swarmboard.command).toBe(path.join(home, '.local', 'bin', 'swarmboard-mcp'))
+    expect(claudeCfg.mcpServers.swarmboard.command).toBe(mcpLaunch[0])
+    expect(claudeCfg.mcpServers.swarmboard.args ?? []).toEqual(mcpLaunch.slice(1))
     expect(claudeCfg.mcpServers.swarmboard.env.SWARMBOARD_AGENT).toBe('claude')
 
     const opencodeCfg = JSON.parse(fs.readFileSync(path.join(home, '.config', 'opencode', 'opencode.json'), 'utf8'))
     expect(opencodeCfg.mcp.existing).toEqual({ type: 'local', command: ['foo'] })
     expect(opencodeCfg.mcp.swarmboard.type).toBe('local')
-    expect(opencodeCfg.mcp.swarmboard.command).toEqual([path.join(home, '.local', 'bin', 'swarmboard-mcp')])
+    expect(opencodeCfg.mcp.swarmboard.command).toEqual(mcpLaunch)
     expect(opencodeCfg.mcp.swarmboard.environment.SWARMBOARD_AGENT).toBe('opencode')
     expect(opencodeCfg.mcp.swarmboard.enabled).toBe(true)
 
@@ -419,10 +447,12 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(andrewcodeAgentsMd).toContain('<!-- swarmboard:universal:start -->')
     expect(fs.readFileSync(path.join(home, '.commandcode', 'AGENTS.md'), 'utf8')).toContain('<!-- swarmboard:universal:start -->')
 
-    // .zshenv preserved + SWARMBOARD_DB exported
-    const zshenv = fs.readFileSync(path.join(home, '.zshenv'), 'utf8')
-    expect(zshenv).toContain('export EXISTING_VAR=hello')
-    expect(zshenv).toContain(`export SWARMBOARD_DB=${JSON.stringify(path.join(home, '.local', 'state', 'swarmboard', 'global', 'board.db'))}`)
+    // .zshenv preserved + SWARMBOARD_DB exported (Windows setup leaves shell profiles alone)
+    if (!IS_WIN) {
+      const zshenv = fs.readFileSync(path.join(home, '.zshenv'), 'utf8')
+      expect(zshenv).toContain('export EXISTING_VAR=hello')
+      expect(zshenv).toContain(`export SWARMBOARD_DB=${JSON.stringify(path.join(home, '.local', 'state', 'swarmboard', 'global', 'board.db'))}`)
+    }
 
     // Second run MUST be 100% idempotent (0 new backups, all configs/files unchanged, 0 duplicate channels/groups)
     const run2Raw = execFileSync(process.execPath, [INSTALL_SCRIPT, '--mcp', '--home', home, '--json'], {
@@ -433,7 +463,7 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
     expect(run2.backups).toEqual([])
     expect(run2.legacyCleanup).toEqual([])
     expect(run2.config.status).toBe('unchanged')
-    expect(run2.zshenv.status).toBe('unchanged')
+    expect(run2.zshenv.status).toBe(IS_WIN ? 'skipped' : 'unchanged')
     expect(run2.globalBoard.channelsCreated).toBe(0)
     expect(run2.globalBoard.groupsCreated).toBe(0)
     for (const b of run2.bins) expect(b.status).toBe('unchanged')

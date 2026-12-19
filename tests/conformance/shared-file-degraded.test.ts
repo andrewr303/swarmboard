@@ -4,6 +4,7 @@ import { afterAll } from 'vitest'
 import { defineTransportConformance } from './contract.ts'
 import { inProcessTarget, removeTempDirs } from './fixtures.ts'
 import { sharedFileTarget } from './host-stub.ts'
+import { IS_WIN } from '../platform.ts'
 
 defineTransportConformance(sharedFileTarget('degraded'), {
   parity: inProcessTarget(),

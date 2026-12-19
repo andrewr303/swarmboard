@@ -264,6 +264,7 @@ export function hostPathViolations(root: string, file: string, text: string): st
   const scan = (source: string): void => {
     for (const m of source.matchAll(RELATIVE)) if (under(resolve(dirname(file), m[0]))) out.add(`${file}: ${m[0]}`)
     for (const m of source.matchAll(/(?<![\w$./\\-])\/[^\s'"`;,(){}[\]]+/g)) if (under(m[0])) out.add(`${file}: ${m[0]}`)
+    for (const m of source.matchAll(/(?<![\w$./\\-])[A-Za-z]:[\\/][^\s'"`;,(){}[\]]+/g)) if (under(m[0])) out.add(`${file}: ${m[0]}`)
     for (const m of source.matchAll(/file:\/\/[^\s'"`;,(){}[\]]+/g)) {
       try {
         if (under(fileURLToPath(m[0]))) out.add(`${file}: ${m[0]}`)

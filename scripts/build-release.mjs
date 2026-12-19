@@ -53,6 +53,7 @@ const REQUIRED_SKILL_FILES = Object.freeze(['SKILL.md', 'JOIN.md'])
 const INSTALLER_FILES = Object.freeze([
   { filename: 'install.sh', mode: 0o755 },
   { filename: 'install.ps1', mode: 0o644 },
+  { filename: 'install.command', mode: 0o755 },
   { filename: 'swarmboard-install-update.command', mode: 0o755 },
   { filename: 'swarmboard-install-update.cmd', mode: 0o644 },
 ])

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BoardService, createLocalCaller, SqliteUnifiedStore, toErrorPayload } from '../../../src/core/index.ts'
+import { expectKilled } from '../../platform.ts'
 
 const CHILD = fileURLToPath(new URL('./store-child.ts', import.meta.url))
 
@@ -144,7 +145,7 @@ describe('HOST-0 stage 1 across processes', () => {
     parent.appendEvent({ type: 'x', payload: {} })
     const child = await start(path)
     const reply = child.send('crashAppend', { tag: 'doomed' }).catch(() => null)
-    expect((await child.exited).signal).toBe('SIGKILL')
+    expectKilled((await child.exited))
     await reply
     expect(parent.getHeadIndex()).toBe(3)
     expect(parent.getEvents().events[2]!.payload).toEqual({ tag: 'doomed' })

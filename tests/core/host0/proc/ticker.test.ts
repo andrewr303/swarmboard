@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BoardService, createLocalCaller, SqliteUnifiedStore } from '../../../../src/core/index.ts'
 import { readTickLease } from '../../../../src/core/tick-lease.ts'
 import { tempBoard } from '../../tasks/proc/harness.ts'
+import { expectKilled } from '../../../platform.ts'
 
 const TICKER = fileURLToPath(new URL('./ticker-child.ts', import.meta.url))
 const T0 = Date.parse('2026-11-22T12:00:00.000Z')
@@ -165,7 +166,7 @@ describe('C7 tickers in separate processes', () => {
     const dying = a.send('tick', { nowMs: T0 + 60_000 }).catch(() => null)
     const exit = await a.exited
     await dying
-    expect(exit.signal).toBe('SIGKILL')
+    expectKilled(exit)
     const state = countDev(path)
     expect(state).toEqual({ messages: 0, next_at: T0 + 60_000, sent: 0 })
     const s = new SqliteUnifiedStore({ path })
@@ -192,7 +193,7 @@ describe('C7 tickers in separate processes', () => {
     const dying = a.send('acquire', { holder: 'A', ttlMs: 30_000, nowMs: T0 }).catch(() => null)
     const exit = await a.exited
     await dying
-    expect(exit.signal).toBe('SIGKILL')
+    expectKilled(exit)
     const s = new SqliteUnifiedStore({ path })
     try {
       expect(readTickLease(s)).toBeNull()

@@ -9,11 +9,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { BoardService, createLocalCaller, SqliteUnifiedStore } from '../../../src/core/public.ts'
 import { readTickLease } from '../../../src/core/internal.ts'
 import type { TickerStatus, TickReport } from '../../../src/host/tick.ts'
+import { IS_WIN, expectKilled } from '../../platform.ts'
 
 const CHILD = fileURLToPath(new URL('./tick-child.ts', import.meta.url))
 const T0 = Date.UTC(2026, 10, 24, 12, 0, 0)
 const alice = createLocalCaller({ userId: 'alice', handle: 'alice', member: true, owner: true })
 
+// Virtual-clock periods are paced in wall time; Windows tickers need longer to observe each one.
+const PERIOD_MS = IS_WIN ? 1_000 : 300
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 class VirtualClock {
@@ -259,11 +262,11 @@ describe('Ticker multi-process coordination (HS-153..HS-155)', () => {
     for (let period = 1; period <= 20; period++) {
       clock.write(T0 + period * 60_000)
       for (let s = 0; s < 5; s++) {
-        await sleep(60)
+        await sleep(PERIOD_MS / 5)
         sampleLease()
       }
     }
-    await sleep(1_000)
+    await sleep(IS_WIN ? 6_000 : 1_000)
 
     expect(leaseSamples).toHaveLength(100)
     // Every sample has at most one live holder (and fences are non-decreasing).
@@ -355,7 +358,7 @@ describe('Ticker multi-process coordination (HS-153..HS-155)', () => {
 
         victim!.proc.kill('SIGKILL')
         const exit = await victim!.exited
-        expect(exit.signal).toBe('SIGKILL')
+        expectKilled(exit)
 
         // As soon as virtual clock reaches deadLease.until, another child takes over with fence + 1.
         clock.write(deadLease.until)
@@ -367,12 +370,12 @@ describe('Ticker multi-process coordination (HS-153..HS-155)', () => {
         expect(successor.holder).not.toBe(deadLease.holder)
         expect(successor.fence).toBe(deadLease.fence + 1)
 
-        await sleep(300)
+        await sleep(PERIOD_MS)
       } else {
-        await sleep(300)
+        await sleep(PERIOD_MS)
       }
     }
-    await sleep(1_000)
+    await sleep(IS_WIN ? 6_000 : 1_000)
 
     const survivors = kids.filter((c) => c.proc.exitCode === null && c.proc.signalCode === null)
     await Promise.all(survivors.map((c) => c.ask('exit')))

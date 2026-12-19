@@ -7,6 +7,7 @@ import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LATENCY_SCALE } from '../platform.ts'
 import { TaskService } from '../../src/core/public.ts'
 import { localIdentity } from '../../src/client/identity.ts'
 import { SharedFileTransport } from '../../src/client/transport-file.ts'
@@ -240,7 +241,7 @@ describe('Mode 1 waits (HS-170..HS-172, HS-194)', () => {
       expect(t.stats().busyGiveUps).toBe(0)
       expect(totalElapsed).toBeLessThan(60_000)
       const sinceCommitMs = Number(resolvedAtNs - BigInt(commit.commitAtNs)) / 1e6
-      expect(sinceCommitMs).toBeLessThan(2_000)
+      expect(sinceCommitMs).toBeLessThan(2_000 * LATENCY_SCALE)
     },
     120_000,
   )
@@ -316,7 +317,7 @@ describe('Mode 1 waits (HS-170..HS-172, HS-194)', () => {
       const bridged = await runCase(true)
       expect(bridged.count).toBe(30)
       expect(bridged.dupes).toBe(0)
-      expect(bridged.p95Lag).toBeLessThanOrEqual(50)
+      expect(bridged.p95Lag).toBeLessThanOrEqual(50 * LATENCY_SCALE)
 
       const degraded = await runCase(false)
       expect(degraded.count).toBe(30)

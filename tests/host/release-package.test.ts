@@ -6,6 +6,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { IS_WIN, TAR } from '../platform.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 const DIST_BIN = path.join(REPO_ROOT, 'dist', 'bin', 'swarmboard.mjs')
@@ -28,6 +29,12 @@ function mkTmp(prefix: string): string {
 
 function cleanEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, ...extra }
+  if (IS_WIN) {
+    // Windows reads the profile from these, not HOME: isolate them too so nothing reaches the real user profile.
+    env['USERPROFILE'] = home
+    env['APPDATA'] = path.join(home, 'AppData', 'Roaming')
+    env['LOCALAPPDATA'] = path.join(home, 'AppData', 'Local')
+  }
   delete env['SWARMBOARD_DB']
   delete env['SWARMBOARD_DIR']
   delete env['SWARMBOARD_URL']
@@ -148,7 +155,9 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     expect(uninstallJson.ok).toBe(true)
     expect(uninstallJson.purgeData).toBe(false)
     expect(uninstallJson.preservedData).toContain(path.join(home, '.local', 'state', 'swarmboard'))
-    expect(uninstallJson.preservedData).toContain(path.join(home, '.config', 'swarmboard'))
+    expect(uninstallJson.preservedData).toContain(
+      IS_WIN ? path.join(home, 'AppData', 'Roaming', 'swarmboard') : path.join(home, '.config', 'swarmboard'),
+    )
     expect(fs.existsSync(path.join(home, '.local', 'state', 'swarmboard', 'global', 'board.db'))).toBe(true)
     expect(fs.existsSync(path.join(home, '.local', 'bin', 'swarmboard'))).toBe(false)
     expect(fs.existsSync(path.join(home, '.agents', 'skills', 'swarmboard'))).toBe(false)
@@ -189,7 +198,8 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
 })
 
 describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh` E2E', () => {
-  it('builds verified standalone + npm release packages and installs/runs/uninstalls cleanly in an isolated temp directory', () => {
+  // Installs through install.sh under `sh`; the Windows install path is covered by the install.ps1 flow test.
+  it.skipIf(IS_WIN)('builds verified standalone + npm release packages and installs/runs/uninstalls cleanly in an isolated temp directory', () => {
     const outDir = mkTmp('sb-release-out-')
 
     // 1. Build release artifacts (--skip-build since dist/ is already built)
@@ -224,7 +234,7 @@ describe('Standalone release package (`scripts/build-release.mjs`) & `install.sh
     }
 
     // Verify npm tarball respects package.json "files" whitelist (zero src/, tests/, scripts/)
-    const npmEntries = execFileSync('tar', ['-tzf', npmPkg.path], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
+    const npmEntries = execFileSync(TAR, ['-tzf', npmPkg.path], { encoding: 'utf8' }).split(/\r?\n/).filter(Boolean)
     expect(npmEntries).toContain('package/package.json')
     expect(npmEntries).toContain('package/dist/bin/swarmboard.mjs')
     expect(npmEntries).toContain('package/docs/skill/SKILL.md')

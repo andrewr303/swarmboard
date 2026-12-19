@@ -83,6 +83,46 @@ describe('instruction block is placed at the beginning of each file', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('')
   })
 
+  it('does not add a managed block next to a copy of the note that was pasted without markers', () => {
+    const home = mkHome()
+    const original = '# Mine\n\n## Swarmboard coordination\n\nHand-written copy.\n'
+    fs.writeFileSync(path.join(home, 'AGENTS.md'), original)
+    const report = setupInstructions(home)
+    expect(statusOf(report, 'AGENTS.md')).toBe('present-unmanaged')
+    expect(fs.readFileSync(path.join(home, 'AGENTS.md'), 'utf8')).toBe(original)
+    expect(report.backups).toEqual([])
+    expect(fs.readFileSync(path.join(home, 'AGENTS.md'), 'utf8').split('## Swarmboard coordination').length - 1).toBe(1)
+  })
+
+  it('win32 uninstall with an isolated --home never targets the real %LOCALAPPDATA% or %APPDATA%', () => {
+    const home = mkHome()
+    const decoy = mkHome()
+    fs.mkdirSync(path.join(decoy, 'swarmboard'), { recursive: true })
+    const saved = { LOCALAPPDATA: process.env['LOCALAPPDATA'], APPDATA: process.env['APPDATA'] }
+    process.env['LOCALAPPDATA'] = decoy
+    process.env['APPDATA'] = decoy
+    try {
+      const report = runUninstall({ home, packageRoot: REPO_ROOT, platform: 'win32', purgeData: true, dryRun: true })
+      const touched = [...report.removed.map((r) => r.target), ...report.preservedData]
+      expect(touched.filter((p) => p.startsWith(decoy))).toEqual([])
+      expect(fs.existsSync(path.join(decoy, 'swarmboard'))).toBe(true)
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  it('keeps exactly one block across repeated installs and updates', () => {
+    const home = mkHome()
+    fs.writeFileSync(path.join(home, 'AGENTS.md'), '# Rules\n')
+    for (let i = 0; i < 3; i++) setupInstructions(home)
+    const text = fs.readFileSync(path.join(home, 'AGENTS.md'), 'utf8')
+    expect(text.split(START).length - 1).toBe(1)
+    expect(text.split('## Swarmboard coordination').length - 1).toBe(1)
+  })
+
   it('puts the block first, then one blank line, then the original bytes; second run is unchanged', () => {
     const home = mkHome()
     const original = '# Rules\n\nKeep me.\n'
@@ -383,14 +423,14 @@ describe('MCP registration is opt-in (setup --mcp)', () => {
   it('--mcp keeps registering swarmboard-mcp with identity env, as before', () => {
     const home = mkHome()
     seed(home)
-    const r = mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp' })
+    const r = mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp', platform: 'linux' })
     expect(r.mcp.find((m) => m.harness === 'claude-code')?.status).toBe('added')
     expect(r.mcp.find((m) => m.harness === 'codex')?.status).toBe('added')
     const claude = JSON.parse(read(home, '.claude.json')) as { mcpServers: Record<string, { command: string; env: Record<string, string> }> }
     expect(claude.mcpServers['swarmboard']?.command).toBe('/opt/sb/swarmboard-mcp')
     expect(claude.mcpServers['swarmboard']?.env['SWARMBOARD_AGENT']).toBe('claude')
     expect(read(home, '.codex/config.toml')).toContain('# swarmboard:mcp:start\n[mcp_servers.swarmboard]')
-    expect(mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp' }).mcp.every((m) => m.status === 'unchanged' || m.status === 'skipped-absent')).toBe(true)
+    expect(mcpSetup(home, { configureMcp: true, mcpBin: '/opt/sb/swarmboard-mcp', platform: 'linux' }).mcp.every((m) => m.status === 'unchanged' || m.status === 'skipped-absent')).toBe(true)
   })
 
   it('default setup removes the entries an earlier --mcp setup wrote and restores the other content', () => {
