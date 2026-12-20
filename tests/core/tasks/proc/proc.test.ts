@@ -10,6 +10,7 @@ import {
   type TaskClaim,
 } from '../../../../src/core/index.ts'
 import { Child, startAll, tempBoard, type Reply } from './harness.ts'
+import { expectKilled } from '../../../platform.ts'
 
 const alice = createLocalCaller({ userId: 'alice', handle: 'alice', owner: true })
 
@@ -293,7 +294,7 @@ describe('[proc] tasks across processes on one WAL file', () => {
     // The child dies inside the transaction: its statements ran, its COMMIT never did.
     const dying = doomed!.send('call', { caller: 'alice+w1', method: 'completeTask', args: [need, { epoch: claim.epoch, token: claim.token }] })
     await expect(dying).rejects.toThrow(/exited/)
-    expect((await doomed!.exited).signal).toBe('SIGKILL')
+    expectKilled((await doomed!.exited))
 
     const reopened = open(path)
     cleanup.push(() => reopened.close())

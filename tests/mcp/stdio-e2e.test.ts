@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { resolveLocalIdentity } from '../../src/host/auth/local.ts'
 import { parseMcpArgv, runMcpMain } from '../../src/host/bin/swarmboard-mcp.ts'
 import { connect } from '../../src/host/connect.ts'
+import { IS_WIN } from '../platform.ts'
 import {
   encodeFrame,
   FrameParser,
@@ -327,7 +328,9 @@ describe('HOST-6 live stdio E2E (swarmboard-mcp.ts, V2-20)', () => {
     expect((errResp.error.data as { status?: number })?.status).toBe(401)
     expect(await noId.closeAndWaitExit()).toBe(0)
 
-    // SIGTERM during active board_wait exits cleanly with code 0
+    // SIGTERM during active board_wait exits cleanly with code 0. Windows has no SIGTERM: kill() would terminate
+    // the child forcibly (exit code null), so this part is POSIX-only.
+    if (IS_WIN) return
     const sigChild = spawnMcp({
       SWARMBOARD_DB: dbPath,
       SWARMBOARD_MODE: 'file',

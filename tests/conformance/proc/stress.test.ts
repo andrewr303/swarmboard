@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
+import { LATENCY_SCALE } from '../../platform.ts'
 import type { IdentitySpec } from '../../../src/client/conformance.ts'
 import { keyedId } from '../../../src/client/idempotency.ts'
 import { localIdentity } from '../../../src/client/identity.ts'
@@ -263,7 +264,7 @@ describe('Mode 1 multi-process stress and HS-188 acceptance ID gate (HS-182..HS-
       expect(results).toHaveLength(N)
       for (const r of results) {
         expect(r.posted).toBe(M)
-        expect(r.maxLagMs).toBeLessThan(1_000)
+        expect(r.maxLagMs).toBeLessThan(1_000 * LATENCY_SCALE)
       }
 
       const raw = new DatabaseSync(db, { readOnly: true })

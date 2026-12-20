@@ -15,6 +15,8 @@ const CODEX_TOML_START = '# swarmboard:mcp:start'
 const CODEX_TOML_END = '# swarmboard:mcp:end'
 const MD_START = '<!-- swarmboard:universal:start -->'
 const MD_END = '<!-- swarmboard:universal:end -->'
+/** The heading of the coordination note outside any managed block, i.e. a copy that was added by hand. */
+const UNMANAGED_NOTE_HEADING = /^#{1,6}[ \t]+Swarmboard coordination[ \t]*$/m
 
 const BIN_NAMES = Object.freeze(['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon'] as const)
 
@@ -385,6 +387,10 @@ function planInstructionFile(
   skipImported: boolean,
 ): { readonly content: string; readonly changed: boolean; readonly status: string } {
   const stripped = stripInstructionBlocks(existing, pairs)
+  // A copy the user pasted by hand (no markers) already carries the note: adding the managed block would duplicate it.
+  if (!skipImported && UNMANAGED_NOTE_HEADING.test(stripped.content)) {
+    return { content: existing, changed: false, status: 'present-unmanaged' }
+  }
   const content = skipImported ? stripped.content : insertBlockAtTop(stripped.content, block)
   const changed = content !== existing
   if (skipImported) return { content, changed, status: 'skipped-imported' }
@@ -1394,9 +1400,11 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
   const appDir = path.resolve(options.appDir ?? path.join(home, '.local', 'share', 'swarmboard', 'app'))
   const stateDir = path.join(home, '.local', 'state', 'swarmboard')
   const configDir = resolveSwarmConfigDir(home, homeOverridden, platform)
+  // An isolated --home must never reach into the real %LOCALAPPDATA%, which --purge-data would delete.
+  const localAppData = homeOverridden ? undefined : process.env['LOCALAPPDATA']?.trim()
   const runDir =
     platform === 'win32'
-      ? path.join(process.env['LOCALAPPDATA']?.trim() || path.join(home, 'AppData', 'Local'), 'swarmboard')
+      ? path.join(localAppData ? localAppData : path.join(home, 'AppData', 'Local'), 'swarmboard')
       : path.join(home, '.swarmboard')
   const globalDbPath = path.join(stateDir, 'global', 'board.db')
 

@@ -396,6 +396,29 @@ function Invoke-ExistingCli {
   return 1
 }
 
+function Find-ExistingInstructionNote {
+  # Returns the first global instruction file that already carries the Swarmboard coordination note
+  # (the managed <!-- swarmboard:universal --> block, or a copy pasted by hand under its heading).
+  $relPaths = @(
+    @('AGENTS.md'), @('CLAUDE.md'), @('.claude', 'CLAUDE.md'), @('.codex', 'AGENTS.md'),
+    @('.gemini', 'GEMINI.md'), @('.config', 'opencode', 'AGENTS.md'), @('.copilot', 'copilot-instructions.md'),
+    @('.pi', 'agent', 'AGENTS.md'), @('.andrewcode', 'AGENTS.md'), @('.commandcode', 'AGENTS.md')
+  )
+  foreach ($rel in $relPaths) {
+    $candidate = Join-Paths (@($HomeDir) + $rel)
+    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+    try {
+      $text = Get-Content -LiteralPath $candidate -Raw -ErrorAction Stop
+    } catch {
+      continue
+    }
+    if ($text -and (($text -match '<!-- swarmboard:universal:start -->') -or ($text -match '(?m)^#{1,6}[ \t]+Swarmboard coordination[ \t]*$'))) {
+      return $candidate
+    }
+  }
+  return $null
+}
+
 function Invoke-Pnpm {
   param([string[]]$Arguments)
   if (Get-Command pnpm -ErrorAction SilentlyContinue) {
@@ -509,7 +532,11 @@ if ($NoInstructions -and (-not $Instructions)) {
   } catch {
     $isInteractive = $false
   }
-  if ($isInteractive) {
+  $existingNote = Find-ExistingInstructionNote
+  if ($existingNote) {
+    # Setup replaces its managed block in place and never adds a second copy, so there is nothing to ask.
+    Write-Log "Swarmboard coordination note already present in $existingNote; refreshing it in place (no duplicate added)."
+  } elseif ($isInteractive) {
     $answer = Read-Host 'Add the Swarmboard coordination note to the top of your global AGENTS.md / CLAUDE.md files so every coding agent uses the board? [Y/n]'
     if ($answer -match '^(?i)n(?:o)?$') {
       $ConfigureInstructions = $false

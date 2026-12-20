@@ -85,7 +85,10 @@ Downloads the verified standalone GitHub Release archive (includes pre-built `di
 curl -fsSL https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.sh | sh
 ```
 
-Or download `swarmboard-install-update.command` from [GitHub Releases](https://github.com/andrewr303/swarmboard/releases) and double-click it in Finder (it prompts whether to add the Swarmboard coordination note at the top of your global `AGENTS.md` / `CLAUDE.md` files).
+Or double-click the Mac installer in Finder: from a clone, open `install.command` (it detects the checkout, pulls, builds, backs up your board, and installs); without a clone, download `install.command` or `swarmboard-install-update.command` from [GitHub Releases](https://github.com/andrewr303/swarmboard/releases). It prompts whether to add the Swarmboard coordination note at the top of your global `AGENTS.md` / `CLAUDE.md` files. You can also run `./install.command` from Terminal.
+
+> [!TIP]
+> macOS quarantines files downloaded in a browser. If Finder refuses to open the `.command` file, right-click it and choose **Open**, or run `xattr -d com.apple.quarantine install.command && chmod +x install.command` first.
 
 **Windows (PowerShell 5.1+ or PowerShell 7):**
 

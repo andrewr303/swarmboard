@@ -25,6 +25,7 @@ import { M1_SCHEMA_SQL, SCHEMA_STEPS, TASKS_SCHEMA_SQL, type SchemaStepContext }
 import { rebuildTaskIndexInTx } from '../../../src/core/tasks/rebuild.ts'
 import { loadAllRows } from '../../../src/core/tasks/row.ts'
 import { M1_FIXTURE_SQL, makeLegacyFile, TASKS_FIXTURE_SQL } from './legacy.ts'
+import { IS_WIN } from '../../platform.ts'
 
 const dirs: string[] = []
 const stores: SqliteUnifiedStore[] = []
@@ -590,7 +591,7 @@ describe('HOST-0 stage 2: C5, identity', () => {
     }
   })
 
-  it('HT-58 the replaced-file fence guards this store’s own writes', () => {
+  it.skipIf(IS_WIN)('HT-58 the replaced-file fence guards this store’s own writes', () => {
     for (const how of ['rename', 'unlink'] as const) {
       const dir = tempDir()
       const live = join(dir, 'live.db')
@@ -744,7 +745,7 @@ describe('HOST-0 stage 2: the downgrade guard', () => {
 })
 
 describe('HOST-0 stage 2: cross-seam', () => {
-  it('HT-62 refused and replaced files reach every write path (casMeta, auditJsonl), and the fence ignores the gate', () => {
+  it.skipIf(IS_WIN)('HT-62 refused and replaced files reach every write path (casMeta, auditJsonl), and the fence ignores the gate', () => {
     // (a) The write floor.
     const floor = v5File()
     setMeta(floor, { 'core.schema_version': '9', 'core.schema_write_min': '9' })

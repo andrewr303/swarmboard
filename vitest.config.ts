@@ -9,5 +9,9 @@ export default defineConfig({
     // asserts its own result, so a longer timeout only stops load from failing a correct test.
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // Windows spawns processes and opens SQLite files much more slowly than POSIX. Running every file at once
+    // (one isolated worker per file) pushes the latency-bound tests (wakeups, busy retry, stress) past their
+    // thresholds, so cap concurrency there. Other platforms keep Vitest's default.
+    ...(process.platform === 'win32' ? { maxWorkers: 4 } : {}),
   },
 })

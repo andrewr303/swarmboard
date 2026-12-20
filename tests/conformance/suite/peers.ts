@@ -219,8 +219,9 @@ export const PEER_SUITE: Suite = {
           expect(feedErr).toMatchObject({ status: 410, code: 'cursor_expired' })
         }
 
-        // 4. Replaced: sticky 503 details.reason='replaced' and poisoned in same process
-        {
+        // 4. Replaced: sticky 503 details.reason='replaced' and poisoned in same process.
+        // Skipped on Windows: it renames a file over the board's open SQLite file, which Windows refuses (EPERM).
+        if (process.platform !== 'win32') {
           const { dir, board } = await ctx.openWithDir(IDS)
           const { transport } = board
           const db = join(dir, 'board.db')

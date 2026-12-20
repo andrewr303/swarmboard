@@ -172,7 +172,7 @@ describe('AT-39 a task that needs others, in a script', () => {
   it('answers a completion that readies another in a script with nothing else running', async () => {
     // A write that waited on the board's own background work (or a timer that kept the process alive)
     // would leave a short script hanging or exiting before it answered.
-    const core = JSON.stringify(pathToFileURL(new URL('../../../../src/core/index.ts', import.meta.url).pathname).href)
+    const core = JSON.stringify(new URL('../../../../src/core/index.ts', import.meta.url).href)
     const script = `
       const { BoardService, SqliteUnifiedStore, createLocalCaller } = await import(${core})
       const board = new BoardService(new SqliteUnifiedStore({ path: ':memory:' }))

@@ -51,7 +51,10 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
         }
       }
     }
-    expect(mcpJson.mcpServers.swarmboard?.command).toBe(path.join(binDir, 'swarmboard-mcp'))
+    // Windows has no symlinked bins: the entry runs `node <swarmboard-mcp.mjs>` instead of the bin path.
+    expect(mcpJson.mcpServers.swarmboard?.command).toBe(
+      process.platform === 'win32' ? process.execPath : path.join(binDir, 'swarmboard-mcp'),
+    )
     expect(mcpJson.mcpServers.swarmboard?.env.SWARMBOARD_AGENT).toBe('andrewcode')
     expect(mcpJson.mcpServers.swarmboard?.env.SWARMBOARD_HARNESS).toBe('andrewcode')
 

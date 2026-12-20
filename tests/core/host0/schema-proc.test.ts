@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BoardService, SqliteUnifiedStore } from '../../../src/core/index.ts'
 import { makeLegacyFile } from './legacy.ts'
+import { expectKilled } from '../../platform.ts'
 
 const CHILD = fileURLToPath(new URL('./schema-child.ts', import.meta.url))
 
@@ -164,7 +165,7 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
     makeLegacyFile(path, 'm1', 200)
     const before = raw(path, dumpM1)
     const run = await runChild({ path, killAtStep: 2 })
-    expect(run.signal).toBe('SIGKILL')
+    expectKilled(run)
     raw(path, (db) => {
       const meta = metaOf(db)
       expect(meta['core.schema_version']).toBe('1')
@@ -197,7 +198,7 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
     // killAtStep 1 on a fresh path: nothing of the board is left, and a reopen runs every step.
     const fresh = join(tempDir(), 'fresh.db')
     const killed = await runChild({ path: fresh, killAtStep: 1 })
-    expect(killed.signal).toBe('SIGKILL')
+    expectKilled(killed)
     raw(fresh, (db) => {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'board_%'").all()).toEqual([])
     })
@@ -209,7 +210,7 @@ describe('HOST-0 stage 2 [fault]: kill -9 inside and between ladder steps (C3)',
   it('HT-43 kill -9 between steps (inside step 3) leaves version 2; a reopen runs [3,4,5,6] only', async () => {
     const path = join(tempDir(), 'fresh.db')
     const run = await runChild({ path, killAtStep: 3 })
-    expect(run.signal).toBe('SIGKILL')
+    expectKilled(run)
     raw(path, (db) => {
       const meta = metaOf(db)
       expect(meta['core.schema_version']).toBe('2')

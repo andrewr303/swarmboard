@@ -73,7 +73,7 @@ export function importBoundaryViolations(root: string, file: string, text: strin
       } catch {
         absolute = null
       }
-    } else if (spec.startsWith('/')) {
+    } else if (spec.startsWith('/') || /^[A-Za-z]:[\\/]/.test(spec)) {
       absolute = spec
     }
     if (absolute !== null && intoCore(resolve(absolute))) out.add(`${file}: ${spec}`)

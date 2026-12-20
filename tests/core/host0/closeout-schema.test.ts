@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { BoardError, BoardService, createLocalCaller, SqliteUnifiedStore, type SqliteStoreOptions } from '../../../src/core/index.ts'
 import { makeLegacyFile } from './legacy.ts'
+import { IS_WIN } from '../../platform.ts'
 
 const dirs: string[] = []
 const stores: SqliteUnifiedStore[] = []
@@ -265,7 +266,7 @@ describe('HOST-0 closeout: identity', () => {
 })
 
 describe('HOST-0 closeout: auditJsonl on a replaced file (S2-V4)', () => {
-  it('closeout S2-V4 auditJsonl refuses a freshly replaced store by its own check, before any write saw it', () => {
+  it.skipIf(IS_WIN)('closeout S2-V4 auditJsonl refuses a freshly replaced store by its own check, before any write saw it', () => {
     for (const repair of [false, true]) {
       const dir = tempDir()
       const live = join(dir, 'live.db')

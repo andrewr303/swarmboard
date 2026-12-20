@@ -191,6 +191,62 @@ function readDbInfoReadOnly(dbPath: string, walPath: string, shmPath: string): {
   }
 }
 
+/**
+ * Windows named-pipe listeners reject every request without a bearer token, even when auth.enforce is off, so `open`
+ * and `daemon start --tcp` could neither activate the TCP listener nor mint a login code. When the OS user has not
+ * supplied a token, issue a short-lived owner token (what `swarmboard token issue` does) for the command's own pipe
+ * calls and revoke it once the command is done.
+ */
+async function issueEphemeralPipeToken(
+  ctx: CliBridgeContext,
+  target: Extract<Resolution['target'], { kind: 'file' }>,
+  res: Resolution,
+  rCtx: ReturnType<typeof resolveCtxOf>,
+): Promise<{ readonly token: string; readonly revoke: () => void }> {
+  const [{ openBoardStore }, { TokenStore }, { resolveOsUser }, { createLocalCaller }] = await Promise.all([
+    import('../layout.ts'),
+    import('../auth/tokens.ts'),
+    import('../auth/local.ts'),
+    import('../../core/public.ts'),
+  ])
+  const user = resolveOsUser(ctx.env)
+  const caller = createLocalCaller({
+    userId: user,
+    handle: user,
+    name: user,
+    profile: null,
+    owner: true,
+    member: true,
+    assurance: 'local_unverified',
+    verified: false,
+  })
+  const withStore = <T,>(fn: (tokens: InstanceType<typeof TokenStore>) => T): T => {
+    const opened = openBoardStore(target, {
+      allowUnsafeFs: res.policy.allowUnsafeFs,
+      platform: rCtx.platform,
+      home: rCtx.home,
+      env: rCtx.env,
+      uid: rCtx.uid,
+    })
+    try {
+      return fn(new TokenStore(opened.store))
+    } finally {
+      opened.close()
+    }
+  }
+  const issued = withStore((tokens) => tokens.issueToken(caller, { ttlS: 120, note: 'swarmboard open (ephemeral)' }))
+  return {
+    token: issued.token,
+    revoke: () => {
+      try {
+        withStore((tokens) => tokens.revokeToken(issued.record.id, { actor: caller }))
+      } catch {
+        // best effort: the token also expires on its own after 120 seconds
+      }
+    },
+  }
+}
+
 function openBrowserBestEffort(url: string): boolean {
   try {
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open'
@@ -686,34 +742,44 @@ export function createDefaultHostBridge(): CliHostBridge {
           ? { host: req.host ?? '127.0.0.1', port: req.port ?? 4180 }
           : undefined
 
-      const started = await startDaemon(target.db, {
-        ...pathOpts,
-        ...(tcpOpt !== undefined ? { tcp: tcpOpt } : {}),
-        idleExitS: req.noIdleExit ? 0 : res.policy.daemon.idleExitS,
-        authEnforce: res.policy.authEnforce,
-        allowUnsafeFs: res.policy.allowUnsafeFs,
-      })
-      if (tcpOpt !== undefined && started.hello.tcp === null && token !== undefined) {
-        const tcpRes = await udsControlRequest<{ error?: { code?: string; message?: string } }>(
-          started.paths.socketPath,
-          'POST',
-          '/_swarm/v1/listen-tcp',
-          { body: tcpOpt, timeoutMs: 3_000, token },
-        )
-        if (tcpRes.status >= 400) {
-          throw new ClientError(
-            tcpRes.status,
-            tcpRes.data?.error?.code ?? 'daemon_unavailable',
-            tcpRes.data?.error?.message ?? 'failed to activate daemon TCP listener',
+      // On Windows the pipe wants a bearer token even when auth.enforce is off; see issueEphemeralPipeToken.
+      const ephemeral =
+        tcpOpt !== undefined && token === undefined && rCtx.platform === 'win32' && !res.policy.authEnforce
+          ? await issueEphemeralPipeToken(ctx, target, res, rCtx)
+          : undefined
+      const tcpToken = token ?? ephemeral?.token
+      try {
+        const started = await startDaemon(target.db, {
+          ...pathOpts,
+          ...(tcpOpt !== undefined ? { tcp: tcpOpt } : {}),
+          idleExitS: req.noIdleExit ? 0 : res.policy.daemon.idleExitS,
+          authEnforce: res.policy.authEnforce,
+          allowUnsafeFs: res.policy.allowUnsafeFs,
+        })
+        if (tcpOpt !== undefined && started.hello.tcp === null && tcpToken !== undefined) {
+          const tcpRes = await udsControlRequest<{ error?: { code?: string; message?: string } }>(
+            started.paths.socketPath,
+            'POST',
+            '/_swarm/v1/listen-tcp',
+            { body: tcpOpt, timeoutMs: 3_000, token: tcpToken },
           )
+          if (tcpRes.status >= 400) {
+            throw new ClientError(
+              tcpRes.status,
+              tcpRes.data?.error?.code ?? 'daemon_unavailable',
+              tcpRes.data?.error?.message ?? 'failed to activate daemon TCP listener',
+            )
+          }
         }
-      }
-      const st = await daemonStatus(target.db, authPathOpts)
-      return {
-        action: req.action,
-        ok: st.running,
-        status: normalizeDaemonStatus(st),
-        message: st.running ? 'daemon running' : 'daemon failed to report running status',
+        const st = await daemonStatus(target.db, authPathOpts)
+        return {
+          action: req.action,
+          ok: st.running,
+          status: normalizeDaemonStatus(st),
+          message: st.running ? 'daemon running' : 'daemon failed to report running status',
+        }
+      } finally {
+        ephemeral?.revoke()
       }
     },
 
@@ -730,55 +796,11 @@ export function createDefaultHostBridge(): CliHostBridge {
         uid: rCtx.uid,
       }
 
-      // Windows named-pipe listeners reject every request without a bearer token, even when auth.enforce is off,
-      // so `open` could neither activate the TCP listener nor mint a login code. When the OS user has not supplied
-      // a token, issue a short-lived one (what `swarmboard token issue` does) and revoke it once `open` is done.
-      let ephemeral: { readonly id: string; readonly revoke: () => void } | undefined
-      if (token === undefined && rCtx.platform === 'win32' && !res.policy.authEnforce) {
-        const [{ openBoardStore }, { TokenStore }, { resolveOsUser }, { createLocalCaller }] = await Promise.all([
-          import('../layout.ts'),
-          import('../auth/tokens.ts'),
-          import('../auth/local.ts'),
-          import('../../core/public.ts'),
-        ])
-        const user = resolveOsUser(ctx.env)
-        const caller = createLocalCaller({
-          userId: user,
-          handle: user,
-          name: user,
-          profile: null,
-          owner: true,
-          member: true,
-          assurance: 'local_unverified',
-          verified: false,
-        })
-        const withStore = <T,>(fn: (tokens: InstanceType<typeof TokenStore>) => T): T => {
-          const opened = openBoardStore(target, {
-            allowUnsafeFs: res.policy.allowUnsafeFs,
-            platform: rCtx.platform,
-            home: rCtx.home,
-            env: rCtx.env,
-            uid: rCtx.uid,
-          })
-          try {
-            return fn(new TokenStore(opened.store))
-          } finally {
-            opened.close()
-          }
-        }
-        const issued = withStore((tokens) => tokens.issueToken(caller, { ttlS: 120, note: 'swarmboard open (ephemeral)' }))
-        token = issued.token
-        ephemeral = {
-          id: issued.record.id,
-          revoke: () => {
-            try {
-              withStore((tokens) => tokens.revokeToken(issued.record.id, { actor: caller }))
-            } catch {
-              // best effort: the token also expires on its own after 120 seconds
-            }
-          },
-        }
-      }
+      const ephemeral =
+        token === undefined && rCtx.platform === 'win32' && !res.policy.authEnforce
+          ? await issueEphemeralPipeToken(ctx, target, res, rCtx)
+          : undefined
+      if (ephemeral !== undefined) token = ephemeral.token
 
       try {
         let started = await startDaemon(target.db, {

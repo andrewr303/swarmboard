@@ -12,6 +12,7 @@ import { openedBoards, SharedFileTransport } from '../../src/client/transport-fi
 import { makeLegacyFile } from '../core/host0/legacy.ts'
 import { createRecordingFileHost, realHostFor } from './host-stub.ts'
 import { call, events, head, post, rejection, sleep } from './suite/util.ts'
+import { IS_WIN } from '../platform.ts'
 
 const dirs: string[] = []
 const transports: SharedFileTransport[] = []
@@ -132,7 +133,7 @@ describe('Mode 1 schema floors, replaced, and restored (HS-173..HS-177)', () => 
     expect(t.stats().busyRetries).toBe(0)
   })
 
-  it(
+  it.skipIf(IS_WIN)(
     'HS-176 replaced (VACUUM INTO rename-over): (a) stub FileHost per-call detection & (b) real FileHost bridge detection; both sticky, poisoned, 1 store open, attachment closed before store',
     async () => {
       // (a) Recording stub FileHost (no bridge; per-call check detects replacement)

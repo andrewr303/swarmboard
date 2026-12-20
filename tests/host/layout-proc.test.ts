@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, describe, expect, it } from 'vitest'
 import { layoutReport, openBoardStore } from '../../src/host/layout.ts'
+import { IS_WIN } from '../platform.ts'
 
 const CHILD = fileURLToPath(new URL('./layout-child.ts', import.meta.url))
 const roots: string[] = []
@@ -154,7 +155,7 @@ describe('concurrent first opens and crash windows (HS-40, HS-41)', () => {
     expect(res.code, res.stderr).toBe(0)
   })
 
-  it('HS-41 a crash before the manifest leaves an identified db; a crash after the tmp write leaves a stray; the next open heals both', { timeout: 60_000 }, async () => {
+  it.skipIf(IS_WIN)('HS-41 a crash before the manifest leaves an identified db; a crash after the tmp write leaves a stray; the next open heals both', { timeout: 60_000 }, async () => {
     // A: exits between the store open and the manifest
     const a = join(tmp(), 'a', 'board.db')
     const ra = await run({ db: a, hook: 'beforeManifest' })
@@ -194,7 +195,7 @@ describe('concurrent first opens and crash windows (HS-40, HS-41)', () => {
 })
 
 describe('modes under a real umask (HS-35, HS-190)', () => {
-  it('HS-35 under umask 002 the default in-repo board opens: the 0775 repo only warns; the dir is 0700 and every file 0600', { timeout: 60_000 }, async () => {
+  it.skipIf(IS_WIN)('HS-35 under umask 002 the default in-repo board opens: the 0775 repo only warns; the dir is 0700 and every file 0600', { timeout: 60_000 }, async () => {
     const repo = join(tmp(), 'repo')
     const r = await run({ repo, umask: 0o002 })
     expect(r.code, r.stderr).toBe(0)
@@ -208,7 +209,7 @@ describe('modes under a real umask (HS-35, HS-190)', () => {
     expect(fs.readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('*\n!config.json\n')
   })
 
-  it('HS-190 under umask 022 a reopen recreates deleted sidecars 0600 (the core would make them 0644)', { timeout: 60_000 }, async () => {
+  it.skipIf(IS_WIN)('HS-190 under umask 022 a reopen recreates deleted sidecars 0600 (the core would make them 0644)', { timeout: 60_000 }, async () => {
     const db = join(tmp(), 'u', 'board.db')
     const first = await run({ db, umask: 0o022 })
     expect(first.code, first.stderr).toBe(0)

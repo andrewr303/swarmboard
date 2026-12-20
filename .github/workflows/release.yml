@@ -130,6 +130,7 @@ jobs:
       - name: Build release archives
         run: |
           sh -n ./install.sh
+          sh -n ./install.command
           sh -n ./swarmboard-install-update.command
           pnpm run pack:release --skip-build
 
@@ -222,6 +223,7 @@ jobs:
             "release/SHA256SUMS.txt"
             "release/install.sh"
             "release/install.ps1"
+            "release/install.command"
             "release/swarmboard-install-update.command"
             "release/swarmboard-install-update.cmd"
           )

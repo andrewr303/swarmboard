@@ -25,6 +25,7 @@ import {
   type OpenedStore,
 } from '../../src/host/layout.ts'
 import { makeLegacyFile } from '../core/host0/legacy.ts'
+import { IS_WIN } from '../platform.ts'
 
 // Every store and service layout.ts builds goes through these recording subclasses (they change no behaviour).
 const rec = vi.hoisted(() => ({
@@ -52,7 +53,7 @@ vi.mock('../../src/core/public.ts', async (importOriginal) => {
 // Imported after the mock is declared (vi.mock is hoisted): these are the recording classes.
 const { SqliteUnifiedStore } = await import('../../src/core/public.ts')
 
-const UID = process.getuid!()
+const UID = process.getuid?.() ?? 0
 const alice = createLocalCaller({ userId: 'alice', handle: 'alice', owner: true })
 const roots: string[] = []
 const opened: OpenedStore[] = []
@@ -277,7 +278,7 @@ function tree(parentMode: number, dirMode: number): { parent: string; dir: strin
 const ctxNow = (uid: number | null = UID) => ({ platform: process.platform, home: tmpdir(), env: {}, uid })
 const verdictAt = (db: string, uid: number | null = UID) => checkLocation(probeLocation(boardPaths(db), ctxNow(uid)), { allowUnsafeFs: false })
 
-describe('the permission rules on a real filesystem (HS-35, HS-36)', () => {
+describe.skipIf(IS_WIN)('the permission rules on a real filesystem (HS-35, HS-36)', () => {
   it('HS-35 other-writable dirs and non-sticky other-writable parents refuse; 0755 warns; 0775 under 0775 warns and opens', () => {
     const a = tree(0o700, 0o777)
     expect(verdictAt(a.db).refusals).toEqual([{ reason: 'writable-dir', path: a.dir, downgradable: false }])
@@ -418,7 +419,7 @@ describe('the permission rules on a real filesystem (HS-35, HS-36)', () => {
 // Real filesystem: creation, manifest, reopen
 
 describe('creation and the manifest (HS-37..HS-39)', () => {
-  it('HS-37 a fresh default-dir open in a git repo: 0700 dir, 0600 files, the exact manifest and .gitignore', () => {
+  it.skipIf(IS_WIN)('HS-37 a fresh default-dir open in a git repo: 0700 dir, 0600 files, the exact manifest and .gitignore', () => {
     const repo = tmp()
     fs.mkdirSync(join(repo, '.git'))
     const home = tmp()
@@ -890,7 +891,7 @@ describe('the content check of a file without a manifest (HS-189)', () => {
   })
 })
 
-describe('sidecars recreated 0600 (HS-190)', () => {
+describe.skipIf(IS_WIN)('sidecars recreated 0600 (HS-190)', () => {
   it('HS-190 deleted .jsonl and .wakeup come back 0600 before the store opens; a 0644 .jsonl is kept and named', () => {
     const dir = join(tmp(), 'sc')
     const db = join(dir, 'board.db')

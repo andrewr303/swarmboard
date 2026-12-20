@@ -3,6 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { importBoundaryViolations } from '../core/host0/import-boundary.ts'
 import {
@@ -130,8 +131,9 @@ describe('HS-01 the resolution graph and the host fence', () => {
       'import { x } from "../host/x.ts"',
       "const p = '../host/x.ts'",
       "// see ../host/x.ts",
-      `import { x } from '${join(ROOT, 'src/host/x.ts')}'`,
-      `await import('file://${join(ROOT, 'src/host/x.ts')}')`,
+      // Forward slashes keep the path a valid string literal on Windows, where join() would add backslash escapes.
+      `import { x } from '${join(ROOT, 'src/host/x.ts').replaceAll('\\', '/')}'`,
+      `await import('${pathToFileURL(join(ROOT, 'src/host/x.ts')).href}')`,
       "const p = '..\\u002fhost\\u002fx.ts'",
       "import { x } from '../Host/x.ts'",
     ]
