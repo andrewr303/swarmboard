@@ -82,6 +82,62 @@ jobs:
       - name: Verify release packaging
         run: pnpm run pack:release --skip-build
 
+  check-os:
+    name: Typecheck, Build & Test (${{ matrix.os }}, Node 24)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test (unit & integration)
+        run: >-
+          pnpm exec vitest run --maxWorkers=2
+          --exclude 'tests/host/wake-bridge.test.ts'
+          --exclude 'tests/client/transport-inproc.test.ts'
+          --exclude 'tests/conformance/waits.test.ts'
+          --exclude 'tests/host/proc/**'
+          --exclude 'tests/core/tasks/proc/**'
+          --exclude 'tests/client/proc/**'
+          --exclude 'tests/conformance/proc/**'
+
+      - name: Test (multi-process & timing-sensitive)
+        run: >-
+          pnpm exec vitest run --fileParallelism=false --maxWorkers=1
+          tests/host/wake-bridge.test.ts
+          tests/client/transport-inproc.test.ts
+          tests/conformance/waits.test.ts
+          tests/host/proc
+          tests/core/tasks/proc
+          tests/client/proc
+          tests/conformance/proc
+
   pack-release:
     name: Pack Release Tarball for Upgrade Verification
     runs-on: ubuntu-latest

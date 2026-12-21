@@ -87,7 +87,8 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
       env: { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
     })
     expect(pWin.transport).toBe('pipe')
-    expect(pWin.socketPath).toBe(`\\\\.\\pipe\\swarmboard-${k1.boardKey}`)
+    // win32 keys hash the native (case-canonical) realpath; for this already-canonical path it equals the JS one.
+    expect(pWin.socketPath).toBe(`\\\\.\\pipe\\swarmboard-${boardKeyFor(db, { platform: 'win32' }).boardKey}`)
 
     const scrubbed = scrubDaemonEnv({
       PATH: '/usr/bin',

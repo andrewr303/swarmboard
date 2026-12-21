@@ -46,6 +46,7 @@ import {
   renderThreadsPage,
   type Formatter,
 } from '../output.ts'
+import { readTextInputFile } from '../text-input.ts'
 
 export interface CommandEnv {
   readonly client: BoardClient
@@ -93,7 +94,7 @@ async function resolveMessageText(
     if (positionalText !== undefined) {
       throw clientError('conflicting_options', 'pass either inline text or --file, not both')
     }
-    raw = filePath === '-' ? await io.readStdin() : fs.readFileSync(filePath, 'utf8')
+    raw = filePath === '-' ? await io.readStdin() : readTextInputFile(filePath)
   } else if (positionalText === '-') {
     raw = await io.readStdin()
   } else if (positionalText !== undefined) {

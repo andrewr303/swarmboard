@@ -260,7 +260,7 @@ export function resolveBoard(flags: ResolveFlags, ctx: ResolveContext): Resoluti
   const userCheck = checkUserConfigFile(userPath, fs, ctx.uid)
   const userText = callFs(() => fs.readText(userPath), 'invalid_config', userPath, 'cannot read user config')
   if (userText !== null) {
-    const parsed = parseUserConfig(userText, userPath, ctx.home)
+    const parsed = parseUserConfig(userText, userPath, ctx.home, ctx.platform)
     user = parsed.value
     userFile = userPath
     if (userCheck !== null) explain.push(userCheck)
@@ -286,7 +286,7 @@ export function resolveBoard(flags: ResolveFlags, ctx: ResolveContext): Resoluti
       }
       const text = callFs(() => fs.readText(found.path), 'invalid_config', found.path, 'cannot read project config')
       if (text !== null) {
-        const parsed = parseProjectConfig(text, found.path)
+        const parsed = parseProjectConfig(text, found.path, ctx.platform)
         project = parsed.value
         projectFile = found.path
         projectRoot = found.root

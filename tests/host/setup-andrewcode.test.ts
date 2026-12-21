@@ -5,8 +5,11 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { buildUniversalInstructionBlock, runSetup, runUninstall } from '../../src/host/setup.ts'
+import { WIN_NO_NATIVE_LAUNCHER_ENV } from '../../src/host/win-bins.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
+/** Ignored off win32. */
+const SCRIPT_SHIMS = { env: { [WIN_NO_NATIVE_LAUNCHER_ENV]: '1' } }
 
 const tmpDirs: string[] = []
 afterAll(() => {
@@ -30,7 +33,8 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
     const acMcpPath = path.join(acDir, 'mcp.json')
     expect(fs.existsSync(acMcpPath)).toBe(false)
 
-    // Run setup (skipInit=true so unit test stays fast and focused on config/MCP/skills/instructions)
+    // Run setup (skipInit=true so unit test stays fast and focused on config/MCP/skills/instructions).
+    // On a Windows host the bins are script shims: no csc compile or exe smoke test in this unit test.
     const report = runSetup({
       home,
       binDir,
@@ -38,6 +42,7 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
       skipInit: true,
       configureShell: false,
       configureMcp: true,
+      winLauncher: SCRIPT_SHIMS,
     })
     expect(report.ok).toBe(true)
 
@@ -82,6 +87,7 @@ describe('AndrewCode first-run setup, universal instructions, and clean uninstal
       skipInit: true,
       configureShell: false,
       configureMcp: true,
+      winLauncher: SCRIPT_SHIMS,
     })
     const acMcpEntry = rerun.mcp.find(m => m.harness === 'andrewcode')
     expect(acMcpEntry?.status).toBe('unchanged')

@@ -281,6 +281,13 @@ export interface CliSetupReport {
   readonly repoRoot: string
   readonly bins: readonly { readonly name: string; readonly linkPath: string; readonly target: string; readonly status: string }[]
   readonly binDirOnPath: boolean
+  /** Present only on win32 when launchers were installed (`mode`: native `.exe` launchers or script shims). */
+  readonly winLauncher?: {
+    readonly mode: string
+    readonly fallbackReason: string | null
+    readonly warnings: readonly string[]
+    readonly pendingDelete: readonly string[]
+  }
   readonly config: { readonly path: string; readonly globalDbPath: string; readonly status: string } | null
   readonly zshenv: { readonly path: string; readonly status: string } | null
   readonly globalBoard: {
@@ -322,6 +329,12 @@ export interface CliUninstallReport {
   readonly daemonStopped: boolean
   readonly removed: readonly { readonly kind: string; readonly target: string; readonly status: string }[]
   readonly preservedData: readonly string[]
+  /** Present only on win32: launcher files that were still running and are deleted later. */
+  readonly winLauncher?: {
+    readonly warnings: readonly string[]
+    readonly pendingDelete: readonly string[]
+    readonly deferred: boolean
+  }
   readonly summaryText?: string
 }
 

@@ -1,6 +1,7 @@
 // HOST-10 run directory & boardKey path resolution (Swarmboard v2 launch design §4.3).
 //
 // boardKey = sha256(realpath + "\0" + dev + ":" + ino + "\0" + uid).slice(0, 20)
+//   (win32 hashes fs.realpathSync.native, the case-canonical path; POSIX keeps the JS fs.realpathSync)
 // - macOS:   ~/.swarmboard/run/<boardKey>/b.sock (0700 dir, 0600 sock, safely < 104-byte sun_path)
 // - Linux:   $XDG_RUNTIME_DIR/swarmboard/<boardKey>/b.sock, fallback ~/.swarmboard/run/<boardKey>/b.sock
 // - Fallback when socket path > 100 bytes on POSIX: /tmp/swarmboard-<uid>/<boardKey>/b.sock
@@ -56,19 +57,33 @@ function currentUid(override?: number | null): number | null {
 }
 
 /**
+ * The realpath the boardKey hashes. win32: `fs.realpathSync.native`, which returns the on-disk casing and drive letter, so
+ * `C:\x\board.db`, `c:\x\board.db` and `C:\X\board.db` name one daemon (one pipe, one run dir) instead of one each. The JS
+ * `fs.realpathSync` keeps the caller's casing. Every other platform keeps the JS `fs.realpathSync` (byte-identical keys).
+ */
+function keyRealpath(p: string, platform: NodeJS.Platform): string {
+  return platform === 'win32' ? fs.realpathSync.native(p) : fs.realpathSync(p)
+}
+
+/**
  * Computes the canonical daemon boardKey for a database file:
  * `sha256(realpath + "\0" + dev + ":" + ino + "\0" + uid).slice(0, 20)`.
+ * On win32 (`platform`, default `process.platform`) the realpath is the native, case-canonical one.
  */
-export function boardKeyFor(dbPath: string, opts: Pick<DaemonPathsOptions, 'uid' | 'stat' | 'realpath'> = {}): BoardKeyInfo {
+export function boardKeyFor(
+  dbPath: string,
+  opts: Pick<DaemonPathsOptions, 'uid' | 'stat' | 'realpath' | 'platform'> = {},
+): BoardKeyInfo {
+  const platform = opts.platform ?? process.platform
   let realpath = opts.realpath
   if (realpath === undefined) {
     try {
-      realpath = fs.realpathSync(dbPath)
+      realpath = keyRealpath(dbPath, platform)
     } catch {
       const dir = nodePath.dirname(dbPath)
       const base = nodePath.basename(dbPath)
       try {
-        realpath = nodePath.join(fs.realpathSync(dir), base)
+        realpath = nodePath.join(keyRealpath(dir, platform), base)
       } catch {
         realpath = nodePath.resolve(dbPath)
       }
@@ -177,6 +192,32 @@ export function daemonPaths(dbPath: string, opts: DaemonPathsOptions = {}): Daem
     runDir,
     socketPath,
     transport,
+    endpointFile: P.join(runDir, 'endpoint.json'),
+    retiringFile: P.join(runDir, 'endpoint.retiring'),
+    lockDir: P.join(runDir, 'start.lock'),
+    lockOwnerFile: P.join(runDir, 'start.lock', 'owner.json'),
+    backoffFile: P.join(runDir, 'backoff.json'),
+    logFile: P.join(runDir, 'daemon.log'),
+  })
+}
+
+/**
+ * win32 only: the run paths of ANOTHER boardKey directory under the same run root as `paths` (pipe
+ * `\\.\pipe\swarmboard-<key>`). Used to find a daemon an older build registered under the caller-cased key, so
+ * `daemon stop`/`status` can still reach it after the native-realpath key change. Returns null off the pipe transport.
+ */
+export function siblingPipePaths(paths: DaemonPaths, boardKey: string, dbRealpath: string): DaemonPaths | null {
+  if (paths.transport !== 'pipe') return null
+  const P = nodePath.win32
+  const runDir = P.join(P.dirname(paths.runDir), boardKey)
+  return Object.freeze({
+    boardKey,
+    dbRealpath,
+    dbDev: paths.dbDev,
+    dbIno: paths.dbIno,
+    runDir,
+    socketPath: `\\\\.\\pipe\\swarmboard-${boardKey}`,
+    transport: 'pipe' as const,
     endpointFile: P.join(runDir, 'endpoint.json'),
     retiringFile: P.join(runDir, 'endpoint.retiring'),
     lockDir: P.join(runDir, 'start.lock'),

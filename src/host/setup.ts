@@ -8,6 +8,19 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clientError } from '../client/errors.ts'
+import { renameWithRetry } from './fs-retry.ts'
+import { joinBom, parseJsonTolerant, splitBom } from './text-bom.ts'
+import {
+  WIN_NO_NATIVE_LAUNCHER_ENV,
+  installWinBins,
+  isDirOnPathWin,
+  uninstallWinBins,
+  type CompileLauncher,
+  type SmokeTestLauncher,
+  type WinBinFallbackReason,
+  type WinBinMode,
+  type WinBinsExec,
+} from './win-bins.ts'
 
 const ZSHENV_START = '# swarmboard:env:start'
 const ZSHENV_END = '# swarmboard:env:end'
@@ -39,8 +52,32 @@ export interface SetupOptions {
   readonly mcpBin?: string
   /** Optional pre-rename slug for legacy upgrade cleanup (used by `scripts/install-local.mjs`). */
   readonly legacySlug?: string
-  /** Test seam: behave as this platform (default `process.platform`). win32 writes `.cmd` shims instead of symlinks. */
+  /**
+   * Test seam: behave as this platform (default `process.platform`). win32 installs launchers (`installWinBins`:
+   * native `<name>.exe` + `.shim`, or sh + `.cmd` script shims) instead of symlinks.
+   */
   readonly platform?: NodeJS.Platform
+  /** win32 only (ignored elsewhere): environment and test seams passed to `installWinBins`. */
+  readonly winLauncher?: SetupWinLauncherOptions
+}
+
+export interface SetupWinLauncherOptions {
+  /** Default `process.env`: read for `SWARMBOARD_NO_NATIVE_LAUNCHER` / `SWARMBOARD_CSC`, passed to csc and the smoke test. */
+  readonly env?: NodeJS.ProcessEnv
+  readonly nodePath?: string
+  readonly compile?: CompileLauncher
+  readonly smokeTest?: SmokeTestLauncher
+  readonly exec?: WinBinsExec
+}
+
+/** win32 only: how the bin launchers were installed (the key is absent from POSIX reports). */
+export interface SetupWinLauncher {
+  readonly mode: WinBinMode
+  /** Why script shims were used instead of the native launcher; null in native mode. */
+  readonly fallbackReason: WinBinFallbackReason | null
+  readonly warnings: readonly string[]
+  /** Replaced launchers still in use by a running process; the next setup/uninstall deletes them. */
+  readonly pendingDelete: readonly string[]
 }
 
 export interface SetupBinEntry {
@@ -117,6 +154,8 @@ export interface SetupReport {
   readonly instructions: SetupInstructionEntry[]
   readonly legacyCleanup: SetupLegacyEntry[]
   readonly backups: string[]
+  /** Present only on win32 when bins were installed. */
+  readonly winLauncher?: SetupWinLauncher
 }
 
 export interface UninstallOptions {
@@ -127,6 +166,16 @@ export interface UninstallOptions {
   readonly binDir?: string
   readonly appDir?: string
   readonly platform?: NodeJS.Platform
+  /** win32 only: test seam for deleting launchers that are still running (see `uninstallWinBins`). */
+  readonly winLauncher?: { readonly deferDelete?: (paths: readonly string[]) => boolean }
+}
+
+/** win32 only: what `uninstallWinBins` could not finish (the key is absent from POSIX reports). */
+export interface UninstallWinLauncher {
+  readonly warnings: readonly string[]
+  /** Launchers still running (renamed aside); `deferred` says whether their deletion was scheduled. */
+  readonly pendingDelete: readonly string[]
+  readonly deferred: boolean
 }
 
 export interface UninstallEntry {
@@ -143,6 +192,8 @@ export interface UninstallReport {
   readonly daemonStopped: boolean
   readonly removed: UninstallEntry[]
   readonly preservedData: string[]
+  /** Present only on win32. */
+  readonly winLauncher?: UninstallWinLauncher
 }
 
 /** Walk upward from this module to locate the installed Swarmboard package root (`package.json` with `name: "swarmboard"`). */
@@ -173,6 +224,14 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+/**
+ * Parses a user/harness JSON config. win32 tolerates a leading UTF-8 BOM (Windows PowerShell 5.1 and older Notepad
+ * write one; FS-3); other platforms parse exactly as `JSON.parse`.
+ */
+function parseConfigJson(text: string, platform: NodeJS.Platform): unknown {
+  return platform === 'win32' ? parseJsonTolerant(text) : JSON.parse(text)
+}
+
 function modeOf(filePath: string, fallback: number): number {
   try {
     return fs.statSync(filePath).mode & 0o777
@@ -198,7 +257,11 @@ function backupOnce(filePath: string, dryRun: boolean, backups: string[]): boole
   return true
 }
 
-function atomicWrite(filePath: string, content: string, mode: number): void {
+/**
+ * tmp + rename. win32 retries a rename that a reader, indexer or AV scan briefly blocks (EPERM/EBUSY/EACCES, F5/FS-2);
+ * elsewhere it is one `renameSync`. Either way a failed rename removes the tmp file here and rethrows.
+ */
+function atomicWrite(filePath: string, content: string, mode: number, platform: NodeJS.Platform = process.platform): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true })
   const tmp = `${filePath}.tmp.swarmboard.${process.pid}.${randomBytes(4).toString('hex')}`
   try {
@@ -208,7 +271,7 @@ function atomicWrite(filePath: string, content: string, mode: number): void {
     } catch {
       // best effort
     }
-    fs.renameSync(tmp, filePath)
+    renameWithRetry(tmp, filePath, { platform, cleanupSource: false })
     try {
       fs.chmodSync(filePath, mode)
     } catch {
@@ -224,7 +287,8 @@ function atomicWrite(filePath: string, content: string, mode: number): void {
   }
 }
 
-function validateTomlString(content: string, label: string, expectSection: boolean): string {
+function validateTomlString(content: string, label: string, expectSection: boolean, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') return validateTomlStringWin32(content, label, expectSection)
   const tmp = path.join(os.tmpdir(), `swarmboard-toml-check-${process.pid}-${randomBytes(4).toString('hex')}.toml`)
   try {
     fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
@@ -254,6 +318,59 @@ function validateTomlString(content: string, label: string, expectSection: boole
       // ignore
     }
   }
+}
+
+/** Exit status of {@link WIN32_TOML_CHECK} for a file tomllib rejects: the only failure that is a verdict on the TOML. */
+const WIN32_TOML_INVALID = 43
+const WIN32_TOML_CHECK =
+  'import sys\ntry:\n    import tomllib\nexcept ImportError:\n    sys.exit(42)\ntry:\n    with open(sys.argv[1], "rb") as f:\n        tomllib.load(f)\nexcept tomllib.TOMLDecodeError:\n    sys.exit(43)\n'
+const WIN32_PYTHONS: ReadonlyArray<readonly [file: string, args: readonly string[]]> = [
+  ['python3', []],
+  ['python', []],
+  ['py', ['-3']],
+]
+
+/**
+ * win32 (FS-6/F3): `python3` on a stock Windows PATH is often the Microsoft Store alias stub (exit 9009, no verdict).
+ * Try `python3`, `python`, then `py -3`; only exit 43 (tomllib rejected the file) fails the check. Any interpreter that
+ * cannot answer (missing, stub, no tomllib, timeout) is skipped, and with none left this is the regex fallback that
+ * applies when Python is absent. A leading UTF-8 BOM is not part of the TOML and is left out of the check.
+ */
+function validateTomlStringWin32(content: string, label: string, expectSection: boolean): string {
+  const tmp = path.join(os.tmpdir(), `swarmboard-toml-check-${process.pid}-${randomBytes(4).toString('hex')}.toml`)
+  try {
+    try {
+      fs.writeFileSync(tmp, splitBom(content).body, { encoding: 'utf8', mode: 0o600 })
+    } catch (err) {
+      if ((err as { code?: string } | null)?.code !== 'ENOENT') throw clientError('invalid_config', `${label}: TOML validation failed`)
+      return tomlRegexFallback(content, label, expectSection)
+    }
+    for (const [file, pre] of WIN32_PYTHONS) {
+      try {
+        execFileSync(file, [...pre, '-c', WIN32_TOML_CHECK, tmp], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, windowsHide: true })
+        return 'tomllib'
+      } catch (err) {
+        if ((err as { status?: number | null } | null)?.status === WIN32_TOML_INVALID) {
+          throw clientError('invalid_config', `${label}: TOML validation failed`)
+        }
+        // no verdict from this interpreter: try the next one
+      }
+    }
+    return tomlRegexFallback(content, label, expectSection)
+  } finally {
+    try {
+      fs.unlinkSync(tmp)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function tomlRegexFallback(content: string, label: string, expectSection: boolean): string {
+  if (expectSection && !/\[mcp_servers\.swarmboard\]/.test(content)) {
+    throw clientError('invalid_config', `${label}: missing [mcp_servers.swarmboard] section`)
+  }
+  return 'regex-fallback'
 }
 
 function upsertMarkedBlock(
@@ -385,13 +502,20 @@ function planInstructionFile(
   block: string,
   pairs: readonly MarkerPair[],
   skipImported: boolean,
+  keepBomFirst = false,
 ): { readonly content: string; readonly changed: boolean; readonly status: string } {
-  const stripped = stripInstructionBlocks(existing, pairs)
+  // keepBomFirst (win32, F4): a leading UTF-8 BOM stays at byte 0 and the block goes after it (and after front matter
+  // that follows it). A BOM an earlier release left right behind the block moves back to byte 0.
+  const lead = keepBomFirst ? splitBom(existing) : { bom: '', body: existing }
+  const stripped = stripInstructionBlocks(lead.body, pairs)
+  const inner = keepBomFirst && lead.bom === '' ? splitBom(stripped.content) : { bom: '', body: stripped.content }
+  const bom = lead.bom || inner.bom
+  const rest = inner.body
   // A copy the user pasted by hand (no markers) already carries the note: adding the managed block would duplicate it.
-  if (!skipImported && UNMANAGED_NOTE_HEADING.test(stripped.content)) {
+  if (!skipImported && UNMANAGED_NOTE_HEADING.test(rest)) {
     return { content: existing, changed: false, status: 'present-unmanaged' }
   }
-  const content = skipImported ? stripped.content : insertBlockAtTop(stripped.content, block)
+  const content = joinBom(bom, skipImported ? rest : insertBlockAtTop(rest, block))
   const changed = content !== existing
   if (skipImported) return { content, changed, status: 'skipped-imported' }
   if (!changed) return { content, changed, status: 'unchanged' }
@@ -505,6 +629,15 @@ interface InternalSetupCtx {
   readonly mcpBinOverride?: string
   readonly legacySlug?: string
   readonly platform: NodeJS.Platform
+  readonly winLauncher?: SetupWinLauncherOptions
+}
+
+/** The user's home when `--home` is not given. win32 matches the host bridge (USERPROFILE first, F6). */
+function defaultHomeFor(platform: NodeJS.Platform): string {
+  if (platform === 'win32') {
+    return path.resolve(process.env['USERPROFILE']?.trim() || process.env['HOME']?.trim() || os.homedir())
+  }
+  return path.resolve(process.env['HOME']?.trim() || os.homedir())
 }
 
 function resolveSwarmConfigDir(home: string, homeOverridden: boolean, platform: NodeJS.Platform): string {
@@ -540,19 +673,36 @@ function stopLegacyDaemonBestEffort(ctx: InternalSetupCtx, legacyCleanup: SetupL
   }
 }
 
-/** win32 cannot use POSIX symlink bins: write `<name>.cmd` shims that run the built `.mjs` with `node`. */
-function installWinShims(ctx: InternalSetupCtx, report: SetupReport): void {
+/**
+ * win32 cannot use POSIX symlink bins: install launchers with `installWinBins` (native `<name>.exe` + `.shim` sidecar,
+ * or the sh + `.cmd` script shims when the native launcher is unavailable; a `.cmd` in both layouts).
+ */
+function installWinLaunchers(ctx: InternalSetupCtx, report: SetupReport): void {
   for (const name of BIN_NAMES) {
     const target = path.join(ctx.packageRoot, 'dist', 'bin', `${name}.mjs`)
     if (!fs.existsSync(target)) {
       throw clientError('invalid_config', `missing built binary ${target} — run "pnpm build" first`)
     }
-    const linkPath = path.join(ctx.binDir, `${name}.cmd`)
-    const content = `@echo off\r\nnode "${target}" %*\r\n`
-    const current = fs.existsSync(linkPath) ? fs.readFileSync(linkPath, 'utf8') : null
-    const status = current === content ? 'unchanged' : current === null ? 'linked' : 'updated'
-    if (status !== 'unchanged' && !ctx.dryRun) atomicWrite(linkPath, content, 0o755)
-    report.bins.push({ name, linkPath, target, status })
+  }
+  const seams = ctx.winLauncher ?? {}
+  const r = installWinBins({
+    binDir: ctx.binDir,
+    packageRoot: ctx.packageRoot,
+    names: BIN_NAMES,
+    platform: ctx.platform,
+    dryRun: ctx.dryRun,
+    ...(seams.env !== undefined ? { env: seams.env } : {}),
+    ...(seams.nodePath !== undefined ? { nodePath: seams.nodePath } : {}),
+    ...(seams.compile !== undefined ? { compile: seams.compile } : {}),
+    ...(seams.smokeTest !== undefined ? { smokeTest: seams.smokeTest } : {}),
+    ...(seams.exec !== undefined ? { exec: seams.exec } : {}),
+  })
+  for (const b of r.bins) report.bins.push({ name: b.name, linkPath: b.linkPath, target: b.target, status: b.status })
+  ;(report as { winLauncher?: SetupWinLauncher }).winLauncher = {
+    mode: r.mode,
+    fallbackReason: r.fallbackReason,
+    warnings: [...r.warnings],
+    pendingDelete: [...r.pendingDelete],
   }
 }
 
@@ -560,7 +710,7 @@ function installBins(ctx: InternalSetupCtx, report: SetupReport): void {
   if (!ctx.linkBins) return
   if (!ctx.dryRun) fs.mkdirSync(ctx.binDir, { recursive: true })
   if (ctx.platform === 'win32') {
-    installWinShims(ctx, report)
+    installWinLaunchers(ctx, report)
     return
   }
 
@@ -623,7 +773,7 @@ function installGlobalConfig(ctx: InternalSetupCtx, report: SetupReport): string
   let hadFile = false
   if (fs.existsSync(configPath)) {
     hadFile = true
-    const parsed: unknown = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    const parsed: unknown = parseConfigJson(fs.readFileSync(configPath, 'utf8'), ctx.platform)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       throw clientError('invalid_config', `${configPath}: expected top-level JSON object`)
     }
@@ -671,11 +821,11 @@ function installGlobalConfig(ctx: InternalSetupCtx, report: SetupReport): string
     }
     if (changed) {
       if (hadFile) backupOnce(configPath, ctx.dryRun, report.backups)
-      atomicWrite(configPath, serialized, 0o600)
+      atomicWrite(configPath, serialized, 0o600, ctx.platform)
     } else {
       fs.chmodSync(configPath, 0o600)
     }
-    JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    parseConfigJson(fs.readFileSync(configPath, 'utf8'), ctx.platform)
   }
 
   ;(report as { config: SetupReport['config'] }).config = {
@@ -715,7 +865,7 @@ function installShellEnv(ctx: InternalSetupCtx, globalDbPath: string, report: Se
   if (res.changed && !ctx.dryRun) {
     const mode = exists ? modeOf(zshenvPath, 0o644) : 0o644
     if (exists) backupOnce(zshenvPath, ctx.dryRun, report.backups)
-    atomicWrite(zshenvPath, res.content, mode)
+    atomicWrite(zshenvPath, res.content, mode, ctx.platform)
   }
   ;(report as { zshenv: SetupReport['zshenv'] }).zshenv = {
     path: zshenvPath,
@@ -847,7 +997,7 @@ function installSkills(ctx: InternalSetupCtx, report: SetupReport): void {
     const changed = current !== desired
     if (changed && !ctx.dryRun) {
       fs.mkdirSync(canonicalDir, { recursive: true })
-      atomicWrite(dst, desired, 0o644)
+      atomicWrite(dst, desired, 0o644, ctx.platform)
     }
     report.skills.canonical.push({
       file: dst,
@@ -893,7 +1043,8 @@ function installSkills(ctx: InternalSetupCtx, report: SetupReport): void {
           fs.unlinkSync(linkPath)
         } else {
           const bak = `${linkPath}.bak.swarmboard`
-          if (!fs.existsSync(bak)) fs.renameSync(linkPath, bak)
+          // win32 retries a rename an open handle briefly blocks; never deletes the user's directory on failure.
+          if (!fs.existsSync(bak)) renameWithRetry(linkPath, bak, { platform: ctx.platform, cleanupSource: false })
           else fs.rmSync(linkPath, { recursive: true, force: true })
         }
       }
@@ -1002,7 +1153,7 @@ function updateJsonMcpConfig(ctx: InternalSetupCtx, spec: JsonMcpSpec, report: S
     return
   }
 
-  const parsed: unknown = exists ? JSON.parse(fs.readFileSync(spec.filePath, 'utf8')) : {}
+  const parsed: unknown = exists ? parseConfigJson(fs.readFileSync(spec.filePath, 'utf8'), ctx.platform) : {}
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw clientError('invalid_config', `${spec.filePath}: expected top-level JSON object`)
   }
@@ -1028,8 +1179,8 @@ function updateJsonMcpConfig(ctx: InternalSetupCtx, spec: JsonMcpSpec, report: S
     const nextObj = { ...parsedObj, [containerKey]: nextContainer }
     const serialized = `${JSON.stringify(nextObj, null, 2)}\n`
     JSON.parse(serialized)
-    atomicWrite(spec.filePath, serialized, mode)
-    const verified = JSON.parse(fs.readFileSync(spec.filePath, 'utf8')) as Record<string, Record<string, unknown>>
+    atomicWrite(spec.filePath, serialized, mode, ctx.platform)
+    const verified = parseConfigJson(fs.readFileSync(spec.filePath, 'utf8'), ctx.platform) as Record<string, Record<string, unknown>>
     if (
       !deepEqual(verified?.[containerKey]?.['swarmboard'], spec.entry) ||
       (ctx.legacySlug ? Object.hasOwn(verified?.[containerKey] ?? {}, ctx.legacySlug) : false)
@@ -1123,12 +1274,12 @@ function updateCodexTomlMcp(ctx: InternalSetupCtx, launcher: McpLauncher, global
     mode = hadLegacy ? 'migrated' : hadUnmarkedSwarm ? 'updated' : 'added'
   }
 
-  const validator = validateTomlString(next, filePath, true)
+  const validator = validateTomlString(next, filePath, true, ctx.platform)
   if (mode !== 'unchanged' && !ctx.dryRun) {
     const fileMode = modeOf(filePath, 0o600)
     backupOnce(filePath, ctx.dryRun, report.backups)
-    atomicWrite(filePath, next, fileMode)
-    validateTomlString(fs.readFileSync(filePath, 'utf8'), filePath, true)
+    atomicWrite(filePath, next, fileMode, ctx.platform)
+    validateTomlString(fs.readFileSync(filePath, 'utf8'), filePath, true, ctx.platform)
   }
 
   if (hadLegacy && ctx.legacySlug) {
@@ -1176,13 +1327,19 @@ const unmarkedCodexSectionRe = (name: string): RegExp =>
  * Codex block plus an unmarked `[mcp_servers.swarmboard]` left by pre-marker installs, and (with `legacySlug`) the
  * pre-rename key/block/section. Every other key is left as is. Shared by default setup and uninstall.
  */
-function removeOwnedMcpConfigs(home: string, dryRun: boolean, backups: string[] | null, legacySlug?: string): McpRemoval[] {
+function removeOwnedMcpConfigs(
+  home: string,
+  dryRun: boolean,
+  backups: string[] | null,
+  legacySlug: string | undefined,
+  platform: NodeJS.Platform,
+): McpRemoval[] {
   const removed: McpRemoval[] = []
   const names = legacySlug ? ['swarmboard', legacySlug] : ['swarmboard']
   // The launcher and DB path only shape the entries setup would write; removal reads file paths and container keys.
   for (const spec of buildJsonMcpSpecs(home, { command: 'swarmboard-mcp', args: [] }, '')) {
     if (!fs.existsSync(spec.filePath)) continue
-    const parsed: unknown = JSON.parse(fs.readFileSync(spec.filePath, 'utf8'))
+    const parsed: unknown = parseConfigJson(fs.readFileSync(spec.filePath, 'utf8'), platform)
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue
     const parsedObj = parsed as Record<string, unknown>
     const rawContainer = parsedObj[spec.containerKey]
@@ -1198,7 +1355,7 @@ function removeOwnedMcpConfigs(home: string, dryRun: boolean, backups: string[] 
       const nextObj = { ...parsedObj, [spec.containerKey]: nextContainer }
       const serialized = `${JSON.stringify(nextObj, null, 2)}\n`
       JSON.parse(serialized)
-      atomicWrite(spec.filePath, serialized, mode)
+      atomicWrite(spec.filePath, serialized, mode, platform)
     }
     for (const n of owned) {
       removed.push({ harness: spec.harness, path: spec.filePath, kind: 'mcp-json', name: n, target: `${spec.filePath}#${spec.containerKey}.${n}` })
@@ -1217,12 +1374,12 @@ function removeOwnedMcpConfigs(home: string, dryRun: boolean, backups: string[] 
       if (next !== before) changedNames.push(n)
     }
     if (next !== existing) {
-      validateTomlString(next, codexTomlPath, false)
+      validateTomlString(next, codexTomlPath, false, platform)
       if (!dryRun) {
         const mode = modeOf(codexTomlPath, 0o600)
         if (backups) backupOnce(codexTomlPath, dryRun, backups)
-        atomicWrite(codexTomlPath, next, mode)
-        validateTomlString(fs.readFileSync(codexTomlPath, 'utf8'), codexTomlPath, false)
+        atomicWrite(codexTomlPath, next, mode, platform)
+        validateTomlString(fs.readFileSync(codexTomlPath, 'utf8'), codexTomlPath, false, platform)
       }
       for (const n of changedNames) {
         removed.push({ harness: 'codex', path: codexTomlPath, kind: 'mcp-toml', name: n, target: `${codexTomlPath}#mcp_servers.${n}` })
@@ -1236,7 +1393,7 @@ function installMcpConfigs(ctx: InternalSetupCtx, globalDbPath: string, report: 
   if (!ctx.configureMcp) {
     // Default: agents use the `swarmboard` CLI, so drop registrations an earlier setup wrote (one MCP process per session).
     const status = ctx.dryRun ? 'would-remove' : 'removed'
-    for (const r of removeOwnedMcpConfigs(ctx.home, ctx.dryRun, report.backups, ctx.legacySlug)) {
+    for (const r of removeOwnedMcpConfigs(ctx.home, ctx.dryRun, report.backups, ctx.legacySlug, ctx.platform)) {
       if (r.name === 'swarmboard') report.mcp.push({ harness: r.harness, path: r.path, status })
       else report.legacyCleanup.push({ kind: r.kind === 'mcp-json' ? 'mcp-key' : 'mcp-toml', target: r.target, status })
     }
@@ -1319,11 +1476,11 @@ function installInstructionFiles(ctx: InternalSetupCtx, report: SetupReport): vo
       continue
     }
     const existing = exists ? fs.readFileSync(filePath, 'utf8') : ''
-    const res = planInstructionFile(existing, exists, block, pairs, imported.has(canonPath(filePath)))
+    const res = planInstructionFile(existing, exists, block, pairs, imported.has(canonPath(filePath)), ctx.platform === 'win32')
     if (res.changed && !ctx.dryRun) {
       const mode = exists ? modeOf(filePath, 0o644) : 0o644
       if (exists) backupOnce(filePath, ctx.dryRun, report.backups)
-      atomicWrite(exists ? fs.realpathSync(filePath) : filePath, res.content, mode)
+      atomicWrite(exists ? fs.realpathSync(filePath) : filePath, res.content, mode, ctx.platform)
     }
     report.instructions.push({ path: filePath, status: res.status })
   }
@@ -1334,7 +1491,8 @@ function installInstructionFiles(ctx: InternalSetupCtx, report: SetupReport): vo
  * canonical skill + harness symlinks, MCP configs, and global agent instructions.
  */
 export function runSetup(options: SetupOptions = {}): SetupReport {
-  const defaultHome = path.resolve(process.env['HOME']?.trim() || os.homedir())
+  const platform = options.platform ?? process.platform
+  const defaultHome = defaultHomeFor(platform)
   const home = path.resolve(options.home ?? defaultHome)
   const homeOverridden = options.home !== undefined && home !== defaultHome
   const packageRoot = options.packageRoot ? path.resolve(options.packageRoot) : resolvePackageRoot()
@@ -1351,9 +1509,10 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     homeOverridden,
     packageRoot,
     binDir,
-    platform: options.platform ?? process.platform,
+    platform,
     ...(options.mcpBin ? { mcpBinOverride: options.mcpBin } : {}),
     ...(options.legacySlug ? { legacySlug: options.legacySlug } : {}),
+    ...(options.winLauncher ? { winLauncher: options.winLauncher } : {}),
   }
 
   const report: SetupReport = {
@@ -1363,7 +1522,8 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
     packageRoot,
     repoRoot: packageRoot,
     bins: [],
-    binDirOnPath: isDirOnPath(binDir, process.env['PATH']),
+    // win32: case-insensitive, quote and trailing-separator tolerant (SHIM-10/F9).
+    binDirOnPath: platform === 'win32' ? isDirOnPathWin(binDir, process.env['PATH']) : isDirOnPath(binDir, process.env['PATH']),
     config: null,
     zshenv: null,
     globalBoard: null,
@@ -1392,10 +1552,10 @@ export function runSetup(options: SetupOptions = {}): SetupReport {
 export function runUninstall(options: UninstallOptions = {}): UninstallReport {
   const dryRun = options.dryRun === true
   const purgeData = options.purgeData === true
-  const defaultHome = path.resolve(process.env['HOME']?.trim() || os.homedir())
+  const platform = options.platform ?? process.platform
+  const defaultHome = defaultHomeFor(platform)
   const home = path.resolve(options.home ?? defaultHome)
   const homeOverridden = options.home !== undefined && home !== defaultHome
-  const platform = options.platform ?? process.platform
   const binDir = path.resolve(options.binDir ?? path.join(home, '.local', 'bin'))
   const appDir = path.resolve(options.appDir ?? path.join(home, '.local', 'share', 'swarmboard', 'app'))
   const stateDir = path.join(home, '.local', 'state', 'swarmboard')
@@ -1412,14 +1572,15 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
   const preservedData: string[] = []
   let daemonStopped = false
 
-  // 1. Stop running daemon best-effort
+  // 1. Stop running daemon best-effort (run as `node <cliBin>`)
   const cliBin = (() => {
     if (options.packageRoot) {
       const candidate = path.join(path.resolve(options.packageRoot), 'dist', 'bin', 'swarmboard.mjs')
       if (fs.existsSync(candidate)) return candidate
     }
+    // win32: `<binDir>/swarmboard` is the sh shim (or nothing), not a script node can run (SHIM-6); use the package's .mjs.
     const localLink = path.join(binDir, 'swarmboard')
-    if (fs.existsSync(localLink)) return localLink
+    if (platform !== 'win32' && fs.existsSync(localLink)) return localLink
     try {
       const pkgRoot = resolvePackageRoot()
       const candidate = path.join(pkgRoot, 'dist', 'bin', 'swarmboard.mjs')
@@ -1443,14 +1604,18 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
     }
   }
 
-  // 2. Remove bin symlinks (win32: the .cmd shims)
+  // 2. Remove bin symlinks (win32: the launchers: exe + .shim sidecar, the sh shim, .cmd, leftover `*.exe.old-*`)
+  let winLauncher: UninstallWinLauncher | undefined
   if (platform === 'win32') {
-    for (const name of BIN_NAMES) {
-      const shim = path.join(binDir, `${name}.cmd`)
-      if (!fs.existsSync(shim)) continue
-      if (!dryRun) fs.unlinkSync(shim)
-      removed.push({ kind: 'bin', target: shim, status: dryRun ? 'would-remove' : 'removed' })
-    }
+    const w = uninstallWinBins({
+      binDir,
+      names: BIN_NAMES,
+      platform,
+      dryRun,
+      ...(options.winLauncher?.deferDelete ? { deferDelete: options.winLauncher.deferDelete } : {}),
+    })
+    for (const e of w.removed) removed.push({ kind: 'bin', target: e.path, status: e.status })
+    winLauncher = { warnings: [...w.warnings], pendingDelete: [...w.pendingDelete], deferred: w.deferred }
   }
   for (const name of BIN_NAMES) {
     const linkPath = path.join(binDir, name)
@@ -1466,7 +1631,7 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
   }
 
   // 3-4. Remove MCP entries from JSON configs and the Codex TOML
-  for (const r of removeOwnedMcpConfigs(home, dryRun, null)) {
+  for (const r of removeOwnedMcpConfigs(home, dryRun, null, undefined, platform)) {
     removed.push({ kind: r.kind, target: r.target, status: dryRun ? 'would-remove' : 'removed' })
   }
 
@@ -1474,10 +1639,12 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
   for (const { filePath } of instructionCandidates(home)) {
     if (!fs.existsSync(filePath)) continue
     const existing = fs.readFileSync(filePath, 'utf8')
-    const remaining = stripInstructionBlocks(existing, [[MD_START, MD_END]]).content
+    // win32: the block sits after a leading BOM (F4); strip it from the text behind the BOM.
+    const { bom, body } = platform === 'win32' ? splitBom(existing) : { bom: '', body: existing }
+    const remaining = joinBom(bom, stripInstructionBlocks(body, [[MD_START, MD_END]]).content)
     if (remaining !== existing) {
       if (!dryRun) {
-        atomicWrite(fs.realpathSync(filePath), remaining, modeOf(filePath, 0o644))
+        atomicWrite(fs.realpathSync(filePath), remaining, modeOf(filePath, 0o644), platform)
       }
       removed.push({ kind: 'instructions', target: filePath, status: dryRun ? 'would-remove' : 'removed' })
     }
@@ -1490,7 +1657,7 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
     const res = removeMarkedBlock(existing, ZSHENV_START, ZSHENV_END)
     if (res.changed) {
       if (!dryRun) {
-        atomicWrite(zshenvPath, res.content, modeOf(zshenvPath, 0o644))
+        atomicWrite(zshenvPath, res.content, modeOf(zshenvPath, 0o644), platform)
       }
       removed.push({ kind: 'shell-env', target: zshenvPath, status: dryRun ? 'would-remove' : 'removed' })
     }
@@ -1540,7 +1707,28 @@ export function runUninstall(options: UninstallOptions = {}): UninstallReport {
     daemonStopped,
     removed,
     preservedData,
+    ...(winLauncher ? { winLauncher } : {}),
   }
+}
+
+const WIN_FALLBACK_TEXT: Readonly<Record<WinBinFallbackReason, string>> = {
+  'opt-out': `${WIN_NO_NATIVE_LAUNCHER_ENV} is set`,
+  'csc-missing': 'csc.exe not found',
+  'compile-failed': 'native launcher build failed',
+  'smoke-test-failed': 'native launcher failed its smoke test',
+}
+
+/** win32 only: one line on the launcher layout, then any warning and still-running leftovers. */
+function winLauncherLines(info: SetupWinLauncher): string[] {
+  const lines =
+    info.mode === 'native'
+      ? ['  launcher: native (<name>.exe + .shim; .cmd fallback)']
+      : [`  launcher: script shims (.cmd + sh)${info.fallbackReason ? ` (${WIN_FALLBACK_TEXT[info.fallbackReason]})` : ''}`]
+  for (const w of info.warnings) lines.push(`  warning: ${w}`)
+  if (info.pendingDelete.length > 0) {
+    lines.push(`  note: ${info.pendingDelete.length} replaced launcher(s) still in use; the next setup or uninstall deletes them`)
+  }
+  return lines
 }
 
 export function formatSetupReport(report: SetupReport): string {
@@ -1550,6 +1738,7 @@ export function formatSetupReport(report: SetupReport): string {
   if (report.bins.length > 0) {
     lines.push(`  bins: ${report.bins.map((b) => `${b.name}=${b.status}`).join(', ')}`)
   }
+  if (report.winLauncher) lines.push(...winLauncherLines(report.winLauncher))
   if (report.config) {
     lines.push(`  config: ${report.config.path} (${report.config.status}) -> ${report.config.globalDbPath}`)
   }
@@ -1597,6 +1786,17 @@ export function formatUninstallReport(report: UninstallReport): string {
   lines.push(`  removed: ${report.removed.length} item(s)${report.daemonStopped ? ' (daemon stopped)' : ''}`)
   for (const item of report.removed) {
     lines.push(`    - [${item.kind}] ${item.target} (${item.status})`)
+  }
+  if (report.winLauncher) {
+    for (const w of report.winLauncher.warnings) lines.push(`  warning: ${w}`)
+    const pending = report.winLauncher.pendingDelete.length
+    if (pending > 0) {
+      lines.push(
+        report.winLauncher.deferred
+          ? `  note: ${pending} launcher file(s) still running; deleted once they exit`
+          : `  note: ${pending} launcher file(s) still running; delete them once they exit: ${report.winLauncher.pendingDelete.join(', ')}`,
+      )
+    }
   }
   if (report.preservedData.length > 0) {
     lines.push(`  preserved data (re-run with --purge-data to remove):`)

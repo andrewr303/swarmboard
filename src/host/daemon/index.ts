@@ -4,6 +4,7 @@ export {
   daemonPaths,
   ensureSecureRunDir,
   MAX_UNIX_SOCKET_BYTES,
+  siblingPipePaths,
   type BoardKeyInfo,
   type DaemonPaths,
   type DaemonPathsOptions,
@@ -11,6 +12,7 @@ export {
 export {
   BACKOFF_BASE_S,
   BACKOFF_MAX_S,
+  daemonSpawnOptions,
   daemonStatus,
   DEFAULT_HELLO_TIMEOUT_MS,
   DEFAULT_LOCK_STALE_MS,
@@ -19,6 +21,7 @@ export {
   isPidAlive,
   probeDaemon,
   probeUdsHello,
+  probeUdsHelloDetailed,
   readBackoff,
   readEndpoint,
   resolveDaemonEntrypoint,
@@ -33,7 +36,11 @@ export {
   type EndpointRecord,
   type EnsureDaemonOptions,
   type EnsureDaemonResult,
+  type HelloFailure,
+  type HelloProbeResult,
   type StartDaemonOptions,
+  type StopDaemonOptions,
+  type StopDaemonResult,
 } from './election.ts'
 export {
   DEFAULT_DRAIN_TIMEOUT_MS,

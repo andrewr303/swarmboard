@@ -8,6 +8,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import type { AgentInboxView, NotificationsPage } from '../core/public.ts'
 import { clientError } from './errors.ts'
+import { readTextWithRetry, renameWithRetry } from './fs-retry.ts'
 import type { Env } from './resolve.ts'
 
 export const HOOK_SNIPPET_HARNESSES = ['claude', 'codex', 'andrewcode', 'octopus', 'copilot'] as const
@@ -357,10 +358,14 @@ export function appendHookSessionEvent(
   }
 }
 
-export function readHookSessionState(stateDir: string, scopeParts: readonly string[]): HookSessionState | null {
+export function readHookSessionState(
+  stateDir: string,
+  scopeParts: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): HookSessionState | null {
   const filePath = path.join(stateDir, `brief-${hashKey(scopeParts)}.json`)
   try {
-    const raw = fs.readFileSync(filePath, 'utf8')
+    const raw = readTextWithRetry(filePath, { platform })
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
     const rec = parsed as Record<string, unknown>
@@ -379,13 +384,14 @@ export function writeHookSessionState(
   stateDir: string,
   scopeParts: readonly string[],
   state: HookSessionState,
+  platform: NodeJS.Platform = process.platform,
 ): void {
   const filePath = path.join(stateDir, `brief-${hashKey(scopeParts)}.json`)
   try {
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     const tmp = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
     fs.writeFileSync(tmp, `${JSON.stringify(state)}\n`, { encoding: 'utf8', mode: 0o600 })
-    fs.renameSync(tmp, filePath)
+    renameWithRetry(tmp, filePath, { platform })
   } catch {
     // Hook state persistence is best-effort and must never break a turn boundary.
   }
@@ -404,14 +410,18 @@ export interface WaiterClaim {
  * a fast-exiting newer waiter cannot unlink the file before an older waiter polls `superseded()`,
  * and an exiting older waiter cannot suffer a TOCTOU unlink that deletes a newer waiter's token.
  */
-export function claimRewakeWaiter(stateDir: string, scopeParts: readonly string[]): WaiterClaim {
+export function claimRewakeWaiter(
+  stateDir: string,
+  scopeParts: readonly string[],
+  platform: NodeJS.Platform = process.platform,
+): WaiterClaim {
   const token = randomBytes(12).toString('hex')
   const filePath = path.join(stateDir, `waiter-${hashKey(scopeParts)}.token`)
   const tmp = `${filePath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`
   try {
     fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
     fs.writeFileSync(tmp, token, { encoding: 'utf8', mode: 0o600 })
-    fs.renameSync(tmp, filePath)
+    renameWithRetry(tmp, filePath, { platform })
   } catch {
     try {
       fs.rmSync(tmp, { force: true })

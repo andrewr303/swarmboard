@@ -8,6 +8,7 @@ import * as os from 'node:os'
 import * as nodePath from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { BoardClient } from '../client/client.ts'
+import { readTextWithRetry, renameWithRetry, retryTransientSync, withFileLockSync } from '../client/fs-retry.ts'
 import type { Env } from '../client/resolve.ts'
 
 export interface CachedClaimProof {
@@ -216,7 +217,7 @@ export class ClaimCache {
   #checkHygiene(targetPath: string, kind: 'dir' | 'file'): boolean {
     let st: fs.Stats
     try {
-      st = fs.lstatSync(targetPath)
+      st = retryTransientSync(() => fs.lstatSync(targetPath), { platform: this.#platform })
     } catch (e) {
       const code = (e as { code?: string } | null)?.code
       if (code === 'ENOENT' || code === 'ENOTDIR') return true
@@ -253,7 +254,8 @@ export class ClaimCache {
     if (!this.#checkHygiene(this.#dir, 'dir') || !this.#checkHygiene(this.filePath, 'file')) return null
     let raw: string
     try {
-      raw = fs.readFileSync(this.filePath, 'utf8')
+      // win32: a read racing another process's rename-over is retried; elsewhere this is a single readFileSync.
+      raw = readTextWithRetry(this.filePath, { platform: this.#platform })
     } catch (e) {
       const code = (e as { code?: string } | null)?.code
       if (code === 'ENOENT' || code === 'ENOTDIR') return {}
@@ -303,6 +305,14 @@ export class ClaimCache {
 
   #mutateDisk(mutator: (claims: Record<string, CachedClaimProof>) => void): void {
     if (this.#dir === null || this.filePath === null) return
+    const filePath = this.filePath
+    // win32 only: serialize the read-modify-write across processes. Elsewhere this calls the body directly.
+    withFileLockSync(`${filePath}.lock`, () => this.#mutateDiskLocked(mutator), { platform: this.#platform })
+  }
+
+  #mutateDiskLocked(mutator: (claims: Record<string, CachedClaimProof>) => void): void {
+    if (this.#dir === null || this.filePath === null) return
+    let tmp: string | null = null
     try {
       fs.mkdirSync(this.#dir, { recursive: true, mode: 0o700 })
       try {
@@ -311,7 +321,10 @@ export class ClaimCache {
         // Best-effort on non-POSIX filesystems.
       }
       if (!this.#checkHygiene(this.#dir, 'dir') || !this.#checkHygiene(this.filePath, 'file')) return
-      const existing = this.#readDisk() ?? {}
+      const read = this.#readDisk()
+      // win32: a failed read must not be written back as `{}`, which would drop every other claim in the file.
+      if (read === null && this.#platform === 'win32') return
+      const existing = read ?? {}
       mutator(existing)
       const nowMs = Date.now()
       const pruned: Record<string, CachedClaimProof> = {}
@@ -324,9 +337,9 @@ export class ClaimCache {
         actorKey: this.actorKey,
         claims: pruned,
       }
-      const tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
+      tmp = `${this.filePath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
       fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 })
-      fs.renameSync(tmp, this.filePath)
+      renameWithRetry(tmp, this.filePath, { platform: this.#platform })
       try {
         fs.chmodSync(this.filePath, 0o600)
       } catch {
@@ -335,6 +348,13 @@ export class ClaimCache {
     } catch (e) {
       const code = (e as { code?: string } | null)?.code
       this.#warn(`claim-cache: persist failed (${code ?? 'io_error'})`)
+      if (tmp !== null && this.#platform === 'win32') {
+        try {
+          fs.rmSync(tmp, { force: true })
+        } catch {
+          // best effort: a leaked tmp is harmless, but never mask the persist failure
+        }
+      }
     }
   }
 

@@ -26,6 +26,7 @@ import {
   type SqliteStoreOptions,
 } from '../core/public.ts'
 import { clientError } from '../client/errors.ts'
+import { retryExclusiveCreate } from './fs-retry.ts'
 import { processContext, type BoardTarget, type Env, type ExplainStep } from '../client/resolve.ts'
 import { CLIENT_VERSION } from '../client/version.ts'
 
@@ -658,11 +659,21 @@ function lstatExisting(path: string, db: string): fs.Stats | undefined {
   }
 }
 
-/** `openSync(path, 'wx', mode)`; true when this call created it, false on EEXIST. */
-function createExclusive(path: string, mode: number, text?: string, db?: string): boolean {
+/**
+ * `openSync(path, 'wx', mode)`; true when this call created it, false on EEXIST. On win32 only, EPERM/EACCES (a file that
+ * is delete-pending reports those instead of EEXIST) is retried briefly and then counts as "exists" when the path is there.
+ */
+export function createExclusive(
+  path: string,
+  mode: number,
+  text?: string,
+  db?: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   let fd: number
   try {
-    fd = fs.openSync(path, 'wx', mode)
+    fd = retryExclusiveCreate(() => fs.openSync(path, 'wx', mode), path, () => -1, { platform })
+    if (fd === -1) return false
   } catch (e) {
     const c = codeOf(e)
     if (c === 'EEXIST') return false

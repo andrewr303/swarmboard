@@ -1,6 +1,5 @@
 // Parallel teamwork CLI commands: `swarmboard team <ownership|check-ownership|template>` and `cmdTemplate`.
 // Boundary: thin CLI layer — imports only Node stdlib, `../../client/**`, `../args.ts`, `../output.ts`, `./social.ts`.
-import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { ClientError, clientError } from '../../client/errors.ts'
 import {
@@ -23,6 +22,7 @@ import {
   parseLabelRecord,
 } from '../args.ts'
 import { EXIT_OK, renderMessage } from '../output.ts'
+import { readTextInputFile } from '../text-input.ts'
 import type { CommandEnv } from './social.ts'
 
 /**
@@ -244,7 +244,7 @@ async function loadTemplateDataJson(ctx: CommandEnv, dataPath: string): Promise<
   } else {
     const resolved = path.isAbsolute(dataPath) ? dataPath : path.resolve(ctx.cwd ?? process.cwd(), dataPath)
     try {
-      raw = fs.readFileSync(resolved, 'utf8')
+      raw = readTextInputFile(resolved)
     } catch (err) {
       throw clientError('invalid_request', `cannot read --data file "${dataPath}"`, { cause: err })
     }

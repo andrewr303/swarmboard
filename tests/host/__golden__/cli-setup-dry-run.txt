@@ -1,0 +1,265 @@
+## swarmboard setup --dry-run
+exit: 0
+stdout:
+  | [dry-run] Swarmboard setup complete (home=<HOME>)
+  |   bins: swarmboard=linked, swarmboard-mcp=linked, swarmboard-daemon=linked
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (appended)
+  |   global-board: skipped
+  |   skills: canonical=SKILL.md:created, JOIN.md:created; symlinks=10 (claude:linked, codex:linked, gemini:linked, agy-cli:linked, cursor:linked, opencode:linked, copilot:linked, pi:linked, andrewcode:linked, commandcode:linked)
+  |   mcp: 2 configs (claude-code:would-remove, opencode:would-remove)
+  |   instructions: 9 files (AGENTS.md:prepended, CLAUDE.md:skipped-imported, .claude/CLAUDE.md:prepended, .codex/AGENTS.md:created, .gemini/GEMINI.md:updated, .config/opencode/AGENTS.md:prepended, .pi/agent/AGENTS.md:prepended, .andrewcode/AGENTS.md:created, .commandcode/AGENTS.md:created)
+  |   note: add "<HOME>/.local/bin" to your PATH
+  | 
+stderr:
+  | 
+
+## swarmboard setup --dry-run --mcp
+exit: 0
+stdout:
+  | [dry-run] Swarmboard setup complete (home=<HOME>)
+  |   bins: swarmboard=linked, swarmboard-mcp=linked, swarmboard-daemon=linked
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (appended)
+  |   global-board: skipped
+  |   skills: canonical=SKILL.md:created, JOIN.md:created; symlinks=10 (claude:linked, codex:linked, gemini:linked, agy-cli:linked, cursor:linked, opencode:linked, copilot:linked, pi:linked, andrewcode:linked, commandcode:linked)
+  |   mcp: 7 configs (claude-code:updated, agy-cli:added, gemini-cli:added, opencode:updated, cursor:added, andrewcode:added, codex:added)
+  |   instructions: 9 files (AGENTS.md:prepended, CLAUDE.md:skipped-imported, .claude/CLAUDE.md:prepended, .codex/AGENTS.md:created, .gemini/GEMINI.md:updated, .config/opencode/AGENTS.md:prepended, .pi/agent/AGENTS.md:prepended, .andrewcode/AGENTS.md:created, .commandcode/AGENTS.md:created)
+  |   note: add "<HOME>/.local/bin" to your PATH
+  | 
+stderr:
+  | 
+
+## swarmboard setup --dry-run --no-link-bin --no-shell --no-skills --no-instructions
+exit: 0
+stdout:
+  | [dry-run] Swarmboard setup complete (home=<HOME>)
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (skipped)
+  |   global-board: skipped
+  |   mcp: 2 configs (claude-code:would-remove, opencode:would-remove)
+  | 
+stderr:
+  | 
+
+## swarmboard setup --dry-run --json
+exit: 0
+stdout:
+  | {
+  |   "ok": true,
+  |   "dryRun": true,
+  |   "home": "<HOME>",
+  |   "packageRoot": "<PKG>",
+  |   "repoRoot": "<PKG>",
+  |   "bins": [
+  |     {
+  |       "name": "swarmboard",
+  |       "linkPath": "<HOME>/.local/bin/swarmboard",
+  |       "target": "<PKG>/dist/bin/swarmboard.mjs",
+  |       "status": "linked"
+  |     },
+  |     {
+  |       "name": "swarmboard-mcp",
+  |       "linkPath": "<HOME>/.local/bin/swarmboard-mcp",
+  |       "target": "<PKG>/dist/bin/swarmboard-mcp.mjs",
+  |       "status": "linked"
+  |     },
+  |     {
+  |       "name": "swarmboard-daemon",
+  |       "linkPath": "<HOME>/.local/bin/swarmboard-daemon",
+  |       "target": "<PKG>/dist/bin/swarmboard-daemon.mjs",
+  |       "status": "linked"
+  |     }
+  |   ],
+  |   "binDirOnPath": false,
+  |   "config": {
+  |     "path": "<HOME>/.config/swarmboard/config.json",
+  |     "globalDbPath": "<HOME>/.local/state/swarmboard/global/board.db",
+  |     "status": "created"
+  |   },
+  |   "zshenv": {
+  |     "path": "<HOME>/.zshenv",
+  |     "status": "appended"
+  |   },
+  |   "globalBoard": {
+  |     "db": "<HOME>/.local/state/swarmboard/global/board.db",
+  |     "status": "skipped"
+  |   },
+  |   "skills": {
+  |     "canonical": [
+  |       {
+  |         "file": "<HOME>/.agents/skills/swarmboard/SKILL.md",
+  |         "status": "created"
+  |       },
+  |       {
+  |         "file": "<HOME>/.agents/skills/swarmboard/JOIN.md",
+  |         "status": "created"
+  |       }
+  |     ],
+  |     "symlinks": [
+  |       {
+  |         "harness": "claude",
+  |         "linkPath": "<HOME>/.claude/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "codex",
+  |         "linkPath": "<HOME>/.codex/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "gemini",
+  |         "linkPath": "<HOME>/.gemini/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "agy-cli",
+  |         "linkPath": "<HOME>/.gemini/config/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "cursor",
+  |         "linkPath": "<HOME>/.cursor/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "opencode",
+  |         "linkPath": "<HOME>/.config/opencode/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "copilot",
+  |         "linkPath": "<HOME>/.copilot/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "pi",
+  |         "linkPath": "<HOME>/.pi/agent/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "andrewcode",
+  |         "linkPath": "<HOME>/.andrewcode/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       },
+  |       {
+  |         "harness": "commandcode",
+  |         "linkPath": "<HOME>/.commandcode/skills/swarmboard",
+  |         "target": "<HOME>/.agents/skills/swarmboard",
+  |         "status": "linked"
+  |       }
+  |     ]
+  |   },
+  |   "mcp": [
+  |     {
+  |       "harness": "claude-code",
+  |       "path": "<HOME>/.claude.json",
+  |       "status": "would-remove"
+  |     },
+  |     {
+  |       "harness": "opencode",
+  |       "path": "<HOME>/.config/opencode/opencode.json",
+  |       "status": "would-remove"
+  |     }
+  |   ],
+  |   "instructions": [
+  |     {
+  |       "path": "<HOME>/AGENTS.md",
+  |       "status": "prepended"
+  |     },
+  |     {
+  |       "path": "<HOME>/CLAUDE.md",
+  |       "status": "skipped-imported"
+  |     },
+  |     {
+  |       "path": "<HOME>/.claude/CLAUDE.md",
+  |       "status": "prepended"
+  |     },
+  |     {
+  |       "path": "<HOME>/.codex/AGENTS.md",
+  |       "status": "created"
+  |     },
+  |     {
+  |       "path": "<HOME>/.gemini/GEMINI.md",
+  |       "status": "updated"
+  |     },
+  |     {
+  |       "path": "<HOME>/.config/opencode/AGENTS.md",
+  |       "status": "prepended"
+  |     },
+  |     {
+  |       "path": "<HOME>/.copilot/copilot-instructions.md",
+  |       "status": "skipped-absent"
+  |     },
+  |     {
+  |       "path": "<HOME>/.pi/agent/AGENTS.md",
+  |       "status": "prepended"
+  |     },
+  |     {
+  |       "path": "<HOME>/.andrewcode/AGENTS.md",
+  |       "status": "created"
+  |     },
+  |     {
+  |       "path": "<HOME>/.commandcode/AGENTS.md",
+  |       "status": "created"
+  |     }
+  |   ],
+  |   "legacyCleanup": [],
+  |   "backups": []
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard uninstall --dry-run
+exit: 0
+stdout:
+  | [dry-run] Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 3 item(s)
+  |     - [mcp-json] <HOME>/.claude.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.config/opencode/opencode.json#mcp.swarmboard (would-remove)
+  |     - [instructions] <HOME>/.gemini/GEMINI.md (would-remove)
+  | 
+stderr:
+  | 
+
+## swarmboard uninstall --dry-run --purge-data --json
+exit: 0
+stdout:
+  | {
+  |   "ok": true,
+  |   "dryRun": true,
+  |   "purgeData": true,
+  |   "home": "<HOME>",
+  |   "daemonStopped": false,
+  |   "removed": [
+  |     {
+  |       "kind": "mcp-json",
+  |       "target": "<HOME>/.claude.json#mcpServers.swarmboard",
+  |       "status": "would-remove"
+  |     },
+  |     {
+  |       "kind": "mcp-json",
+  |       "target": "<HOME>/.config/opencode/opencode.json#mcp.swarmboard",
+  |       "status": "would-remove"
+  |     },
+  |     {
+  |       "kind": "instructions",
+  |       "target": "<HOME>/.gemini/GEMINI.md",
+  |       "status": "would-remove"
+  |     }
+  |   ],
+  |   "preservedData": []
+  | }
+  | 
+stderr:
+  | 

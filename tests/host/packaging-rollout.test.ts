@@ -368,11 +368,16 @@ describe('W4-B scripts/install-local.mjs (--dry-run + isolated HOME end-to-end)'
       mode: 'daemon',
     })
 
-    // All 3 bins resolve cleanly: symlinks on POSIX, `node <script>` .cmd shims on Windows
+    // All 3 bins resolve cleanly: symlinks on POSIX; on Windows a `node <script>` .cmd plus either the native
+    // `<name>.exe` + `.shim` sidecar or (no csc / blocked exe) the extensionless sh shim, never both.
     for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
       const link = path.join(home, '.local', 'bin', name)
       if (IS_WIN) {
         expect(fs.readFileSync(`${link}.cmd`, 'utf8'), name).toContain(path.join(DIST_DIR, 'bin', `${name}.mjs`))
+        const native = run1.winLauncher.mode === 'native'
+        expect(fs.existsSync(`${link}.exe`), name).toBe(native)
+        expect(fs.existsSync(link), name).toBe(!native)
+        if (native) expect(fs.readFileSync(`${link}.shim`, 'utf8').split('\n')[0], name).toBe(path.join(DIST_DIR, 'bin', `${name}.mjs`))
         continue
       }
       expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)

@@ -5,6 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { buildUniversalInstructionBlock, runSetup, runUninstall } from '../../src/host/setup.ts'
+import { WIN_NO_NATIVE_LAUNCHER_ENV, buildWinCmdShim, buildWinShShim } from '../../src/host/win-bins.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
 const START = '<!-- swarmboard:universal:start -->'
@@ -336,7 +337,10 @@ describe('instruction block is not duplicated through @imports', () => {
 })
 
 describe('win32 platform seam', () => {
-  it('writes .cmd shims, registers node + args for MCP, skips zshenv, and uninstall removes the shims', () => {
+  // Script-shim layout (the native launcher is opted out so no csc/exe runs; setup-win32.test.ts covers native mode).
+  const scriptMode = { env: { [WIN_NO_NATIVE_LAUNCHER_ENV]: '1' } }
+
+  it('writes .cmd + sh shims, registers node + args for MCP, skips zshenv, and uninstall removes the shims', () => {
     const home = mkHome()
     const binDir = path.join(home, '.local', 'bin')
     fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { keep: { command: 'echo' } } }))
@@ -344,15 +348,16 @@ describe('win32 platform seam', () => {
     fs.writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "x"\n')
     const mcpMjs = path.join(REPO_ROOT, 'dist', 'bin', 'swarmboard-mcp.mjs')
 
-    const r = runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32' })
+    const r = runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32', winLauncher: scriptMode })
     expect(r.bins.map((b) => b.status)).toEqual(['linked', 'linked', 'linked'])
+    expect(r.winLauncher).toEqual({ mode: 'script', fallbackReason: 'opt-out', warnings: [], pendingDelete: [] })
     for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
+      const target = path.join(REPO_ROOT, 'dist', 'bin', `${name}.mjs`)
       const shim = path.join(binDir, `${name}.cmd`)
       expect(fs.lstatSync(shim).isSymbolicLink()).toBe(false)
-      expect(fs.readFileSync(shim, 'utf8')).toBe(
-        `@echo off\r\nnode "${path.join(REPO_ROOT, 'dist', 'bin', `${name}.mjs`)}" %*\r\n`,
-      )
-      expect(fs.existsSync(path.join(binDir, name))).toBe(false)
+      expect(fs.readFileSync(shim, 'utf8')).toBe(buildWinCmdShim(target, { binDir }))
+      expect(fs.readFileSync(path.join(binDir, name), 'utf8')).toBe(buildWinShShim(target))
+      expect(fs.existsSync(path.join(binDir, `${name}.exe`))).toBe(false)
     }
     expect(r.zshenv?.status).toBe('skipped')
     expect(fs.existsSync(path.join(home, '.zshenv'))).toBe(false)
@@ -370,10 +375,11 @@ describe('win32 platform seam', () => {
     expect(toml).toContain(`command = ${JSON.stringify(process.execPath)}`)
     expect(toml).toContain(`args = ${JSON.stringify([mcpMjs])}`)
 
-    expect(runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32' }).bins.map((b) => b.status)).toEqual(['unchanged', 'unchanged', 'unchanged'])
+    expect(runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, platform: 'win32', winLauncher: scriptMode }).bins.map((b) => b.status)).toEqual(['unchanged', 'unchanged', 'unchanged'])
 
     const u = runUninstall({ home, binDir, packageRoot: REPO_ROOT, platform: 'win32' })
-    expect(u.removed.filter((e) => e.kind === 'bin')).toHaveLength(3)
+    expect(u.removed.filter((e) => e.kind === 'bin')).toHaveLength(6)
+    expect(u.winLauncher).toEqual({ warnings: [], pendingDelete: [], deferred: false })
     expect(fs.readdirSync(binDir)).toEqual([])
     expect(u.preservedData).toContain(path.join(home, 'AppData', 'Roaming', 'swarmboard'))
     const after = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')) as {
@@ -386,7 +392,8 @@ describe('win32 platform seam', () => {
     const home = mkHome()
     const binDir = path.join(home, '.local', 'bin')
     fs.writeFileSync(path.join(home, '.claude.json'), '{}')
-    runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, configureShell: false, platform: 'linux' })
+    const r = runSetup({ home, binDir, packageRoot: REPO_ROOT, skipInit: true, installSkills: false, configureMcp: true, configureShell: false, platform: 'linux' })
+    expect(Object.hasOwn(r, 'winLauncher')).toBe(false)
     expect(fs.lstatSync(path.join(binDir, 'swarmboard')).isSymbolicLink()).toBe(true)
     expect(fs.existsSync(path.join(binDir, 'swarmboard.cmd'))).toBe(false)
     const claude = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8')) as {

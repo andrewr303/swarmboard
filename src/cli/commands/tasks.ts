@@ -1,7 +1,6 @@
 // Full `swarmboard tasks` command surface with idempotent `claim`, claim proof caching,
 // and `latestReply` preview in `list` (Swarmboard v2 launch design §3.2).
 import { randomBytes } from 'node:crypto'
-import * as fs from 'node:fs'
 import type { ClaimedTask, TaskInBatch } from '../../client/client.ts'
 import { createTaskAssigneeResolver, resolveTaskAssignee } from '../../client/assignee.ts'
 import { ClientError, clientError, isBoardError } from '../../client/errors.ts'
@@ -26,6 +25,7 @@ import {
 } from '../args.ts'
 import { resolveClaimActor } from '../claims.ts'
 import { EXIT_OK, renderMessage, renderTasksPage, renderThread } from '../output.ts'
+import { readTextInputFile } from '../text-input.ts'
 import type { CommandEnv } from './social.ts'
 
 const TASK_SUBCOMMANDS = new Set([
@@ -310,7 +310,7 @@ async function tasksCreate(ctx: CommandEnv, args: readonly string[]): Promise<nu
 
   // Batch JSON creation when `--file` contains a JSON array of tasks
   if (filePath !== undefined) {
-    const raw = filePath === '-' ? await ctx.io.readStdin() : fs.readFileSync(filePath, 'utf8')
+    const raw = filePath === '-' ? await ctx.io.readStdin() : readTextInputFile(filePath)
     let parsedJson: unknown
     try {
       parsedJson = JSON.parse(raw)

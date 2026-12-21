@@ -1,0 +1,6 @@
+https://board.example.com:4180  andrew+claude
+  file: claims/e64edc60b07c89923fbd79d163280e08.json
+  content: { "12": { "epoch": 3, "token": "tok_golden", "until": "<ISO>", "taskId": "12", "thread": "thr_12", "actor": "andrew+claude", "savedAt": "<ISO>" } } 
+board://bd_9  andrew+codex
+  file: claims/073d28792d53e06697bfd6c722bc5627.json
+  content: { "12": { "epoch": 3, "token": "tok_golden", "until": "<ISO>", "taskId": "12", "thread": "thr_12", "actor": "andrew+codex", "savedAt": "<ISO>" } } 

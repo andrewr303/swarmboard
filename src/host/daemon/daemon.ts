@@ -36,6 +36,7 @@ import {
   type OidcConfig,
 } from '../auth/authenticator.ts'
 import { TokenStore } from '../auth/tokens.ts'
+import { renameWithRetry } from '../fs-retry.ts'
 import { boardPaths, openBoardStore } from '../layout.ts'
 import { Ticker, type TickerOptions } from '../tick.ts'
 import { WakeBridge, type WakeBridgeOptions } from '../wake-bridge.ts'
@@ -444,10 +445,11 @@ export async function runDaemonServer(opts: RunDaemonOptions): Promise<DaemonHan
       unsubStreams()
       cleanupSignals()
 
-      // 1. Rename endpoint.json -> endpoint.retiring so new clients go to election.
+      // 1. Rename endpoint.json -> endpoint.retiring so new clients go to election. On win32 the rename is retried
+      //    while a client briefly holds endpoint.json open for reading; elsewhere it is a single renameSync.
       try {
         if (fs.existsSync(paths.endpointFile)) {
-          fs.renameSync(paths.endpointFile, paths.retiringFile)
+          renameWithRetry(paths.endpointFile, paths.retiringFile, { cleanupSource: false })
         }
       } catch {
         // best effort

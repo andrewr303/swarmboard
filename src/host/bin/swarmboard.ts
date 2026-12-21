@@ -202,6 +202,7 @@ async function issueEphemeralPipeToken(
   target: Extract<Resolution['target'], { kind: 'file' }>,
   res: Resolution,
   rCtx: ReturnType<typeof resolveCtxOf>,
+  note = 'swarmboard open (ephemeral)',
 ): Promise<{ readonly token: string; readonly revoke: () => void }> {
   const [{ openBoardStore }, { TokenStore }, { resolveOsUser }, { createLocalCaller }] = await Promise.all([
     import('../layout.ts'),
@@ -234,7 +235,7 @@ async function issueEphemeralPipeToken(
       opened.close()
     }
   }
-  const issued = withStore((tokens) => tokens.issueToken(caller, { ttlS: 120, note: 'swarmboard open (ephemeral)' }))
+  const issued = withStore((tokens) => tokens.issueToken(caller, { ttlS: 120, note }))
   return {
     token: issued.token,
     revoke: () => {
@@ -260,6 +261,22 @@ function openBrowserBestEffort(url: string): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * win32: `serve` failing because the board's named pipe is already bound means a Swarmboard daemon (usually one that a
+ * client auto-started) already serves this board, which the raw `listen EADDRINUSE \\.\pipe\...` does not say. Returns
+ * a clearer error that still maps to exit 78 (port in use), or null to rethrow the original unchanged (POSIX, TCP ports).
+ */
+export function pipeInUseError(err: unknown, platform: NodeJS.Platform = process.platform): Error | null {
+  if (platform !== 'win32' || err === null || typeof err !== 'object') return null
+  const rec = err as { code?: unknown; address?: unknown }
+  if (rec.code !== 'EADDRINUSE' || typeof rec.address !== 'string' || !rec.address.startsWith('\\\\.\\pipe\\')) return null
+  return clientError('unavailable', `a Swarmboard daemon already serves this board on ${rec.address}`, {
+    hint: 'run `swarmboard daemon stop` first, or use `swarmboard open` to reuse the running daemon',
+    details: { reason: 'daemon_running', errno: 'EADDRINUSE', pipe: rec.address },
+    cause: err,
+  })
 }
 
 function formatHttpOrigin(host: string, port: number): string {
@@ -288,6 +305,54 @@ function normalizeDaemonStatus(raw: DaemonStatusResult): DaemonStatusInfo {
     ...(queueStats !== undefined ? { queueStats } : {}),
     logPath: raw.logFile ?? raw.paths?.logFile ?? null,
     idleExitS: raw.hello?.idleExitS ?? raw.endpoint?.idleExitS ?? null,
+  }
+}
+
+/**
+ * Legacy `swarmboard init --link-bin`: symlinks `<home>/.local/bin/{swarmboard,swarmboard-mcp,swarmboard-daemon}` to the
+ * built `dist/bin/*.mjs`. On win32 an extension-less symlink to a `.mjs` is not runnable (and needs symlink privilege),
+ * so it refuses with a pointer to `swarmboard setup`, which writes `.cmd` shims. POSIX behavior is unchanged.
+ */
+export function linkBinScripts(opts: {
+  readonly repoRoot: string
+  readonly home: string
+  readonly platform?: NodeJS.Platform
+}): LinkBinResult {
+  if ((opts.platform ?? process.platform) === 'win32') {
+    throw clientError(
+      'invalid_request',
+      '`--link-bin` creates POSIX symlinks, which do not work as commands on Windows',
+      { hint: 'run `swarmboard setup` instead: it installs swarmboard.cmd shims on your PATH' },
+    )
+  }
+  const { repoRoot, home } = opts
+  const binDir = path.join(home, '.local', 'bin')
+  fs.mkdirSync(binDir, { recursive: true })
+  const pairs: readonly [string, string][] = [
+    ['swarmboard', path.join(repoRoot, 'dist', 'bin', 'swarmboard.mjs')],
+    ['swarmboard-mcp', path.join(repoRoot, 'dist', 'bin', 'swarmboard-mcp.mjs')],
+    ['swarmboard-daemon', path.join(repoRoot, 'dist', 'bin', 'swarmboard-daemon.mjs')],
+  ]
+  const linked: string[] = []
+  for (const [name, targetFile] of pairs) {
+    if (!fs.existsSync(targetFile)) continue
+    const dest = path.join(binDir, name)
+    try {
+      fs.chmodSync(targetFile, 0o755)
+    } catch {
+      // ignore
+    }
+    try {
+      fs.unlinkSync(dest)
+    } catch {
+      // ignore if absent
+    }
+    fs.symlinkSync(targetFile, dest)
+    linked.push(`${dest} -> ${targetFile}`)
+  }
+  return {
+    linked,
+    ...(linked.length === 0 ? { note: 'build dist/bin/*.mjs first before running --link-bin' } : {}),
   }
 }
 
@@ -663,6 +728,8 @@ export function createDefaultHostBridge(): CliHostBridge {
         ...(req.allowHosts !== undefined ? { allowHosts: req.allowHosts } : {}),
         registerSignals: false,
         mode: req.noIdleExit ? 'service' : 'daemon',
+      }).catch((err: unknown) => {
+        throw pipeInUseError(err, rCtx.platform) ?? err
       })
 
       const url = handle.tcp?.url ?? formatHttpOrigin(req.host, req.port)
@@ -723,8 +790,39 @@ export function createDefaultHostBridge(): CliHostBridge {
         return { action: 'logs', ok: true, logs: lines }
       }
 
+      // On Windows the pipe refuses a tokenless retire even when auth.enforce is off, so `stop`/`restart` used to wait
+      // 5 s and then hard-kill the daemon (no drain, stale endpoint.json). Mint the same short-lived owner token `open`
+      // uses, only once stopDaemon has found a daemon to retire, and revoke it when done. Elsewhere nothing changes.
+      const stopWithPipeToken = async (): ReturnType<typeof stopDaemon> => {
+        const minted: { current?: Awaited<ReturnType<typeof issueEphemeralPipeToken>> } = {}
+        const mint = token === undefined && rCtx.platform === 'win32' && !res.policy.authEnforce
+        try {
+          return await stopDaemon(target.db, {
+            ...authPathOpts,
+            ...(mint
+              ? {
+                  mintToken: async () => {
+                    minted.current = await issueEphemeralPipeToken(ctx, target, res, rCtx, 'swarmboard daemon stop (ephemeral)')
+                    return minted.current.token
+                  },
+                }
+              : {}),
+          })
+        } finally {
+          minted.current?.revoke()
+        }
+      }
+
       if (req.action === 'stop') {
-        const stopped = await stopDaemon(target.db, authPathOpts)
+        const stopped = await stopWithPipeToken()
+        if (stopped.unresponsive === true) {
+          return {
+            action: 'stop',
+            ok: false,
+            status: { running: true, pid: stopped.pid },
+            message: `daemon pid ${String(stopped.pid)} holds its pipe but did not answer, so it was left running (it may be waiting on a SQLite write lock); retry shortly`,
+          }
+        }
         return {
           action: 'stop',
           ok: true,
@@ -734,7 +832,7 @@ export function createDefaultHostBridge(): CliHostBridge {
       }
 
       if (req.action === 'restart') {
-        await stopDaemon(target.db, authPathOpts).catch(() => {})
+        await stopWithPipeToken().catch(() => {})
       }
 
       const tcpOpt =
@@ -755,6 +853,8 @@ export function createDefaultHostBridge(): CliHostBridge {
           idleExitS: req.noIdleExit ? 0 : res.policy.daemon.idleExitS,
           authEnforce: res.policy.authEnforce,
           allowUnsafeFs: res.policy.allowUnsafeFs,
+          // Lets the election retire an incompatible older daemon over the Windows pipe; unused on UDS.
+          ...(tcpToken !== undefined ? { token: tcpToken } : {}),
         })
         if (tcpOpt !== undefined && started.hello.tcp === null && tcpToken !== undefined) {
           const tcpRes = await udsControlRequest<{ error?: { code?: string; message?: string } }>(
@@ -808,6 +908,8 @@ export function createDefaultHostBridge(): CliHostBridge {
           tcp: { host: req.host, port: req.port },
           authEnforce: res.policy.authEnforce,
           allowUnsafeFs: res.policy.allowUnsafeFs,
+          // Lets the election retire an incompatible older daemon over the Windows pipe; unused on UDS.
+          ...(token !== undefined ? { token } : {}),
         })
 
         if (started.hello.tcp === null && token !== undefined) {
@@ -991,35 +1093,7 @@ export function createDefaultHostBridge(): CliHostBridge {
       const repoRoot = selfPath.endsWith('.mjs')
         ? path.resolve(path.dirname(selfPath), '..', '..')
         : path.resolve(path.dirname(selfPath), '..', '..', '..')
-      const home = ctx.env['HOME']?.trim() || os.homedir()
-      const binDir = path.join(home, '.local', 'bin')
-      fs.mkdirSync(binDir, { recursive: true })
-      const pairs: readonly [string, string][] = [
-        ['swarmboard', path.join(repoRoot, 'dist', 'bin', 'swarmboard.mjs')],
-        ['swarmboard-mcp', path.join(repoRoot, 'dist', 'bin', 'swarmboard-mcp.mjs')],
-        ['swarmboard-daemon', path.join(repoRoot, 'dist', 'bin', 'swarmboard-daemon.mjs')],
-      ]
-      const linked: string[] = []
-      for (const [name, targetFile] of pairs) {
-        if (!fs.existsSync(targetFile)) continue
-        const dest = path.join(binDir, name)
-        try {
-          fs.chmodSync(targetFile, 0o755)
-        } catch {
-          // ignore
-        }
-        try {
-          fs.unlinkSync(dest)
-        } catch {
-          // ignore if absent
-        }
-        fs.symlinkSync(targetFile, dest)
-        linked.push(`${dest} -> ${targetFile}`)
-      }
-      return {
-        linked,
-        ...(linked.length === 0 ? { note: 'build dist/bin/*.mjs first before running --link-bin' } : {}),
-      }
+      return linkBinScripts({ repoRoot, home: ctx.env['HOME']?.trim() || os.homedir() })
     },
 
     async setup(ctx, req) {
