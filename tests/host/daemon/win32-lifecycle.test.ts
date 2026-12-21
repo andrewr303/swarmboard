@@ -41,7 +41,8 @@ const heldSockets: Socket[] = []
 const handles: DaemonHandle[] = []
 
 function makeShortTmp(prefix = 'cbw-'): string {
-  const dir = fs.mkdtempSync(join(fs.realpathSync(tmpdir()), prefix))
+  // .native: the CI runner's TEMP is an 8.3 short path (RUNNER~1); the board key and sidecars use the long form.
+  const dir = fs.mkdtempSync(join(fs.realpathSync.native(tmpdir()), prefix))
   tempDirs.push(dir)
   return dir
 }
