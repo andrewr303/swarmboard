@@ -437,10 +437,24 @@ async function probeDaemonAt(
     }
   }
   const bp = boardPaths(paths.dbRealpath)
-  // Windows paths are case-insensitive: a daemon started as `c:\x\board.db` serves the same sidecars as `C:\X\board.db`.
+  // Windows paths are case-insensitive and may be spelled with 8.3 short names: a daemon started as `c:\x\board.db` (or
+  // `C:\PROGRA~1\...`) serves the same sidecars as `C:\X\board.db`. Compare the native canonical forms (the sidecar files
+  // may not exist yet, so fall back to canonicalizing their directory), then case-insensitively.
+  const canonWin = (p: string): string => {
+    try {
+      return fs.realpathSync.native(p).toLowerCase()
+    } catch {
+      // not created yet
+    }
+    try {
+      return nodePath.join(fs.realpathSync.native(nodePath.dirname(p)), nodePath.basename(p)).toLowerCase()
+    } catch {
+      return p.toLowerCase()
+    }
+  }
   const samePath =
     paths.transport === 'pipe'
-      ? (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+      ? (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase() || canonWin(a) === canonWin(b)
       : (a: string, b: string): boolean => a === b
   if (!samePath(hello.sidecars.wakeup, bp.wakeup) || !samePath(hello.sidecars.jsonl, bp.jsonl)) {
     return {

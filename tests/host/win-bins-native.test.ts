@@ -107,7 +107,7 @@ describe.skipIf(!IS_WIN || CSC === null)('native launcher (real csc.exe)', () =>
   let echoMjs = ''
 
   beforeAll(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-win-launcher-'))
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-win-launcher-')))
     const compiled = compileWinLauncherWithCsc({ source: WIN_LAUNCHER_SOURCE, env: process.env, exec: defaultWinBinsExec })
     if (!compiled.ok) throw new Error(`csc failed: ${compiled.reason}`)
     launcher = compiled.bytes

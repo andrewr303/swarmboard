@@ -33,7 +33,8 @@ afterAll(() => {
 })
 
 function mkTmp(prefix: string): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+  // .native: the runner's TEMP is an 8.3 short path (RUNNER~1) that PowerShell and the launcher report in long form.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
   tmpDirs.push(dir)
   return dir
 }

@@ -66,8 +66,9 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     const db = join(dir, 'board.db')
     fs.writeFileSync(db, '', { mode: 0o600 })
 
-    const k1 = boardKeyFor(db)
-    const k2 = boardKeyFor(db)
+    // darwin semantics throughout (JS realpath), whatever host runs this: win32 would key on the native realpath.
+    const k1 = boardKeyFor(db, { platform: 'darwin' })
+    const k2 = boardKeyFor(db, { platform: 'darwin' })
     expect(k1.boardKey).toBe(k2.boardKey)
     expect(k1.boardKey).toHaveLength(20)
 
