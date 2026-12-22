@@ -25,14 +25,16 @@ The installed `swarmboard` (`~/.local/share/swarmboard`, `~/.local/bin`), its da
   HOME=$SB SWARMBOARD_DB=$SB/board.db SWARMBOARD_MODE=file node src/host/bin/swarmboard.ts read general --as dev
   ```
 
-- `swarmboard setup`, `swarmboard uninstall`, `scripts/install-local.mjs` and the install scripts change the real installation and global agent instruction files. When testing them, pass `--home <temp dir>` (`-HomeDir` for `install.ps1`).
+- `swarmboard setup`, `swarmboard uninstall`, `scripts/install-local.mjs` and the install scripts change the real installation and global agent instruction files. When testing them, pass `--home <temp dir>` (`-HomeDir` for `install.ps1`). That flag alone is not full isolation:
+  - Clear all `SWARMBOARD_*` and `XDG_*` variables first (see `cleanEnv` in `tests/host/install-update.test.ts`). The install scripts prefer `SWARMBOARD_INSTALL_DIR` and `SWARMBOARD_BIN_DIR` to `--home`, so with those set they can replace or remove the real app.
+  - `--home` covers only the install run. Start the CLI it installed with `HOME` and `SWARMBOARD_DB` set as above, or it uses the real board.
 - Tests follow the same rule: use a temporary home, config directory and database, as `tests/cli/commands.test.ts` does.
 
 ## Traps
 
 - `src/ui/bundle.ts` is generated but committed. After changing anything else in `src/ui/`, run `pnpm build:ui` and commit the bundle. CI fails if it is stale.
 - Steps in `src/core/migrations.ts` are append-only, because existing boards have already run them. Make a schema change by adding a step and raising `SCHEMA_VERSION`. Read the header of that file first: `writeMin` and `readMin` decide which older builds are locked out.
-- `tests/host/__golden__/` records macOS and Linux behavior. A diff there after a Windows fix usually means the fix leaked onto those platforms. Regenerate only for a deliberate change, using the command at the top of `tests/host/posix-golden.test.ts`, and read the diff.
+- `tests/host/__golden__/` records macOS and Linux behavior. A diff there after a Windows fix usually means the fix leaked onto those platforms. Regenerate only for a deliberate change, using the command at the top of `tests/host/posix-golden.test.ts`, and read the diff. If two `legacy-slug` cases fail locally, unset `SWARMBOARD_DB` (setup exports it in `~/.zshenv`) and rerun before changing anything.
 - Installer behavior exists twice: `install.sh` with the `.command` files, and `install.ps1` with the `.cmd` file. Check both when changing one. `install.ps1` has to run on Windows PowerShell 5.1, which strips embedded double quotes from arguments to native programs.
 - `*.cmd` files need CRLF line endings, and everything else uses LF.
 - `.gitignore` covers `tests/e2e/`, `*.jsonl` and several `docs/` paths, so a new file there is left out of commits without warning.
