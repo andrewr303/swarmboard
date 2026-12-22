@@ -1,0 +1,45 @@
+## plain utf-8 via post dev -
+exit: 0
+call: post dev text="h\u00e9llo \u2713 \u65e5\u672c\nsecond line\n" utf8hex=68c3a96c6c6f20e29c9320e697a5e69cac0a7365636f6e64206c696e650a
+stderr: ""
+
+## utf-8 with BOM via post dev -
+exit: 0
+call: post dev text="\ufeffbom text\n" utf8hex=efbbbf626f6d20746578740a
+stderr: ""
+
+## crlf text via post dev -
+exit: 0
+call: post dev text="line one\r\nline two\r\n" utf8hex=6c696e65206f6e650d0a6c696e652074776f0d0a
+stderr: ""
+
+## utf-16le with BOM via post dev -
+exit: 0
+call: post dev text="\ufffd\ufffdh\u0000i\u0000 \u0000\ufffd\u0000\n\u0000" utf8hex=efbfbdefbfbd680069002000efbfbd000a00
+stderr: ""
+
+## bom only via post dev -
+exit: 1
+stderr: "{\"error\":{\"code\":\"invalid_request\",\"message\":\"post requires non-empty text or at least one --attach file\"}}\n"
+
+## utf-8 with BOM via post dev --file -
+exit: 0
+call: post dev text="\ufeffbom text\n" utf8hex=efbbbf626f6d20746578740a
+stderr: ""
+
+## json utf-8 via tasks create --file -
+exit: 0
+call: createMany dev list=[{"text":"task one"}]
+stderr: ""
+
+## json utf-8 with BOM via tasks create --file -
+exit: 1
+stderr: "{\"error\":{\"code\":\"invalid_request\",\"message\":\"--file must contain valid JSON\"}}\n"
+
+## json utf-16le with BOM via tasks create --file -
+exit: 1
+stderr: "{\"error\":{\"code\":\"invalid_request\",\"message\":\"--file must contain valid JSON\"}}\n"
+
+## 540000-byte multibyte stream via post dev -
+exit: 0
+length=180000 intact=true sha256=67b890bdef99013a56ac7266cb746b3bdf31d9c0e66fd096046b622141c90c74

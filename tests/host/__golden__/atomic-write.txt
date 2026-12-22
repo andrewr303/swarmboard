@@ -1,0 +1,104 @@
+## setup.ts atomicWrite (config.json via runSetup): rename succeeds
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: true
+tmp leftovers: []
+
+## setup.ts atomicWrite (config.json via runSetup): rename fails with EXDEV
+threw: the injected error object itself
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: []
+
+## setup.ts atomicWrite (config.json via runSetup): rename fails with ENOSPC
+threw: the injected error object itself
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: []
+
+## cli/claims.ts saveCachedClaim: rename succeeds
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: true
+tmp leftovers: []
+
+## cli/claims.ts saveCachedClaim: rename fails with EXDEV
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["swarmboard/claims/e64edc60b07c89923fbd79d163280e08.json.<PID>.<RAND>.tmp"]
+
+## cli/claims.ts saveCachedClaim: rename fails with ENOSPC
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["swarmboard/claims/e64edc60b07c89923fbd79d163280e08.json.<PID>.<RAND>.tmp"]
+
+## client/hooks.ts writeHookSessionState: rename succeeds
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: true
+tmp leftovers: []
+
+## client/hooks.ts writeHookSessionState: rename fails with EXDEV
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["brief-1d9904d92dddd4652812.json.tmp.<PID>.<RAND>"]
+
+## client/hooks.ts writeHookSessionState: rename fails with ENOSPC
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["brief-1d9904d92dddd4652812.json.tmp.<PID>.<RAND>"]
+
+## client/hooks.ts claimRewakeWaiter: rename succeeds
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: true
+tmp leftovers: []
+
+## client/hooks.ts claimRewakeWaiter: rename fails with EXDEV
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: []
+
+## client/hooks.ts claimRewakeWaiter: rename fails with ENOSPC
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: []
+
+## host/daemon/election.ts writeEndpointAtomic: rename succeeds
+threw: nothing
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: true
+tmp leftovers: []
+
+## host/daemon/election.ts writeEndpointAtomic: rename fails with EXDEV
+threw: the injected error object itself
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["endpoint.json.tmp-<PID>-<RAND>"]
+
+## host/daemon/election.ts writeEndpointAtomic: rename fails with ENOSPC
+threw: the injected error object itself
+rename attempts (all): 1
+rename attempts onto the destination: 1
+destination exists: false
+tmp leftovers: ["endpoint.json.tmp-<PID>-<RAND>"]

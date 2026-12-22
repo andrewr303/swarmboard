@@ -1,0 +1,43 @@
+# boardKeyFor = sha256(realpath \0 dev:ino \0 uid).slice(0, 20)
+boardKey mac: ff396dd077a4b326a8c1
+boardKey linux: 6ef8069c9e54055a29bb
+boardKey root uid 0: 06a327138e432a8154eb
+boardKey no uid (null): 1c5cdfcab3c72527c5cb
+boardKey non-ascii path: f1398bbba026d1c5e031
+
+# daemonPaths (realpath/stat/uid injected; no filesystem access except existsSync of XDG_RUNTIME_DIR)
+daemonPaths darwin: {"boardKey":"ff396dd077a4b326a8c1","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1","socketPath":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/b.sock","transport":"uds","endpointFile":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/endpoint.json","retiringFile":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/endpoint.retiring","lockDir":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/start.lock","lockOwnerFile":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/start.lock/owner.json","backoffFile":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/backoff.json","logFile":"/Users/alice/.swarmboard/run/ff396dd077a4b326a8c1/daemon.log"}
+daemonPaths linux, XDG_RUNTIME_DIR=/ (exists on every host): {"boardKey":"20dda87496dc4b220804","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/swarmboard/20dda87496dc4b220804","socketPath":"/swarmboard/20dda87496dc4b220804/b.sock","transport":"uds","endpointFile":"/swarmboard/20dda87496dc4b220804/endpoint.json","retiringFile":"/swarmboard/20dda87496dc4b220804/endpoint.retiring","lockDir":"/swarmboard/20dda87496dc4b220804/start.lock","lockOwnerFile":"/swarmboard/20dda87496dc4b220804/start.lock/owner.json","backoffFile":"/swarmboard/20dda87496dc4b220804/backoff.json","logFile":"/swarmboard/20dda87496dc4b220804/daemon.log"}
+daemonPaths linux, XDG_RUNTIME_DIR missing dir: {"boardKey":"20dda87496dc4b220804","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804","socketPath":"/home/alice/.swarmboard/run/20dda87496dc4b220804/b.sock","transport":"uds","endpointFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.json","retiringFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.retiring","lockDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock","lockOwnerFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock/owner.json","backoffFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/backoff.json","logFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/daemon.log"}
+daemonPaths linux, XDG_RUNTIME_DIR relative: {"boardKey":"20dda87496dc4b220804","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804","socketPath":"/home/alice/.swarmboard/run/20dda87496dc4b220804/b.sock","transport":"uds","endpointFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.json","retiringFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.retiring","lockDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock","lockOwnerFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock/owner.json","backoffFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/backoff.json","logFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/daemon.log"}
+daemonPaths linux, no XDG: {"boardKey":"20dda87496dc4b220804","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804","socketPath":"/home/alice/.swarmboard/run/20dda87496dc4b220804/b.sock","transport":"uds","endpointFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.json","retiringFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/endpoint.retiring","lockDir":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock","lockOwnerFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/start.lock/owner.json","backoffFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/backoff.json","logFile":"/home/alice/.swarmboard/run/20dda87496dc4b220804/daemon.log"}
+daemonPaths darwin, runDirOverride: {"boardKey":"ff396dd077a4b326a8c1","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/var/run/sb-golden","socketPath":"/var/run/sb-golden/b.sock","transport":"uds","endpointFile":"/var/run/sb-golden/endpoint.json","retiringFile":"/var/run/sb-golden/endpoint.retiring","lockDir":"/var/run/sb-golden/start.lock","lockOwnerFile":"/var/run/sb-golden/start.lock/owner.json","backoffFile":"/var/run/sb-golden/backoff.json","logFile":"/var/run/sb-golden/daemon.log"}
+daemonPaths darwin, long home (socket > 100 bytes falls back to /tmp): {"boardKey":"93a43fbcc55605e790f9","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9","socketPath":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/b.sock","transport":"uds","endpointFile":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/endpoint.json","retiringFile":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/endpoint.retiring","lockDir":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/start.lock","lockOwnerFile":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/start.lock/owner.json","backoffFile":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/backoff.json","logFile":"/tmp/swarmboard-987654321/93a43fbcc55605e790f9/daemon.log"}
+daemonPaths linux, uid null: {"boardKey":"6ef1214b0ee53415efe2","dbRealpath":"/Users/alice/.local/state/swarmboard/global/board.db","dbDev":16777230,"dbIno":48210511,"runDir":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2","socketPath":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/b.sock","transport":"uds","endpointFile":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/endpoint.json","retiringFile":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/endpoint.retiring","lockDir":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/start.lock","lockOwnerFile":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/start.lock/owner.json","backoffFile":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/backoff.json","logFile":"/home/alice/.swarmboard/run/6ef1214b0ee53415efe2/daemon.log"}
+
+# mcp ClaimCache: defaultClaimsDir and persisted file name (sha256(boardKey \0 actorKey).slice(0, 32).json)
+defaultClaimsDir darwin: /Users/alice/.config/swarmboard/claims
+defaultClaimsDir linux: /home/alice/.config/swarmboard/claims
+defaultClaimsDir linux XDG_CONFIG_HOME: /var/cfg/alice/swarmboard/claims
+defaultClaimsDir linux XDG relative ignored: /home/alice/.config/swarmboard/claims
+defaultClaimsDir home arg beats env: /Users/bob/.config/swarmboard/claims
+ClaimCache.filePath file board: /home/alice/.config/swarmboard/claims/89e5d26e101f9bc1213b47f093e8699a.json
+ClaimCache.filePath url board: /home/alice/.config/swarmboard/claims/2ff5b02483d7654ba61acd0abe2abd3d.json
+ClaimCache.filePath non-ascii actor: /home/alice/.config/swarmboard/claims/e574ca59435455e34c329947505f940f.json
+ClaimCache.filePath memory board (disk disabled): null
+ClaimCache.filePath blank actor (disk disabled): null
+ClaimCache.filePath claimsDir override: /fixed/claims/e64edc60b07c89923fbd79d163280e08.json
+ClaimCache.filePath claimsDir null: null
+
+# claim board keys (CLI claims.ts claimBoardKey, mcp deriveBoardKey) for non-file targets
+claimBoardKey url: https://board.example.com:4180
+claimBoardKey boardId only: board://bd_9
+claimBoardKey nothing: memory://local
+deriveBoardKey url: https://board.example.com:4180
+deriveBoardKey boardId only: memory://bd_9
+deriveBoardKey nothing: memory://ephemeral
+
+# hook state dir
+resolveHookStateDir HOME: /home/alice/.cache/swarmboard/hooks
+resolveHookStateDir XDG_CACHE_HOME: /var/cache/alice/swarmboard/hooks
+resolveHookStateDir XDG_CACHE_HOME relative ignored: /home/alice/.cache/swarmboard/hooks

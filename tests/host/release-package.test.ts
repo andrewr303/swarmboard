@@ -160,6 +160,8 @@ describe('Built-in `swarmboard setup` and `swarmboard uninstall`', () => {
     )
     expect(fs.existsSync(path.join(home, '.local', 'state', 'swarmboard', 'global', 'board.db'))).toBe(true)
     expect(fs.existsSync(path.join(home, '.local', 'bin', 'swarmboard'))).toBe(false)
+    // Windows: every launcher file (exe + .shim, or the sh shim, and the .cmd) is gone.
+    if (IS_WIN) expect(fs.readdirSync(path.join(home, '.local', 'bin'))).toEqual([])
     expect(fs.existsSync(path.join(home, '.agents', 'skills', 'swarmboard'))).toBe(false)
 
     // Original user entries preserved intact in MCP & instruction & shell configs

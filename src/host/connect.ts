@@ -500,6 +500,8 @@ export async function connect(opts: ConnectOptions = {}): Promise<BoardClient> {
         ...(opts.daemon?.daemonScript !== undefined ? { daemonScript: opts.daemon.daemonScript } : {}),
         ...(opts.daemon?.spawnTimeoutMs !== undefined ? { spawnTimeoutMs: opts.daemon.spawnTimeoutMs } : {}),
         ...(opts.daemon?.ignoreBackoff !== undefined ? { ignoreBackoff: opts.daemon.ignoreBackoff } : {}),
+        // Used only on the Windows pipe (to retire an incompatible older daemon); ignored on UDS.
+        ...(token !== undefined ? { token } : {}),
       })
       return await connectOverSocket(
         ensured.paths.socketPath,

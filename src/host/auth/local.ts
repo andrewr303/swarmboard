@@ -28,6 +28,7 @@ import {
   type Permission,
 } from '../../core/public.ts'
 import { clientError } from '../../client/errors.ts'
+import { readTextWithRetry, renameWithRetry } from '../fs-retry.ts'
 import type { IdentityProvider } from '../../client/identity.ts'
 import type { Env, Resolution } from '../../client/resolve.ts'
 
@@ -377,7 +378,7 @@ export function loadAgentCard(
 
   let text: string
   try {
-    text = fs.readFileSync(cardPath, 'utf8')
+    text = readTextWithRetry(cardPath, { platform })
   } catch (err) {
     const code = codeOf(err)
     if (code === 'ENOENT' || code === 'ENOTDIR') return null
@@ -395,7 +396,11 @@ export function loadAgentCard(
 }
 
 /** Writes `<boardDir>/agents/<profile>.json` atomically (`0700` dir, `0600` file) after full validation. */
-export function writeAgentCard(boardDir: string, card: AgentCardFile): string {
+export function writeAgentCard(
+  boardDir: string,
+  card: AgentCardFile,
+  opts: { readonly platform?: NodeJS.Platform } = {},
+): string {
   const validated = parseAgentCard(card, card.profile)
   const agentsDir = nodePath.join(boardDir, 'agents')
   fs.mkdirSync(agentsDir, { recursive: true, mode: 0o700 })
@@ -403,7 +408,7 @@ export function writeAgentCard(boardDir: string, card: AgentCardFile): string {
   const tmpPath = `${cardPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
   const payload = `${JSON.stringify(validated, null, 2)}\n`
   fs.writeFileSync(tmpPath, payload, { mode: 0o600 })
-  fs.renameSync(tmpPath, cardPath)
+  renameWithRetry(tmpPath, cardPath, { platform: opts.platform ?? process.platform })
   try {
     fs.chmodSync(cardPath, 0o600)
   } catch {

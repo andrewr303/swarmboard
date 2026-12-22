@@ -1,0 +1,547 @@
+# scenario no-links-custom-mcp-bin
+
+## initial fixture
+report:
+summary:
+exec calls: 0
+tree:
+  home/  dir
+  home/.andrewcode/  dir
+  home/.claude/  dir
+  home/.claude/CLAUDE.md  file  sha256:2cd9631784d3212d8d8c01babd916b9e8ca8fca12cc43066fdf69dfe7328da36  bytes=46  bom=1  eol=lf
+  home/.claude.json  file  sha256:7bea56b12d49f1f4447fd162803b5b6b3fdc9f1e12a6f02d0ceb9a1a85364053  bytes=168  bom=0  eol=lf
+  home/.codex/  dir
+  home/.codex/config.toml  file  sha256:e20980e34cc9068bd4717271353fd2856ff621941591bf2496eaa6f459a150c5  bytes=68  bom=0  eol=crlf
+  home/.commandcode/  dir
+  home/.config/  dir
+  home/.config/opencode/  dir
+  home/.config/opencode/AGENTS.md  file  sha256:0166836a42e0e21160716ebb804953d4d2d198712cb4c0554477b9d98f7fa28b  bytes=41  bom=0  eol=none
+  home/.config/opencode/opencode.json  file  sha256:371823345bb8ce56f1c03be5bce78fc2d8d2b5637057b47fc54e75999ccda054  bytes=133  bom=0  eol=lf
+  home/.copilot/  dir
+  home/.cursor/  dir
+  home/.cursor/mcp.json  file  sha256:600520fe6c4c32983cb4e84b0734c1a9632773bc0c1f5b24d4c52f5992375cab  bytes=51  bom=0  eol=none
+  home/.gemini/  dir
+  home/.gemini/GEMINI.md  file  sha256:ad36d5a958765d6e9191e3bb766c5d9b12a0b41794932e17427f2312a7d61227  bytes=147  bom=0  eol=lf
+  home/.gemini/antigravity/  dir
+  home/.gemini/antigravity-ide/  dir
+  home/.gemini/config/  dir
+  home/.gemini/settings.json  file  sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356  bytes=3  bom=0  eol=lf
+  home/.pi/  dir
+  home/.pi/agent/  dir
+  home/.pi/agent/AGENTS.md  file  sha256:b4e0dd0d743f9a12980fab90bc4c1ad5c60c22ab212e91bf2911e382b3475057  bytes=41  bom=1  eol=crlf
+  home/.zshenv  file  sha256:8a7fa653f041d804965aa18d39272d99e598229d094a770958df74f478e9a220  bytes=13  bom=0  eol=lf
+  home/AGENTS.md  file  sha256:69d8987c2acd951eba936028cef2867195b74dcd259d024041c257c368804500  bytes=54  bom=0  eol=crlf
+  home/CLAUDE.md  file  sha256:c27f6648891e868f4606215da5664180607a374592193a804aa58f46bbc273d5  bytes=47  bom=0  eol=crlf
+  xdg/  dir
+files:
+  --- home/.claude.json
+  {
+  	"numStartups": 3,
+  	"mcpServers": {
+  		"swarmboard": { "type": "stdio", "command": "/old/path/swarmboard-mcp", "args": [] },
+  		"other": { "command": "other-mcp" }
+  	}
+  }<no trailing newline>
+  --- home/.codex/config.toml
+  model = "gpt-5"<CR>
+  <CR>
+  [projects."/work/app"]<CR>
+  trust_level = "trusted"<CR>
+  --- home/.config/opencode/opencode.json
+  {"$schema":"https://opencode.ai/config.json","mcp":{"swarmboard":{"type":"local","command":["/old/swarmboard-mcp"],"enabled":true}}}
+  --- home/.cursor/mcp.json
+  {"mcpServers":{"other":{"command":"cursor-other"}}}<no trailing newline>
+  --- home/.gemini/settings.json
+  {}
+  --- home/.zshenv
+  export FOO=1
+
+## setup --dry-run
+report:
+  ok: true
+  dryRun: true
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [0]
+  binDirOnPath: false
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"created"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"skipped"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [0]
+    symlinks: [0]
+  mcp: [11]
+    {"harness":"claude-code","path":"<HOME>/.claude.json","status":"updated","verified":"json"}
+    {"harness":"agy-cli","path":"<HOME>/.gemini/config/mcp_config.json","status":"added","verified":"json"}
+    {"harness":"agy","path":"<HOME>/.gemini/antigravity/mcp_config.json","status":"skipped-absent"}
+    {"harness":"agy-ide","path":"<HOME>/.gemini/antigravity-ide/mcp_config.json","status":"skipped-absent"}
+    {"harness":"gemini-cli","path":"<HOME>/.gemini/settings.json","status":"added","verified":"json"}
+    {"harness":"opencode","path":"<HOME>/.config/opencode/opencode.json","status":"updated","verified":"json"}
+    {"harness":"copilot","path":"<HOME>/.copilot/mcp-config.json","status":"skipped-absent"}
+    {"harness":"cursor","path":"<HOME>/.cursor/mcp.json","status":"added","verified":"json"}
+    {"harness":"pi","path":"<HOME>/.pi/agent/mcp.json","status":"skipped-absent"}
+    {"harness":"andrewcode","path":"<HOME>/.andrewcode/mcp.json","status":"added","verified":"json"}
+    {"harness":"codex","path":"<HOME>/.codex/config.toml","status":"added","verified":"regex-fallback"}
+  instructions: [0]
+  legacyCleanup: [0]
+  backups: [0]
+summary:
+  | [dry-run] Swarmboard setup complete (home=<HOME>)
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (skipped)
+  |   global-board: skipped
+  |   mcp: 7 configs (claude-code:updated, agy-cli:added, gemini-cli:added, opencode:updated, cursor:added, andrewcode:added, codex:added)
+exec calls: 1
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+tree changes since previous stage: -0 +0
+
+## setup
+report:
+  ok: true
+  dryRun: false
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [0]
+  binDirOnPath: false
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"created"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"skipped"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [0]
+    symlinks: [0]
+  mcp: [11]
+    {"harness":"claude-code","path":"<HOME>/.claude.json","status":"updated","verified":"json"}
+    {"harness":"agy-cli","path":"<HOME>/.gemini/config/mcp_config.json","status":"added","verified":"json"}
+    {"harness":"agy","path":"<HOME>/.gemini/antigravity/mcp_config.json","status":"skipped-absent"}
+    {"harness":"agy-ide","path":"<HOME>/.gemini/antigravity-ide/mcp_config.json","status":"skipped-absent"}
+    {"harness":"gemini-cli","path":"<HOME>/.gemini/settings.json","status":"added","verified":"json"}
+    {"harness":"opencode","path":"<HOME>/.config/opencode/opencode.json","status":"updated","verified":"json"}
+    {"harness":"copilot","path":"<HOME>/.copilot/mcp-config.json","status":"skipped-absent"}
+    {"harness":"cursor","path":"<HOME>/.cursor/mcp.json","status":"added","verified":"json"}
+    {"harness":"pi","path":"<HOME>/.pi/agent/mcp.json","status":"skipped-absent"}
+    {"harness":"andrewcode","path":"<HOME>/.andrewcode/mcp.json","status":"added","verified":"json"}
+    {"harness":"codex","path":"<HOME>/.codex/config.toml","status":"added","verified":"regex-fallback"}
+  instructions: [0]
+  legacyCleanup: [0]
+  backups: [5]
+    "<HOME>/.claude.json.bak.swarmboard"
+    "<HOME>/.gemini/settings.json.bak.swarmboard"
+    "<HOME>/.config/opencode/opencode.json.bak.swarmboard"
+    "<HOME>/.cursor/mcp.json.bak.swarmboard"
+    "<HOME>/.codex/config.toml.bak.swarmboard"
+summary:
+  | Swarmboard setup complete (home=<HOME>)
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (skipped)
+  |   global-board: skipped
+  |   mcp: 7 configs (claude-code:updated, agy-cli:added, gemini-cli:added, opencode:updated, cursor:added, andrewcode:added, codex:added)
+  |   backups created: 5
+exec calls: 2
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+tree:
+  home/  dir
+  home/.andrewcode/  dir
+  home/.andrewcode/mcp.json  file  sha256:728d6ad0332fa224478ef7d746811c2e806dbc982c6b54f97e2a5b44874d9dd9  bytes=300  bom=0  eol=lf
+  home/.claude/  dir
+  home/.claude/CLAUDE.md  file  sha256:2cd9631784d3212d8d8c01babd916b9e8ca8fca12cc43066fdf69dfe7328da36  bytes=46  bom=1  eol=lf
+  home/.claude.json  file  sha256:3e16e8ee344479c3783a08a1a28a73fed0509e5066a450af526de9268c9e8afd  bytes=391  bom=0  eol=lf
+  home/.claude.json.bak.swarmboard  file  sha256:7bea56b12d49f1f4447fd162803b5b6b3fdc9f1e12a6f02d0ceb9a1a85364053  bytes=168  bom=0  eol=lf
+  home/.codex/  dir
+  home/.codex/config.toml  file  sha256:94c07aff2df6b3fbd0671aa888e958358b502202b71540e5cebc47cae8d9a17b  bytes=338  bom=0  eol=mixed
+  home/.codex/config.toml.bak.swarmboard  file  sha256:e20980e34cc9068bd4717271353fd2856ff621941591bf2496eaa6f459a150c5  bytes=68  bom=0  eol=crlf
+  home/.commandcode/  dir
+  home/.config/  dir
+  home/.config/opencode/  dir
+  home/.config/opencode/AGENTS.md  file  sha256:0166836a42e0e21160716ebb804953d4d2d198712cb4c0554477b9d98f7fa28b  bytes=41  bom=0  eol=none
+  home/.config/opencode/opencode.json  file  sha256:f2c87f45d21ffdd7fbdcd1cc956b87243033da12b63f72b0dcc8d6b42cb28c7b  bytes=391  bom=0  eol=lf
+  home/.config/opencode/opencode.json.bak.swarmboard  file  sha256:371823345bb8ce56f1c03be5bce78fc2d8d2b5637057b47fc54e75999ccda054  bytes=133  bom=0  eol=lf
+  home/.config/swarmboard/  dir
+  home/.config/swarmboard/config.json  file  sha256:cd8974fdde14325fdbed1be599671054e360f8a9213177d4e4dc93746e6909bb  bytes=494  bom=0  eol=lf
+  home/.copilot/  dir
+  home/.cursor/  dir
+  home/.cursor/mcp.json  file  sha256:56ebb6d68c3768f34f6281a4c3b131de32f9f07c4aa0732562e23d29719c06d3  bytes=346  bom=0  eol=lf
+  home/.cursor/mcp.json.bak.swarmboard  file  sha256:600520fe6c4c32983cb4e84b0734c1a9632773bc0c1f5b24d4c52f5992375cab  bytes=51  bom=0  eol=none
+  home/.gemini/  dir
+  home/.gemini/GEMINI.md  file  sha256:ad36d5a958765d6e9191e3bb766c5d9b12a0b41794932e17427f2312a7d61227  bytes=147  bom=0  eol=lf
+  home/.gemini/antigravity/  dir
+  home/.gemini/antigravity-ide/  dir
+  home/.gemini/config/  dir
+  home/.gemini/config/mcp_config.json  file  sha256:208f3eebad29843e2991882fd4601346a1923c1441615cf87549847aa848b267  bytes=286  bom=0  eol=lf
+  home/.gemini/settings.json  file  sha256:208f3eebad29843e2991882fd4601346a1923c1441615cf87549847aa848b267  bytes=286  bom=0  eol=lf
+  home/.gemini/settings.json.bak.swarmboard  file  sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356  bytes=3  bom=0  eol=lf
+  home/.local/  dir
+  home/.local/state/  dir
+  home/.local/state/swarmboard/  dir
+  home/.local/state/swarmboard/global/  dir
+  home/.pi/  dir
+  home/.pi/agent/  dir
+  home/.pi/agent/AGENTS.md  file  sha256:b4e0dd0d743f9a12980fab90bc4c1ad5c60c22ab212e91bf2911e382b3475057  bytes=41  bom=1  eol=crlf
+  home/.zshenv  file  sha256:8a7fa653f041d804965aa18d39272d99e598229d094a770958df74f478e9a220  bytes=13  bom=0  eol=lf
+  home/AGENTS.md  file  sha256:69d8987c2acd951eba936028cef2867195b74dcd259d024041c257c368804500  bytes=54  bom=0  eol=crlf
+  home/CLAUDE.md  file  sha256:c27f6648891e868f4606215da5664180607a374592193a804aa58f46bbc273d5  bytes=47  bom=0  eol=crlf
+  xdg/  dir
+files:
+  --- home/.andrewcode/mcp.json
+  {
+    "mcpServers": {
+      "swarmboard": {
+        "command": "/custom/bin/swarmboard-mcp",
+        "args": [],
+        "env": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "andrewcode",
+          "SWARMBOARD_HARNESS": "andrewcode"
+        }
+      }
+    }
+  }
+  --- home/.claude.json
+  {
+    "numStartups": 3,
+    "mcpServers": {
+      "swarmboard": {
+        "type": "stdio",
+        "command": "/custom/bin/swarmboard-mcp",
+        "args": [],
+        "env": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "claude",
+          "SWARMBOARD_HARNESS": "claude-code"
+        }
+      },
+      "other": {
+        "command": "other-mcp"
+      }
+    }
+  }
+  --- home/.claude.json.bak.swarmboard
+  {
+  	"numStartups": 3,
+  	"mcpServers": {
+  		"swarmboard": { "type": "stdio", "command": "/old/path/swarmboard-mcp", "args": [] },
+  		"other": { "command": "other-mcp" }
+  	}
+  }<no trailing newline>
+  --- home/.codex/config.toml
+  model = "gpt-5"<CR>
+  <CR>
+  [projects."/work/app"]<CR>
+  trust_level = "trusted"<CR>
+  
+  # swarmboard:mcp:start
+  [mcp_servers.swarmboard]
+  command = "/custom/bin/swarmboard-mcp"
+  args = []
+  
+  [mcp_servers.swarmboard.env]
+  SWARMBOARD_DB = "<HOME>/.local/state/swarmboard/global/board.db"
+  SWARMBOARD_AGENT = "codex"
+  SWARMBOARD_HARNESS = "codex"
+  # swarmboard:mcp:end
+  --- home/.codex/config.toml.bak.swarmboard
+  model = "gpt-5"<CR>
+  <CR>
+  [projects."/work/app"]<CR>
+  trust_level = "trusted"<CR>
+  --- home/.config/opencode/opencode.json
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "mcp": {
+      "swarmboard": {
+        "type": "local",
+        "command": [
+          "/custom/bin/swarmboard-mcp"
+        ],
+        "environment": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "opencode",
+          "SWARMBOARD_HARNESS": "opencode"
+        },
+        "enabled": true
+      }
+    }
+  }
+  --- home/.config/opencode/opencode.json.bak.swarmboard
+  {"$schema":"https://opencode.ai/config.json","mcp":{"swarmboard":{"type":"local","command":["/old/swarmboard-mcp"],"enabled":true}}}
+  --- home/.config/swarmboard/config.json
+  {
+    "version": 1,
+    "default": "global",
+    "boards": {
+      "global": {
+        "db": "~/.local/state/swarmboard/global/board.db",
+        "mode": "daemon"
+      }
+    },
+    "daemon": {
+      "idleExitS": 600,
+      "spawn": "on-demand"
+    },
+    "tick": "lease",
+    "wake": {
+      "watch": true,
+      "safetyPollMs": 1500
+    },
+    "auth": {
+      "enforce": false
+    },
+    "service": {
+      "tcp": {
+        "host": "127.0.0.1",
+        "port": 4180
+      },
+      "backup": {
+        "everyMin": 60,
+        "keep": 48
+      }
+    }
+  }
+  --- home/.cursor/mcp.json
+  {
+    "mcpServers": {
+      "other": {
+        "command": "cursor-other"
+      },
+      "swarmboard": {
+        "command": "/custom/bin/swarmboard-mcp",
+        "args": [],
+        "env": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "cursor",
+          "SWARMBOARD_HARNESS": "cursor"
+        }
+      }
+    }
+  }
+  --- home/.cursor/mcp.json.bak.swarmboard
+  {"mcpServers":{"other":{"command":"cursor-other"}}}<no trailing newline>
+  --- home/.gemini/config/mcp_config.json
+  {
+    "mcpServers": {
+      "swarmboard": {
+        "command": "/custom/bin/swarmboard-mcp",
+        "args": [],
+        "env": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "agy",
+          "SWARMBOARD_HARNESS": "agy"
+        }
+      }
+    }
+  }
+  --- home/.gemini/settings.json
+  {
+    "mcpServers": {
+      "swarmboard": {
+        "command": "/custom/bin/swarmboard-mcp",
+        "args": [],
+        "env": {
+          "SWARMBOARD_DB": "<HOME>/.local/state/swarmboard/global/board.db",
+          "SWARMBOARD_AGENT": "agy",
+          "SWARMBOARD_HARNESS": "agy"
+        }
+      }
+    }
+  }
+  --- home/.gemini/settings.json.bak.swarmboard
+  {}
+  --- home/.zshenv
+  export FOO=1
+
+## setup (second run, idempotent)
+report:
+  ok: true
+  dryRun: false
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [0]
+  binDirOnPath: false
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"unchanged"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"skipped"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [0]
+    symlinks: [0]
+  mcp: [11]
+    {"harness":"claude-code","path":"<HOME>/.claude.json","status":"unchanged","verified":"json"}
+    {"harness":"agy-cli","path":"<HOME>/.gemini/config/mcp_config.json","status":"unchanged","verified":"json"}
+    {"harness":"agy","path":"<HOME>/.gemini/antigravity/mcp_config.json","status":"skipped-absent"}
+    {"harness":"agy-ide","path":"<HOME>/.gemini/antigravity-ide/mcp_config.json","status":"skipped-absent"}
+    {"harness":"gemini-cli","path":"<HOME>/.gemini/settings.json","status":"unchanged","verified":"json"}
+    {"harness":"opencode","path":"<HOME>/.config/opencode/opencode.json","status":"unchanged","verified":"json"}
+    {"harness":"copilot","path":"<HOME>/.copilot/mcp-config.json","status":"skipped-absent"}
+    {"harness":"cursor","path":"<HOME>/.cursor/mcp.json","status":"unchanged","verified":"json"}
+    {"harness":"pi","path":"<HOME>/.pi/agent/mcp.json","status":"skipped-absent"}
+    {"harness":"andrewcode","path":"<HOME>/.andrewcode/mcp.json","status":"unchanged","verified":"json"}
+    {"harness":"codex","path":"<HOME>/.codex/config.toml","status":"unchanged","verified":"regex-fallback"}
+  instructions: [0]
+  legacyCleanup: [0]
+  backups: [0]
+summary:
+  | Swarmboard setup complete (home=<HOME>)
+  |   config: <HOME>/.config/swarmboard/config.json (unchanged) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (skipped)
+  |   global-board: skipped
+  |   mcp: 7 configs (claude-code:unchanged, agy-cli:unchanged, gemini-cli:unchanged, opencode:unchanged, cursor:unchanged, andrewcode:unchanged, codex:unchanged)
+exec calls: 1
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+tree changes since previous stage: -0 +0
+
+## uninstall --dry-run
+report:
+  ok: true
+  dryRun: true
+  purgeData: false
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [8]
+    {"kind":"mcp-json","target":"<HOME>/.claude.json#mcpServers.swarmboard","status":"would-remove"}
+    {"kind":"mcp-json","target":"<HOME>/.gemini/config/mcp_config.json#mcpServers.swarmboard","status":"would-remove"}
+    {"kind":"mcp-json","target":"<HOME>/.gemini/settings.json#mcpServers.swarmboard","status":"would-remove"}
+    {"kind":"mcp-json","target":"<HOME>/.config/opencode/opencode.json#mcp.swarmboard","status":"would-remove"}
+    {"kind":"mcp-json","target":"<HOME>/.cursor/mcp.json#mcpServers.swarmboard","status":"would-remove"}
+    {"kind":"mcp-json","target":"<HOME>/.andrewcode/mcp.json#mcpServers.swarmboard","status":"would-remove"}
+    {"kind":"mcp-toml","target":"<HOME>/.codex/config.toml#mcp_servers.swarmboard","status":"would-remove"}
+    {"kind":"instructions","target":"<HOME>/.gemini/GEMINI.md","status":"would-remove"}
+  preservedData: [2]
+    "<HOME>/.local/state/swarmboard"
+    "<HOME>/.config/swarmboard"
+summary:
+  | [dry-run] Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 8 item(s)
+  |     - [mcp-json] <HOME>/.claude.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.gemini/config/mcp_config.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.gemini/settings.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.config/opencode/opencode.json#mcp.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.cursor/mcp.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-json] <HOME>/.andrewcode/mcp.json#mcpServers.swarmboard (would-remove)
+  |     - [mcp-toml] <HOME>/.codex/config.toml#mcp_servers.swarmboard (would-remove)
+  |     - [instructions] <HOME>/.gemini/GEMINI.md (would-remove)
+  |   preserved data (re-run with --purge-data to remove):
+  |     - <HOME>/.local/state/swarmboard
+  |     - <HOME>/.config/swarmboard
+exec calls: 1
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+tree changes since previous stage: -0 +0
+
+## uninstall
+report:
+  ok: true
+  dryRun: false
+  purgeData: false
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [8]
+    {"kind":"mcp-json","target":"<HOME>/.claude.json#mcpServers.swarmboard","status":"removed"}
+    {"kind":"mcp-json","target":"<HOME>/.gemini/config/mcp_config.json#mcpServers.swarmboard","status":"removed"}
+    {"kind":"mcp-json","target":"<HOME>/.gemini/settings.json#mcpServers.swarmboard","status":"removed"}
+    {"kind":"mcp-json","target":"<HOME>/.config/opencode/opencode.json#mcp.swarmboard","status":"removed"}
+    {"kind":"mcp-json","target":"<HOME>/.cursor/mcp.json#mcpServers.swarmboard","status":"removed"}
+    {"kind":"mcp-json","target":"<HOME>/.andrewcode/mcp.json#mcpServers.swarmboard","status":"removed"}
+    {"kind":"mcp-toml","target":"<HOME>/.codex/config.toml#mcp_servers.swarmboard","status":"removed"}
+    {"kind":"instructions","target":"<HOME>/.gemini/GEMINI.md","status":"removed"}
+  preservedData: [2]
+    "<HOME>/.local/state/swarmboard"
+    "<HOME>/.config/swarmboard"
+summary:
+  | Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 8 item(s)
+  |     - [mcp-json] <HOME>/.claude.json#mcpServers.swarmboard (removed)
+  |     - [mcp-json] <HOME>/.gemini/config/mcp_config.json#mcpServers.swarmboard (removed)
+  |     - [mcp-json] <HOME>/.gemini/settings.json#mcpServers.swarmboard (removed)
+  |     - [mcp-json] <HOME>/.config/opencode/opencode.json#mcp.swarmboard (removed)
+  |     - [mcp-json] <HOME>/.cursor/mcp.json#mcpServers.swarmboard (removed)
+  |     - [mcp-json] <HOME>/.andrewcode/mcp.json#mcpServers.swarmboard (removed)
+  |     - [mcp-toml] <HOME>/.codex/config.toml#mcp_servers.swarmboard (removed)
+  |     - [instructions] <HOME>/.gemini/GEMINI.md (removed)
+  |   preserved data (re-run with --purge-data to remove):
+  |     - <HOME>/.local/state/swarmboard
+  |     - <HOME>/.config/swarmboard
+exec calls: 2
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+  - python3 -c <127 chars sha256:54784fc988cd> <TMPDIR>/swarmboard-toml-check-<PID>-<RAND>.toml
+tree changes since previous stage: -8 +8
+  - home/.andrewcode/mcp.json  file  sha256:728d6ad0332fa224478ef7d746811c2e806dbc982c6b54f97e2a5b44874d9dd9  bytes=300  bom=0  eol=lf
+  - home/.claude.json  file  sha256:3e16e8ee344479c3783a08a1a28a73fed0509e5066a450af526de9268c9e8afd  bytes=391  bom=0  eol=lf
+  - home/.codex/config.toml  file  sha256:94c07aff2df6b3fbd0671aa888e958358b502202b71540e5cebc47cae8d9a17b  bytes=338  bom=0  eol=mixed
+  - home/.config/opencode/opencode.json  file  sha256:f2c87f45d21ffdd7fbdcd1cc956b87243033da12b63f72b0dcc8d6b42cb28c7b  bytes=391  bom=0  eol=lf
+  - home/.cursor/mcp.json  file  sha256:56ebb6d68c3768f34f6281a4c3b131de32f9f07c4aa0732562e23d29719c06d3  bytes=346  bom=0  eol=lf
+  - home/.gemini/GEMINI.md  file  sha256:ad36d5a958765d6e9191e3bb766c5d9b12a0b41794932e17427f2312a7d61227  bytes=147  bom=0  eol=lf
+  - home/.gemini/config/mcp_config.json  file  sha256:208f3eebad29843e2991882fd4601346a1923c1441615cf87549847aa848b267  bytes=286  bom=0  eol=lf
+  - home/.gemini/settings.json  file  sha256:208f3eebad29843e2991882fd4601346a1923c1441615cf87549847aa848b267  bytes=286  bom=0  eol=lf
+  + home/.andrewcode/mcp.json  file  sha256:d8e397af03b5b032f21d0aa967086f0c78b33c87b76f2e9898ae0a144df7de02  bytes=23  bom=0  eol=lf
+  + home/.claude.json  file  sha256:7f67cc7f67db4039c0a40f92ebf871c10045f32134539c3eae52737f25bc24ba  bytes=96  bom=0  eol=lf
+  + home/.codex/config.toml  file  sha256:e20980e34cc9068bd4717271353fd2856ff621941591bf2496eaa6f459a150c5  bytes=68  bom=0  eol=crlf
+  + home/.config/opencode/opencode.json  file  sha256:e8429419a37be975ede1c1eceda8f121d1284757275661ea8bc0bc2047afa89e  bytes=64  bom=0  eol=lf
+  + home/.cursor/mcp.json  file  sha256:441419409028de317dac9deee2628f2138db9c1fe9da0516a392326a96cc0f2a  bytes=79  bom=0  eol=lf
+  + home/.gemini/GEMINI.md  file  sha256:8b04c0306e4a4435c5ebfb7cc8da235f58e5633fb15bca4796b4471c01b66e13  bytes=15  bom=0  eol=lf
+  + home/.gemini/config/mcp_config.json  file  sha256:d8e397af03b5b032f21d0aa967086f0c78b33c87b76f2e9898ae0a144df7de02  bytes=23  bom=0  eol=lf
+  + home/.gemini/settings.json  file  sha256:d8e397af03b5b032f21d0aa967086f0c78b33c87b76f2e9898ae0a144df7de02  bytes=23  bom=0  eol=lf
+changed file texts:
+  --- home/.andrewcode/mcp.json
+  {
+    "mcpServers": {}
+  }
+  --- home/.claude.json
+  {
+    "numStartups": 3,
+    "mcpServers": {
+      "other": {
+        "command": "other-mcp"
+      }
+    }
+  }
+  --- home/.codex/config.toml
+  model = "gpt-5"<CR>
+  <CR>
+  [projects."/work/app"]<CR>
+  trust_level = "trusted"<CR>
+  --- home/.config/opencode/opencode.json
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "mcp": {}
+  }
+  --- home/.cursor/mcp.json
+  {
+    "mcpServers": {
+      "other": {
+        "command": "cursor-other"
+      }
+    }
+  }
+  --- home/.gemini/config/mcp_config.json
+  {
+    "mcpServers": {}
+  }
+  --- home/.gemini/settings.json
+  {
+    "mcpServers": {}
+  }
+
+## uninstall --purge-data
+report:
+  ok: true
+  dryRun: false
+  purgeData: true
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [2]
+    {"kind":"data","target":"<HOME>/.local/state/swarmboard","status":"removed"}
+    {"kind":"data","target":"<HOME>/.config/swarmboard","status":"removed"}
+  preservedData: [0]
+summary:
+  | Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 2 item(s)
+  |     - [data] <HOME>/.local/state/swarmboard (removed)
+  |     - [data] <HOME>/.config/swarmboard (removed)
+exec calls: 0
+tree changes since previous stage: -4 +0
+  - home/.config/swarmboard/  dir
+  - home/.config/swarmboard/config.json  file  sha256:cd8974fdde14325fdbed1be599671054e360f8a9213177d4e4dc93746e6909bb  bytes=494  bom=0  eol=lf
+  - home/.local/state/swarmboard/  dir
+  - home/.local/state/swarmboard/global/  dir
+changed file texts:

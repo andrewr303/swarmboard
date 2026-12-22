@@ -136,9 +136,10 @@ class Collector {
   }
 }
 
-function parseJson(text: string, path: string): unknown {
+/** Windows PowerShell 5.1 and older Notepad save JSON with a UTF-8 BOM; on win32 one leading U+FEFF is ignored. */
+function parseJson(text: string, path: string, platform: NodeJS.Platform): unknown {
   try {
-    return JSON.parse(text)
+    return JSON.parse(platform === 'win32' && text.startsWith('\uFEFF') ? text.slice(1) : text)
   } catch (e) {
     // The parser's own message can quote the file's text, so only its position is kept.
     const at = /position (\d+)/.exec(e instanceof Error ? e.message : '')
@@ -202,9 +203,9 @@ function forbiddenKey(v: unknown, prefix: string): string | null {
 }
 
 /** Parses a project config. Throws ClientError: invalid_config (400) or config_forbidden (403). */
-export function parseProjectConfig(text: string, path: string): Parsed<ProjectConfig> {
+export function parseProjectConfig(text: string, path: string, platform: NodeJS.Platform = process.platform): Parsed<ProjectConfig> {
   const c = new Collector(`project:${path}`, path)
-  const root = parseJson(text, path)
+  const root = parseJson(text, path, platform)
   if (!isObj(root)) throw c.bad('', 'must be a JSON object')
   checkVersion(root, c)
   const key = forbiddenKey(root, '')
@@ -224,9 +225,9 @@ export function parseProjectConfig(text: string, path: string): Parsed<ProjectCo
 }
 
 /** Parses the user config; `home` expands a leading `~/` in a board entry's db. */
-export function parseUserConfig(text: string, path: string, home: string): Parsed<UserConfig> {
+export function parseUserConfig(text: string, path: string, home: string, platform: NodeJS.Platform = process.platform): Parsed<UserConfig> {
   const c = new Collector(`user:${path}`, path)
-  const root = parseJson(text, path)
+  const root = parseJson(text, path, platform)
   if (!isObj(root)) throw c.bad('', 'must be a JSON object')
   checkVersion(root, c)
   c.unknown(root, ['version', 'boards', 'default', 'allowUnsafeFs', 'tick', 'wake', 'daemon', 'auth', 'service'], '')

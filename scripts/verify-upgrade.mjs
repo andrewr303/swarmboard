@@ -135,10 +135,17 @@ function runChecked(cmd, args, opts) {
   return res
 }
 
+// Prefer the OS-bundled bsdtar (System32\tar.exe): under Git Bash a bare `tar.exe` resolves to Git for Windows'
+// GNU tar, which treats `C:\...` as a remote host:path and fails.
+function resolveWindowsTar() {
+  const systemTar = path.join(process.env['SystemRoot'] || 'C:\\Windows', 'System32', 'tar.exe')
+  return fs.existsSync(systemTar) ? systemTar : 'tar.exe'
+}
+
 function readTarballVersion(tarballPath, tmpDir) {
   const inspectDir = path.join(tmpDir, 'inspect-tarball')
   fs.mkdirSync(inspectDir, { recursive: true })
-  const tarBin = IS_WIN ? 'tar.exe' : 'tar'
+  const tarBin = IS_WIN ? resolveWindowsTar() : 'tar'
   runChecked(tarBin, ['-xzf', tarballPath, '-C', inspectDir], {
     cwd: tmpDir,
     env: process.env,

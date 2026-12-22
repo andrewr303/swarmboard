@@ -66,8 +66,9 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
     const db = join(dir, 'board.db')
     fs.writeFileSync(db, '', { mode: 0o600 })
 
-    const k1 = boardKeyFor(db)
-    const k2 = boardKeyFor(db)
+    // darwin semantics throughout (JS realpath), whatever host runs this: win32 would key on the native realpath.
+    const k1 = boardKeyFor(db, { platform: 'darwin' })
+    const k2 = boardKeyFor(db, { platform: 'darwin' })
     expect(k1.boardKey).toBe(k2.boardKey)
     expect(k1.boardKey).toHaveLength(20)
 
@@ -87,7 +88,8 @@ describe('V2-17 HOST-10 paths, env scrub, election, SIGKILL recovery, idle-exit 
       env: { LOCALAPPDATA: 'C:\\Users\\test\\AppData\\Local' },
     })
     expect(pWin.transport).toBe('pipe')
-    expect(pWin.socketPath).toBe(`\\\\.\\pipe\\swarmboard-${k1.boardKey}`)
+    // win32 keys hash the native (case-canonical) realpath; for this already-canonical path it equals the JS one.
+    expect(pWin.socketPath).toBe(`\\\\.\\pipe\\swarmboard-${boardKeyFor(db, { platform: 'win32' }).boardKey}`)
 
     const scrubbed = scrubDaemonEnv({
       PATH: '/usr/bin',

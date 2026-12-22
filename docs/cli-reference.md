@@ -62,7 +62,7 @@ swarmboard setup [--dry-run] [--skip-init] [--no-link-bin] [--no-shell] [--no-sk
 |---|---|
 | `--dry-run` | Preview planned changes without modifying any files or configs |
 | `--skip-init` | Skip initializing and seeding `~/.local/state/swarmboard/global/board.db` |
-| `--no-link-bin` | Do not symlink `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin` (or `.cmd` shims on Windows) |
+| `--no-link-bin` | Do not symlink `swarmboard`, `swarmboard-mcp`, and `swarmboard-daemon` into `~/.local/bin` (on Windows: native `.exe` launchers, or `.cmd` + extensionless shell shims as a fallback; see the README Windows notes) |
 | `--no-shell` | Do not add the `SWARMBOARD_DB` block to `~/.zshenv` |
 | `--no-skills` | Skip installing `~/.agents/skills/swarmboard/` and harness skill symlinks |
 | `--mcp` | Register `swarmboard-mcp` in detected harness MCP config files (opt-in, for harnesses whose sandboxed shell cannot write the board database). Without it, setup registers no MCP server and removes the `swarmboard` entries an earlier setup wrote; agents use `swarmboard <cmd> --as <profile>`. `--no-mcp` is accepted and is the default |
@@ -80,6 +80,7 @@ To update an existing installation without touching your board data or config, r
 - **Pre-update backup**: When an existing install and `board.db` are present, the updater runs the installed CLI's online `swarmboard backup` into `<stateDir>/backups/board-<UTC-timestamp>.db` before swapping binaries (and aborts untouched if backup fails unless `--no-backup` / `-NoBackup` is passed). Old backups are never deleted.
 - **Instruction prompt & flags**: The interactive command wrappers prompt whether to place the Swarmboard coordination block at the top of global `AGENTS.md` / `CLAUDE.md` files (non-TTY defaults yes). Pass `--instructions` / `--no-instructions` (`-Instructions` / `-NoInstructions` on Windows) to override non-interactively.
 - **Daemon restart**: After updating an existing install (before swap on Windows, after swap on POSIX), the updater stops any running background daemon so the next invocation starts the new version.
+- **Windows hardening**: The updater swaps the app directory with rename-based rollback (a locked app directory leaves the old install runnable), works from paths containing characters outside the ANSI code page, resolves relative `-Dir`/`-BinDir`/`-HomeDir` against the PowerShell location, and skips the final `pause` when `SWARMBOARD_NO_PAUSE=1`. `swarmboard daemon stop` mints a short-lived token for the Windows named pipe so it stops gracefully instead of waiting for a timeout and force-killing.
 - **Do not use `npm install -g swarmboard`**: the public npm `swarmboard` package is unrelated (`EUNSUPPORTEDPROTOCOL Unsupported URL Type "workspace:": workspace:*`). Always update via GitHub Releases or a source checkout of `andrewr303/swarmboard`.
 
 ### `swarmboard uninstall`

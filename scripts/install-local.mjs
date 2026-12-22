@@ -20,7 +20,10 @@ function parseArgs(argv) {
     skipInit: false,
     mcp: false,
     help: false,
-    home: process.env.HOME?.trim() || os.homedir(),
+    // win32: USERPROFILE is the profile dir the rest of Swarmboard (and Windows tools) use; HOME is often unset or MSYS-style there.
+    home:
+      (process.platform === 'win32' ? process.env.USERPROFILE?.trim() || process.env.HOME?.trim() : process.env.HOME?.trim()) ||
+      os.homedir(),
     repoRoot: DEFAULT_REPO_ROOT,
   }
   for (let i = 0; i < argv.length; i += 1) {

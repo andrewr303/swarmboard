@@ -36,6 +36,23 @@ function resolveTar() {
 }
 const TAR = resolveTar()
 
+// Windows tar.exe decodes its arguments in the ANSI code page, so a path with characters outside it (a `José ж`
+// profile holding %TEMP%, or such an --out dir) cannot appear on its command line. On win32 tar runs inside the
+// archive's folder and gets only the ASCII file name; the working directory reaches it through the wide-char API.
+function listTarEntries(archivePath) {
+  if (process.platform === 'win32') {
+    return execFileSync(TAR, ['-tzf', path.basename(archivePath)], {
+      cwd: path.dirname(archivePath),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  }
+  return execFileSync(TAR, ['-tzf', archivePath], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
 const REQUIRED_DIST_FILES = Object.freeze([
   'core.mjs',
   'core.d.mts',
@@ -256,16 +273,23 @@ export function buildRelease(argv = process.argv.slice(2)) {
 
     // 5. Pack standalone tarball
     if (fs.existsSync(standalonePath)) fs.unlinkSync(standalonePath)
-    execFileSync(TAR, ['-czf', standalonePath, '-C', stageParent, bundleFolderName], {
-      env: tarEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    if (process.platform === 'win32') {
+      // ASCII-only tar arguments (see listTarEntries): pack inside the stage dir, then copy the archive out with Node.
+      execFileSync(TAR, ['-czf', standaloneFilename, bundleFolderName], {
+        cwd: stageParent,
+        env: tarEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      fs.copyFileSync(path.join(stageParent, standaloneFilename), standalonePath)
+    } else {
+      execFileSync(TAR, ['-czf', standalonePath, '-C', stageParent, bundleFolderName], {
+        env: tarEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    }
 
     // Sanity-check tarball contents (no macOS ._ files, includes dist/bin/swarmboard.mjs + runtime deps)
-    const standaloneEntries = execFileSync(TAR, ['-tzf', standalonePath], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const standaloneEntries = listTarEntries(standalonePath)
       .split(/\r?\n/)
       .filter(Boolean)
     if (standaloneEntries.some((e) => path.basename(e).startsWith('._'))) {
@@ -306,10 +330,7 @@ export function buildRelease(argv = process.argv.slice(2)) {
       if (!fs.existsSync(npmPath)) {
         throw new Error(`npm pack did not create expected archive ${npmPath}`)
       }
-      const npmEntries = execFileSync(TAR, ['-tzf', npmPath], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
+      const npmEntries = listTarEntries(npmPath)
         .split(/\r?\n/)
         .filter(Boolean)
       for (const forbidden of ['package/src/', 'package/tests/', 'package/scripts/', 'package/.github/']) {

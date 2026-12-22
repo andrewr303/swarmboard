@@ -46,6 +46,20 @@ function Join-Paths {
   return [System.IO.Path]::Combine([string[]]$Parts)
 }
 
+function Resolve-UserPath {
+  # Resolve relative paths against the PowerShell location, not the process working directory: `cd`/Set-Location
+  # inside a session does not update [Environment]::CurrentDirectory, which GetFullPath would otherwise use.
+  # Trailing separators are dropped (except on a drive root) so "$Dir.new.<pid>" stays a sibling of $Dir.
+  param([Parameter(Mandatory = $true)][string]$PathValue)
+  $base = (Get-Location -PSProvider FileSystem).ProviderPath
+  $full = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($base, $PathValue))
+  $trimmed = $full.TrimEnd('\', '/')
+  if ($trimmed.Length -gt 0 -and $trimmed -ne [System.IO.Path]::GetPathRoot($full).TrimEnd('\', '/')) {
+    return $trimmed
+  }
+  return $full
+}
+
 $Repo = if ($env:SWARMBOARD_REPO) { $env:SWARMBOARD_REPO } else { 'andrewr303/swarmboard' }
 $VersionExplicit = (-not [string]::IsNullOrWhiteSpace($Version)) -or (-not [string]::IsNullOrWhiteSpace($env:SWARMBOARD_VERSION))
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -66,7 +80,7 @@ if ([string]::IsNullOrWhiteSpace($HomeDir)) {
   Write-Error '[swarmboard] error: could not determine user home directory; pass -HomeDir <path>'
   exit 1
 }
-$HomeDir = [System.IO.Path]::GetFullPath($HomeDir)
+$HomeDir = Resolve-UserPath $HomeDir
 
 if ([string]::IsNullOrWhiteSpace($Dir)) {
   if ($env:SWARMBOARD_INSTALL_DIR) {
@@ -75,7 +89,7 @@ if ([string]::IsNullOrWhiteSpace($Dir)) {
     $Dir = Join-Paths @($HomeDir, '.local', 'share', 'swarmboard', 'app')
   }
 }
-$Dir = [System.IO.Path]::GetFullPath($Dir)
+$Dir = Resolve-UserPath $Dir
 
 if ([string]::IsNullOrWhiteSpace($BinDir)) {
   if ($env:SWARMBOARD_BIN_DIR) {
@@ -84,7 +98,7 @@ if ([string]::IsNullOrWhiteSpace($BinDir)) {
     $BinDir = Join-Paths @($HomeDir, '.local', 'bin')
   }
 }
-$BinDir = [System.IO.Path]::GetFullPath($BinDir)
+$BinDir = Resolve-UserPath $BinDir
 
 $AppDataRoot = if ((-not $HomeOverridden) -and $env:APPDATA) {
   $env:APPDATA
@@ -137,6 +151,36 @@ function Invoke-Native {
     throw "Command failed (exit $code): $FilePath $($Arguments -join ' ')"
   }
   return $code
+}
+
+function Get-ErrorText {
+  # .NET method failures arrive wrapped ('Exception calling "Move" with "2" argument(s): ...'); report the cause.
+  param($ErrorRecord)
+  $ex = $ErrorRecord.Exception
+  if ($ex -is [System.Management.Automation.MethodInvocationException] -and $ex.InnerException) {
+    $ex = $ex.InnerException
+  }
+  return $ex.Message.TrimEnd('.', ' ')
+}
+
+function Move-DirectoryAtomic {
+  # [System.IO.Directory]::Move is one rename on the same volume: it moves the whole tree or throws and leaves the
+  # source untouched. (Move-Item falls back to copying item by item when the rename is refused, which can leave
+  # both directories half-populated.) Retry briefly so a transient lock from an antivirus scan does not fail it.
+  param(
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$Destination,
+    [int]$Attempts = 5
+  )
+  for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+    try {
+      [System.IO.Directory]::Move($Source, $Destination)
+      return
+    } catch {
+      if ($attempt -ge $Attempts) { throw }
+      Start-Sleep -Milliseconds 400
+    }
+  }
 }
 
 function Invoke-NodeWithHome {
@@ -282,6 +326,15 @@ function Get-Sha256Hex {
   }
 }
 
+function Invoke-WithoutProgress {
+  # The progress bar makes Invoke-WebRequest/Invoke-RestMethod several times slower on Windows PowerShell 5.1.
+  # Silence it only for the web call: this assignment is local to the function scope, so the caller's
+  # preference is back in effect as soon as the call returns.
+  param([Parameter(Mandatory = $true)][scriptblock]$Action)
+  $ProgressPreference = 'SilentlyContinue'
+  return (& $Action)
+}
+
 function Resolve-LatestTag {
   param([string]$Repository)
   $latestUrl = "https://github.com/$Repository/releases/latest"
@@ -302,7 +355,7 @@ function Resolve-LatestTag {
     # Fall back to GitHub API below
   }
   $headers = @{ 'User-Agent' = 'swarmboard-installer' }
-  $apiRes = Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "https://api.github.com/repos/$Repository/releases/latest"
+  $apiRes = Invoke-WithoutProgress { Invoke-RestMethod -UseBasicParsing -Headers $headers -Uri "https://api.github.com/repos/$Repository/releases/latest" }
   if ($apiRes -and $apiRes.tag_name) {
     return [string]$apiRes.tag_name
   }
@@ -345,17 +398,183 @@ function Add-ToUserPath {
   return $true
 }
 
+# The shim builders below mirror the bytes of buildWinCmdShim / buildWinShShim in src/host/win-bins.ts, which
+# `swarmboard setup` (run right after this script) uses; keep the two in step so setup finds them unchanged.
+
+function Test-AsciiText {
+  param([string]$Text)
+  return [regex]::IsMatch($Text, '^[\x00-\x7F]*$')
+}
+
+function Get-WinRelativePath {
+  # path.win32.relative(From, To) for two absolute, normalized paths: '' when equal, To itself when the roots differ.
+  param([string]$From, [string]$To)
+  $fromParts = @($From.TrimEnd('\') -split '\\')
+  $toParts = @($To.TrimEnd('\') -split '\\')
+  $rootCount = if ($From.StartsWith('\\')) { 4 } else { 1 }
+  if ($fromParts.Count -lt $rootCount -or $toParts.Count -lt $rootCount) { return $To }
+  for ($r = 0; $r -lt $rootCount; $r++) {
+    if (-not [string]::Equals($fromParts[$r], $toParts[$r], [System.StringComparison]::OrdinalIgnoreCase)) { return $To }
+  }
+  $common = 0
+  while ($common -lt $fromParts.Count -and $common -lt $toParts.Count -and
+    [string]::Equals($fromParts[$common], $toParts[$common], [System.StringComparison]::OrdinalIgnoreCase)) {
+    $common++
+  }
+  $segments = @()
+  for ($u = $common; $u -lt $fromParts.Count; $u++) { $segments += '..' }
+  for ($k = $common; $k -lt $toParts.Count; $k++) { $segments += $toParts[$k] }
+  return ($segments -join '\')
+}
+
+function Get-WinCmdShimText {
+  # Hardened CRLF <name>.cmd (write as UTF-8 without BOM). `(goto) 2>nul &` ends the batch before node runs, so
+  # `swarmboard uninstall` deleting this very file does not end in "The batch file cannot be found."; `%` in paths
+  # is doubled. cmd decodes batch lines in the console code page, so a non-ASCII target is reached through
+  # `%~dp0<ASCII relative path>` when possible, else by switching to code page 65001 for the line holding the
+  # UTF-8 path and restoring the caller's code page before node starts.
+  param([string]$Target, [string]$TargetBinDir)
+  $pct = $Target.Replace('%', '%%')
+  if (Test-AsciiText $Target) {
+    return "@echo off`r`n(goto) 2>nul & node `"$pct`" %*`r`n"
+  }
+  $lines = @('@echo off', 'setlocal')
+  $rel = Get-WinRelativePath -From $TargetBinDir -To $Target
+  if ($rel -and (-not [System.IO.Path]::IsPathRooted($rel)) -and (Test-AsciiText $rel)) {
+    $relTarget = '%~dp0' + $rel.Replace('%', '%%')
+    $lines += "if exist `"$relTarget`" (goto) 2>nul & node `"$relTarget`" %*"
+  }
+  $lines += 'for /f "tokens=2 delims=:." %%c in (''chcp'') do set "SB_CP=%%c"'
+  $lines += 'chcp 65001 >nul'
+  $lines += "(goto) 2>nul & chcp %SB_CP% >nul & node `"$pct`" %*"
+  return (($lines -join "`r`n") + "`r`n")
+}
+
+function Get-WinShShimText {
+  # Extensionless POSIX sh shim for Git Bash and hook commands (LF, UTF-8 without BOM). The path is forward-slashed
+  # and single-quoted, so `$`, backticks, `%`, `!` and spaces in Windows folder names stay literal.
+  param([string]$Target)
+  $quoted = $Target.Replace('\', '/').Replace("'", "'\''")
+  return "#!/bin/sh`n# swarmboard-managed-shim`nexec node '$quoted' `"`$@`"`n"
+}
+
+function Test-OwnShShim {
+  # An extensionless file is ours when it carries the managed marker or has the unmarked shape of the same shim.
+  param([string]$FilePath)
+  if (-not (Test-Path -LiteralPath $FilePath -PathType Leaf)) { return $false }
+  try {
+    $text = [System.IO.File]::ReadAllText($FilePath, (New-Object System.Text.UTF8Encoding($false)))
+  } catch {
+    return $false
+  }
+  if ($text.Length -gt 4096) { $text = $text.Substring(0, 4096) }
+  return ($text.Contains('# swarmboard-managed-shim') -or [regex]::IsMatch($text, '^#!/bin/sh\n(?:#[^\n]*\n)*exec node ''[^\n]*\.mjs'' "\$@"\n?$'))
+}
+
+function Write-ShimText {
+  # Writes UTF-8 without BOM, leaving an identical file untouched.
+  param([string]$FilePath, [string]$Text)
+  $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($Text)
+  if (Test-Path -LiteralPath $FilePath -PathType Leaf) {
+    $current = [System.IO.File]::ReadAllBytes($FilePath)
+    if ([Convert]::ToBase64String($current) -eq [Convert]::ToBase64String($bytes)) { return }
+  }
+  [System.IO.File]::WriteAllBytes($FilePath, $bytes)
+}
+
 function Write-WinCmdShims {
+  # Text launchers for each bin; `swarmboard setup` (run next unless -NoSetup) may add the native <name>.exe.
+  # - <name>.cmd (hardened, CRLF) is always written.
+  # - The extensionless sh shim is written only when there is no <name>.exe: MSYS treats `swarmboard` and
+  #   `swarmboard.exe` as one name, so they must never sit side by side (one of ours next to an .exe is removed).
+  # - An existing native <name>.exe / <name>.shim is never touched: the app path it runs does not change on update.
   param([string]$AppDirectory, [string]$TargetBinDir)
   if (-not (Test-Path -LiteralPath $TargetBinDir)) {
     New-Item -ItemType Directory -Path $TargetBinDir -Force | Out-Null
   }
-  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
   foreach ($binName in @('swarmboard', 'swarmboard-mcp', 'swarmboard-daemon')) {
     $targetMjs = Join-Paths @($AppDirectory, 'dist', 'bin', "$binName.mjs")
-    $shimPath = Join-Path $TargetBinDir "$binName.cmd"
-    $shimContent = "@echo off`r`nnode `"$targetMjs`" %*`r`n"
-    [System.IO.File]::WriteAllText($shimPath, $shimContent, $utf8NoBom)
+    Write-ShimText -FilePath (Join-Path $TargetBinDir "$binName.cmd") -Text (Get-WinCmdShimText -Target $targetMjs -TargetBinDir $TargetBinDir)
+    $shPath = Join-Path $TargetBinDir $binName
+    if (Test-Path -LiteralPath (Join-Path $TargetBinDir "$binName.exe") -PathType Leaf) {
+      if (Test-OwnShShim -FilePath $shPath) {
+        Remove-Item -LiteralPath $shPath -Force
+      }
+    } elseif ((Test-Path -LiteralPath $shPath) -and (-not (Test-OwnShShim -FilePath $shPath))) {
+      Write-Warn "$shPath is not a swarmboard shim; left in place (Git Bash runs it for '$binName')"
+    } else {
+      Write-ShimText -FilePath $shPath -Text (Get-WinShShimText -Target $targetMjs)
+    }
+  }
+}
+
+function Test-SwarmboardShimText {
+  # True when a .cmd shim runs one of our .mjs entry points, so uninstall never deletes a same-named file that
+  # belongs to something else.
+  param([string]$FilePath)
+  try {
+    $text = [System.IO.File]::ReadAllText($FilePath)
+  } catch {
+    return $false
+  }
+  return ($text -match 'swarmboard(-mcp|-daemon)?\.mjs')
+}
+
+function Remove-WinShims {
+  # Removes every shim variant a Swarmboard installer can leave in BinDir: <name>.cmd, the extensionless sh shim,
+  # the native <name>.exe launcher with its <name>.shim sidecar, and <name>.exe.old-* files left behind when a
+  # launcher was running during an update. A file that cannot be deleted (for example a launcher that is still
+  # running) is reported and skipped; it never fails the uninstall.
+  param([string]$TargetBinDir, [switch]$WhatIfMode)
+  if (-not (Test-Path -LiteralPath $TargetBinDir -PathType Container)) { return }
+  foreach ($binName in @('swarmboard', 'swarmboard-mcp', 'swarmboard-daemon')) {
+    $files = @()
+    $cmdShim = Join-Path $TargetBinDir "$binName.cmd"
+    if ((Test-Path -LiteralPath $cmdShim -PathType Leaf) -and (Test-SwarmboardShimText -FilePath $cmdShim)) {
+      $files += $cmdShim
+    }
+    $shShim = Join-Path $TargetBinDir $binName
+    if (Test-OwnShShim -FilePath $shShim) {
+      $files += $shShim
+    }
+    foreach ($nativeFile in @((Join-Path $TargetBinDir "$binName.exe"), (Join-Path $TargetBinDir "$binName.shim"))) {
+      if (Test-Path -LiteralPath $nativeFile -PathType Leaf) {
+        $files += $nativeFile
+      }
+    }
+    $stalePattern = '^' + [regex]::Escape($binName) + '\.exe\.old-\d+(-\d+)?$'
+    $staleLaunchers = @(Get-ChildItem -LiteralPath $TargetBinDir -File -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -match $stalePattern })
+    foreach ($stale in $staleLaunchers) {
+      $files += $stale.FullName
+    }
+    foreach ($file in $files) {
+      if ($WhatIfMode) {
+        Write-Log "[dry-run] would remove $file"
+        continue
+      }
+      try {
+        Remove-Item -LiteralPath $file -Force -ErrorAction Stop
+      } catch {
+        $removeErr = $_.Exception.Message
+        $movedAside = $null
+        if ($file.EndsWith('.exe', [System.StringComparison]::OrdinalIgnoreCase)) {
+          # A running launcher cannot be deleted but can be renamed, which frees the command name right away.
+          $aside = "$file.old-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+          try {
+            [System.IO.File]::Move($file, $aside)
+            $movedAside = $aside
+          } catch {
+            $movedAside = $null
+          }
+        }
+        if ($movedAside) {
+          Write-Warn "$file is still running; renamed it to $movedAside (delete that file once the process exits)"
+        } else {
+          Write-Warn "could not remove ${file}: $removeErr (close any running swarmboard process and delete it by hand)"
+        }
+      }
+    }
   }
 }
 
@@ -442,20 +661,15 @@ if ($Uninstall) {
     if ($DryRun) { $uArgs += '--dry-run' }
     if ($PurgeData) { $uArgs += '--purge-data' }
     Invoke-NodeWithHome -Arguments $uArgs -TargetHome $HomeDir | Out-Null
+    if (-not $DryRun) {
+      # An older CLI only knows its own .cmd shims; sweep any other shim variant this installer may have written.
+      Remove-WinShims -TargetBinDir $BinDir
+    }
     exit 0
   }
 
   Write-Log 'Swarmboard CLI not found; cleaning up local shims and app directory directly'
-  foreach ($binName in @('swarmboard', 'swarmboard-mcp', 'swarmboard-daemon')) {
-    $shimPath = Join-Path $BinDir "$binName.cmd"
-    if (Test-Path -LiteralPath $shimPath) {
-      if ($DryRun) {
-        Write-Log "[dry-run] would remove $shimPath"
-      } else {
-        Remove-Item -LiteralPath $shimPath -Force
-      }
-    }
-  }
+  Remove-WinShims -TargetBinDir $BinDir -WhatIfMode:$DryRun
   if ((Test-Path -LiteralPath $Dir) -and (-not (Test-Path -LiteralPath (Join-Path $Dir '.git')))) {
     if ($DryRun) {
       Write-Log "[dry-run] would remove $Dir"
@@ -554,7 +768,7 @@ try {
 
   # Source selection: explicit -Tarball, inside source checkout, or GitHub Releases
   if (-not [string]::IsNullOrWhiteSpace($Tarball)) {
-    $Tarball = [System.IO.Path]::GetFullPath($Tarball)
+    $Tarball = Resolve-UserPath $Tarball
     if (-not (Test-Path -LiteralPath $Tarball -PathType Leaf)) {
       Fail "Tarball not found: $Tarball"
     }
@@ -650,8 +864,10 @@ try {
       $headers = @{ 'User-Agent' = 'swarmboard-installer' }
 
       Write-Log "Downloading Swarmboard $tag from $Repo..."
-      Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "$baseUrl/$archiveName" -OutFile $ArchiveFile
-      Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsFile
+      Invoke-WithoutProgress {
+        Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "$baseUrl/$archiveName" -OutFile $ArchiveFile
+        Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsFile
+      } | Out-Null
 
       $expectedSha = $null
       foreach ($line in (Get-Content -LiteralPath $sumsFile)) {
@@ -673,10 +889,20 @@ try {
     }
   }
 
-  # Extract archive with built-in Windows tar.exe
+  # Extract archive with built-in Windows tar.exe. tar.exe decodes its arguments in the ANSI code page, so a path
+  # with characters outside it (a profile folder such as `José ж` holding %TEMP%, or a -Tarball path like that)
+  # cannot be passed on its command line. Copy the archive to an ASCII name inside $TmpRoot and run tar from there
+  # with relative ASCII arguments only; the working directory reaches tar through the wide-character API.
   $ExtractDir = Join-Path $TmpRoot 'extract'
   New-Item -ItemType Directory -Path $ExtractDir -Force | Out-Null
-  Invoke-Native -FilePath $TarExe -Arguments @('-xzf', $ArchiveFile, '-C', $ExtractDir) | Out-Null
+  $LocalArchive = Join-Path $TmpRoot 'archive.tar.gz'
+  Copy-Item -LiteralPath $ArchiveFile -Destination $LocalArchive -Force
+  Push-Location -LiteralPath $TmpRoot
+  try {
+    Invoke-Native -FilePath $TarExe -Arguments @('-xzf', 'archive.tar.gz', '-C', 'extract') | Out-Null
+  } finally {
+    Pop-Location
+  }
 
   $ExtractedRoot = $null
   foreach ($candidate in (Get-ChildItem -LiteralPath $ExtractDir -Directory)) {
@@ -703,8 +929,13 @@ try {
       Write-Log '[dry-run] would stop running Swarmboard daemon before swapping binaries'
     }
     Write-Log "[dry-run] would install standalone app into $Dir"
-    Write-Log "[dry-run] would write .cmd shims into $BinDir"
-    Add-ToUserPath -Directory $BinDir -WhatIfMode | Out-Null
+    Write-Log "[dry-run] would write .cmd and sh shims into $BinDir"
+    if ($HomeOverridden) {
+      # Matches the real run below, which never edits User PATH for an isolated -HomeDir install.
+      Write-Log '[dry-run] would leave User PATH unchanged (-HomeDir given)'
+    } else {
+      Add-ToUserPath -Directory $BinDir -WhatIfMode | Out-Null
+    }
     if (-not $NoSetup) {
       $drySetupArgs = @((Join-Paths @($ExtractedRoot, 'dist', 'bin', 'swarmboard.mjs')), 'setup', '--dry-run', '--home', $HomeDir, '--bin-dir', $BinDir)
       if (-not $ConfigureInstructions) { $drySetupArgs += '--no-instructions' }
@@ -739,7 +970,7 @@ try {
     }
   }
 
-  # Stop daemon BEFORE swapping on Windows so file locks do not block Move-Item
+  # Stop daemon BEFORE swapping on Windows so file locks do not block the directory rename
   if ($IsUpdate -and $ExistingDbInfo) {
     Write-Log 'Stopping any running Swarmboard daemon before swapping binaries...'
     $stopCode = Invoke-ExistingCli -MjsPath $ExistingCliMjs -CmdPath $ExistingCliCmd -Arguments @('daemon', 'stop', '--db', $ExistingDbInfo.Db) -Quiet -AllowFailure
@@ -748,7 +979,10 @@ try {
     }
   }
 
-  # Staged directory swap with rollback on failure
+  # Staged directory swap with rollback on failure. Both steps are whole-directory renames on one volume
+  # (Move-DirectoryAtomic), so each either completes or leaves its source untouched: a folder that is in use
+  # (a shell whose current directory is inside it, Explorer, an editor, a scanner) makes the swap fail cleanly
+  # with the old install still in place, instead of half-moving it.
   $InstallParent = [System.IO.Path]::GetDirectoryName($Dir)
   if (-not (Test-Path -LiteralPath $InstallParent)) {
     New-Item -ItemType Directory -Path $InstallParent -Force | Out-Null
@@ -758,32 +992,60 @@ try {
   if (Test-Path -LiteralPath $StageTarget) { Remove-Item -LiteralPath $StageTarget -Recurse -Force }
   if (Test-Path -LiteralPath $OldBackup) { Remove-Item -LiteralPath $OldBackup -Recurse -Force }
 
-  Copy-Item -LiteralPath $ExtractedRoot -Destination $StageTarget -Recurse -Force
+  # Stage beside $Dir. Renaming the extracted tree is instant when %TEMP% is on the same volume; otherwise copy it.
+  try {
+    try {
+      [System.IO.Directory]::Move($ExtractedRoot, $StageTarget)
+    } catch {
+      Copy-Item -LiteralPath $ExtractedRoot -Destination $StageTarget -Recurse -Force
+    }
+  } catch {
+    $stageErr = Get-ErrorText $_
+    if (Test-Path -LiteralPath $StageTarget) {
+      try { Remove-Item -LiteralPath $StageTarget -Recurse -Force -ErrorAction Stop } catch {}
+    }
+    Fail "Failed to stage the new app next to ${Dir}: $stageErr. The existing install was not changed."
+  }
 
   $movedOld = $false
   try {
     if (Test-Path -LiteralPath $Dir) {
-      Move-Item -LiteralPath $Dir -Destination $OldBackup -Force
+      Move-DirectoryAtomic -Source $Dir -Destination $OldBackup
       $movedOld = $true
     }
-    Move-Item -LiteralPath $StageTarget -Destination $Dir -Force
+    Move-DirectoryAtomic -Source $StageTarget -Destination $Dir
   } catch {
-    $swapErr = $_.Exception.Message
-    if ($movedOld -and (Test-Path -LiteralPath $OldBackup) -and (-not (Test-Path -LiteralPath $Dir))) {
-      try {
-        Move-Item -LiteralPath $OldBackup -Destination $Dir -Force
-      } catch {
-        # Best effort rollback
+    $swapErr = Get-ErrorText $_
+    $rollbackErr = $null
+    if ($movedOld) {
+      if (Test-Path -LiteralPath $Dir) {
+        $rollbackErr = "$Dir already exists"
+      } else {
+        try {
+          Move-DirectoryAtomic -Source $OldBackup -Destination $Dir
+        } catch {
+          $rollbackErr = Get-ErrorText $_
+        }
       }
     }
     if (Test-Path -LiteralPath $StageTarget) {
-      try { Remove-Item -LiteralPath $StageTarget -Recurse -Force } catch {}
+      try { Remove-Item -LiteralPath $StageTarget -Recurse -Force -ErrorAction Stop } catch {}
     }
-    Fail "Failed to move staged app into ${Dir}: $swapErr"
+    if ($rollbackErr) {
+      Fail "Failed to move the new app into ${Dir}: $swapErr. Restoring the previous install also failed ($rollbackErr); it is intact at $OldBackup. Rename that folder back to $Dir to recover."
+    }
+    if (-not (Test-Path -LiteralPath $Dir)) {
+      Fail "Could not move the new app into ${Dir}: $swapErr. Close anything using $InstallParent and run the installer again."
+    }
+    Fail "Could not replace ${Dir}: $swapErr. The existing install was left in place and still works. Close anything using that folder (a terminal whose current directory is inside it, Explorer windows, editors, running swarmboard processes) and run the installer again."
   }
 
   if (Test-Path -LiteralPath $OldBackup) {
-    try { Remove-Item -LiteralPath $OldBackup -Recurse -Force } catch {}
+    try {
+      Remove-Item -LiteralPath $OldBackup -Recurse -Force -ErrorAction Stop
+    } catch {
+      Write-Warn "could not delete the previous install at ${OldBackup}: $(Get-ErrorText $_) (it is no longer used; delete it by hand)"
+    }
   }
 
   # Write .cmd shims and ensure BinDir is on User PATH (never Machine PATH; skip User PATH for isolated -HomeDir)

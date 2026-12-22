@@ -1,0 +1,341 @@
+# scenario fresh-empty-home
+
+## initial fixture
+report:
+summary:
+exec calls: 0
+tree:
+  home/  dir
+  xdg/  dir
+files:
+
+## setup --dry-run
+report:
+  ok: true
+  dryRun: true
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [3]
+    {"name":"swarmboard","linkPath":"<HOME>/.local/bin/swarmboard","target":"<PKG>/dist/bin/swarmboard.mjs","status":"linked"}
+    {"name":"swarmboard-mcp","linkPath":"<HOME>/.local/bin/swarmboard-mcp","target":"<PKG>/dist/bin/swarmboard-mcp.mjs","status":"linked"}
+    {"name":"swarmboard-daemon","linkPath":"<HOME>/.local/bin/swarmboard-daemon","target":"<PKG>/dist/bin/swarmboard-daemon.mjs","status":"linked"}
+  binDirOnPath: true
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"created"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"created"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [2]
+      {"file":"<HOME>/.agents/skills/swarmboard/SKILL.md","status":"created"}
+      {"file":"<HOME>/.agents/skills/swarmboard/JOIN.md","status":"created"}
+    symlinks: [10]
+      {"harness":"claude","linkPath":"<HOME>/.claude/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"codex","linkPath":"<HOME>/.codex/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"gemini","linkPath":"<HOME>/.gemini/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"agy-cli","linkPath":"<HOME>/.gemini/config/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"cursor","linkPath":"<HOME>/.cursor/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"opencode","linkPath":"<HOME>/.config/opencode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"copilot","linkPath":"<HOME>/.copilot/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"pi","linkPath":"<HOME>/.pi/agent/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"andrewcode","linkPath":"<HOME>/.andrewcode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"commandcode","linkPath":"<HOME>/.commandcode/skills/swarmboard","status":"skipped-absent"}
+  mcp: [0]
+  instructions: [10]
+    {"path":"<HOME>/AGENTS.md","status":"created"}
+    {"path":"<HOME>/CLAUDE.md","status":"created"}
+    {"path":"<HOME>/.claude/CLAUDE.md","status":"skipped-absent"}
+    {"path":"<HOME>/.codex/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.gemini/GEMINI.md","status":"skipped-absent"}
+    {"path":"<HOME>/.config/opencode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.copilot/copilot-instructions.md","status":"skipped-absent"}
+    {"path":"<HOME>/.pi/agent/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.andrewcode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.commandcode/AGENTS.md","status":"skipped-absent"}
+  legacyCleanup: [0]
+  backups: [0]
+summary:
+  | [dry-run] Swarmboard setup complete (home=<HOME>)
+  |   bins: swarmboard=linked, swarmboard-mcp=linked, swarmboard-daemon=linked
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (created)
+  |   global-board: skipped
+  |   skills: canonical=SKILL.md:created, JOIN.md:created; symlinks=0 ()
+  |   instructions: 2 files (AGENTS.md:created, CLAUDE.md:created)
+exec calls: 0
+tree changes since previous stage: -0 +0
+
+## setup
+report:
+  ok: true
+  dryRun: false
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [3]
+    {"name":"swarmboard","linkPath":"<HOME>/.local/bin/swarmboard","target":"<PKG>/dist/bin/swarmboard.mjs","status":"linked"}
+    {"name":"swarmboard-mcp","linkPath":"<HOME>/.local/bin/swarmboard-mcp","target":"<PKG>/dist/bin/swarmboard-mcp.mjs","status":"linked"}
+    {"name":"swarmboard-daemon","linkPath":"<HOME>/.local/bin/swarmboard-daemon","target":"<PKG>/dist/bin/swarmboard-daemon.mjs","status":"linked"}
+  binDirOnPath: true
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"created"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"created"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [2]
+      {"file":"<HOME>/.agents/skills/swarmboard/SKILL.md","status":"created"}
+      {"file":"<HOME>/.agents/skills/swarmboard/JOIN.md","status":"created"}
+    symlinks: [10]
+      {"harness":"claude","linkPath":"<HOME>/.claude/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"codex","linkPath":"<HOME>/.codex/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"gemini","linkPath":"<HOME>/.gemini/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"agy-cli","linkPath":"<HOME>/.gemini/config/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"cursor","linkPath":"<HOME>/.cursor/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"opencode","linkPath":"<HOME>/.config/opencode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"copilot","linkPath":"<HOME>/.copilot/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"pi","linkPath":"<HOME>/.pi/agent/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"andrewcode","linkPath":"<HOME>/.andrewcode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"commandcode","linkPath":"<HOME>/.commandcode/skills/swarmboard","status":"skipped-absent"}
+  mcp: [0]
+  instructions: [10]
+    {"path":"<HOME>/AGENTS.md","status":"created"}
+    {"path":"<HOME>/CLAUDE.md","status":"created"}
+    {"path":"<HOME>/.claude/CLAUDE.md","status":"skipped-absent"}
+    {"path":"<HOME>/.codex/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.gemini/GEMINI.md","status":"skipped-absent"}
+    {"path":"<HOME>/.config/opencode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.copilot/copilot-instructions.md","status":"skipped-absent"}
+    {"path":"<HOME>/.pi/agent/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.andrewcode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.commandcode/AGENTS.md","status":"skipped-absent"}
+  legacyCleanup: [0]
+  backups: [0]
+summary:
+  | Swarmboard setup complete (home=<HOME>)
+  |   bins: swarmboard=linked, swarmboard-mcp=linked, swarmboard-daemon=linked
+  |   config: <HOME>/.config/swarmboard/config.json (created) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (created)
+  |   global-board: skipped
+  |   skills: canonical=SKILL.md:created, JOIN.md:created; symlinks=0 ()
+  |   instructions: 2 files (AGENTS.md:created, CLAUDE.md:created)
+exec calls: 0
+tree:
+  home/  dir
+  home/.agents/  dir
+  home/.agents/skills/  dir
+  home/.agents/skills/swarmboard/  dir
+  home/.agents/skills/swarmboard/JOIN.md  file  sha256:4d7666daddb05f03f85de3a8a20e6f3dfec2c1fdd8e36c6ab7f4aa23aa854e84  bytes=34  bom=0  eol=lf
+  home/.agents/skills/swarmboard/SKILL.md  file  sha256:7fbe2ab0357fc2a65320eb4fe652b9e3a15a13b3374406ecd9f73f2f9dab72e1  bytes=36  bom=0  eol=lf
+  home/.config/  dir
+  home/.config/swarmboard/  dir
+  home/.config/swarmboard/config.json  file  sha256:cd8974fdde14325fdbed1be599671054e360f8a9213177d4e4dc93746e6909bb  bytes=494  bom=0  eol=lf
+  home/.local/  dir
+  home/.local/bin/  dir
+  home/.local/bin/swarmboard  symlink -> <PKG>/dist/bin/swarmboard.mjs
+  home/.local/bin/swarmboard-daemon  symlink -> <PKG>/dist/bin/swarmboard-daemon.mjs
+  home/.local/bin/swarmboard-mcp  symlink -> <PKG>/dist/bin/swarmboard-mcp.mjs
+  home/.local/state/  dir
+  home/.local/state/swarmboard/  dir
+  home/.local/state/swarmboard/global/  dir
+  home/.zshenv  file  sha256:f6f49a2c27eebf5e713f84519e27902ae497ef1d1bb88214da5e5b9f89b4c820  bytes=114  bom=0  eol=lf
+  home/AGENTS.md  file  sha256:d82f2090b83af92b4396faaf5b081ce4c5b05a7f5747a5b50951e9520a387469  bytes=5116  bom=0  eol=lf
+  home/CLAUDE.md  file  sha256:d82f2090b83af92b4396faaf5b081ce4c5b05a7f5747a5b50951e9520a387469  bytes=5116  bom=0  eol=lf
+  xdg/  dir
+files:
+  --- home/.config/swarmboard/config.json
+  {
+    "version": 1,
+    "default": "global",
+    "boards": {
+      "global": {
+        "db": "~/.local/state/swarmboard/global/board.db",
+        "mode": "daemon"
+      }
+    },
+    "daemon": {
+      "idleExitS": 600,
+      "spawn": "on-demand"
+    },
+    "tick": "lease",
+    "wake": {
+      "watch": true,
+      "safetyPollMs": 1500
+    },
+    "auth": {
+      "enforce": false
+    },
+    "service": {
+      "tcp": {
+        "host": "127.0.0.1",
+        "port": 4180
+      },
+      "backup": {
+        "everyMin": 60,
+        "keep": 48
+      }
+    }
+  }
+  --- home/.zshenv
+  # swarmboard:env:start
+  export SWARMBOARD_DB="<HOME>/.local/state/swarmboard/global/board.db"
+  # swarmboard:env:end
+
+## setup (second run, idempotent)
+report:
+  ok: true
+  dryRun: false
+  home: "<HOME>"
+  packageRoot: "<PKG>"
+  repoRoot: "<PKG>"
+  bins: [3]
+    {"name":"swarmboard","linkPath":"<HOME>/.local/bin/swarmboard","target":"<PKG>/dist/bin/swarmboard.mjs","status":"unchanged"}
+    {"name":"swarmboard-mcp","linkPath":"<HOME>/.local/bin/swarmboard-mcp","target":"<PKG>/dist/bin/swarmboard-mcp.mjs","status":"unchanged"}
+    {"name":"swarmboard-daemon","linkPath":"<HOME>/.local/bin/swarmboard-daemon","target":"<PKG>/dist/bin/swarmboard-daemon.mjs","status":"unchanged"}
+  binDirOnPath: true
+  config: {"path":"<HOME>/.config/swarmboard/config.json","globalDbPath":"<HOME>/.local/state/swarmboard/global/board.db","status":"unchanged"}
+  zshenv: {"path":"<HOME>/.zshenv","status":"unchanged"}
+  globalBoard: {"db":"<HOME>/.local/state/swarmboard/global/board.db","status":"skipped"}
+  skills:
+    canonical: [2]
+      {"file":"<HOME>/.agents/skills/swarmboard/SKILL.md","status":"unchanged"}
+      {"file":"<HOME>/.agents/skills/swarmboard/JOIN.md","status":"unchanged"}
+    symlinks: [10]
+      {"harness":"claude","linkPath":"<HOME>/.claude/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"codex","linkPath":"<HOME>/.codex/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"gemini","linkPath":"<HOME>/.gemini/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"agy-cli","linkPath":"<HOME>/.gemini/config/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"cursor","linkPath":"<HOME>/.cursor/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"opencode","linkPath":"<HOME>/.config/opencode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"copilot","linkPath":"<HOME>/.copilot/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"pi","linkPath":"<HOME>/.pi/agent/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"andrewcode","linkPath":"<HOME>/.andrewcode/skills/swarmboard","status":"skipped-absent"}
+      {"harness":"commandcode","linkPath":"<HOME>/.commandcode/skills/swarmboard","status":"skipped-absent"}
+  mcp: [0]
+  instructions: [10]
+    {"path":"<HOME>/AGENTS.md","status":"unchanged"}
+    {"path":"<HOME>/CLAUDE.md","status":"unchanged"}
+    {"path":"<HOME>/.claude/CLAUDE.md","status":"skipped-absent"}
+    {"path":"<HOME>/.codex/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.gemini/GEMINI.md","status":"skipped-absent"}
+    {"path":"<HOME>/.config/opencode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.copilot/copilot-instructions.md","status":"skipped-absent"}
+    {"path":"<HOME>/.pi/agent/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.andrewcode/AGENTS.md","status":"skipped-absent"}
+    {"path":"<HOME>/.commandcode/AGENTS.md","status":"skipped-absent"}
+  legacyCleanup: [0]
+  backups: [0]
+summary:
+  | Swarmboard setup complete (home=<HOME>)
+  |   bins: swarmboard=unchanged, swarmboard-mcp=unchanged, swarmboard-daemon=unchanged
+  |   config: <HOME>/.config/swarmboard/config.json (unchanged) -> <HOME>/.local/state/swarmboard/global/board.db
+  |   zshenv: <HOME>/.zshenv (unchanged)
+  |   global-board: skipped
+  |   skills: canonical=SKILL.md:unchanged, JOIN.md:unchanged; symlinks=0 ()
+  |   instructions: 2 files (AGENTS.md:unchanged, CLAUDE.md:unchanged)
+exec calls: 0
+tree changes since previous stage: -0 +0
+
+## uninstall --dry-run
+report:
+  ok: true
+  dryRun: true
+  purgeData: false
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [7]
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard","status":"would-remove"}
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard-mcp","status":"would-remove"}
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard-daemon","status":"would-remove"}
+    {"kind":"instructions","target":"<HOME>/AGENTS.md","status":"would-remove"}
+    {"kind":"instructions","target":"<HOME>/CLAUDE.md","status":"would-remove"}
+    {"kind":"shell-env","target":"<HOME>/.zshenv","status":"would-remove"}
+    {"kind":"skill-canonical","target":"<HOME>/.agents/skills/swarmboard","status":"would-remove"}
+  preservedData: [2]
+    "<HOME>/.local/state/swarmboard"
+    "<HOME>/.config/swarmboard"
+summary:
+  | [dry-run] Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 7 item(s)
+  |     - [bin] <HOME>/.local/bin/swarmboard (would-remove)
+  |     - [bin] <HOME>/.local/bin/swarmboard-mcp (would-remove)
+  |     - [bin] <HOME>/.local/bin/swarmboard-daemon (would-remove)
+  |     - [instructions] <HOME>/AGENTS.md (would-remove)
+  |     - [instructions] <HOME>/CLAUDE.md (would-remove)
+  |     - [shell-env] <HOME>/.zshenv (would-remove)
+  |     - [skill-canonical] <HOME>/.agents/skills/swarmboard (would-remove)
+  |   preserved data (re-run with --purge-data to remove):
+  |     - <HOME>/.local/state/swarmboard
+  |     - <HOME>/.config/swarmboard
+exec calls: 0
+tree changes since previous stage: -0 +0
+
+## uninstall
+report:
+  ok: true
+  dryRun: false
+  purgeData: false
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [7]
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard","status":"removed"}
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard-mcp","status":"removed"}
+    {"kind":"bin","target":"<HOME>/.local/bin/swarmboard-daemon","status":"removed"}
+    {"kind":"instructions","target":"<HOME>/AGENTS.md","status":"removed"}
+    {"kind":"instructions","target":"<HOME>/CLAUDE.md","status":"removed"}
+    {"kind":"shell-env","target":"<HOME>/.zshenv","status":"removed"}
+    {"kind":"skill-canonical","target":"<HOME>/.agents/skills/swarmboard","status":"removed"}
+  preservedData: [2]
+    "<HOME>/.local/state/swarmboard"
+    "<HOME>/.config/swarmboard"
+summary:
+  | Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 7 item(s)
+  |     - [bin] <HOME>/.local/bin/swarmboard (removed)
+  |     - [bin] <HOME>/.local/bin/swarmboard-mcp (removed)
+  |     - [bin] <HOME>/.local/bin/swarmboard-daemon (removed)
+  |     - [instructions] <HOME>/AGENTS.md (removed)
+  |     - [instructions] <HOME>/CLAUDE.md (removed)
+  |     - [shell-env] <HOME>/.zshenv (removed)
+  |     - [skill-canonical] <HOME>/.agents/skills/swarmboard (removed)
+  |   preserved data (re-run with --purge-data to remove):
+  |     - <HOME>/.local/state/swarmboard
+  |     - <HOME>/.config/swarmboard
+exec calls: 0
+tree changes since previous stage: -9 +3
+  - home/.agents/skills/swarmboard/  dir
+  - home/.agents/skills/swarmboard/JOIN.md  file  sha256:4d7666daddb05f03f85de3a8a20e6f3dfec2c1fdd8e36c6ab7f4aa23aa854e84  bytes=34  bom=0  eol=lf
+  - home/.agents/skills/swarmboard/SKILL.md  file  sha256:7fbe2ab0357fc2a65320eb4fe652b9e3a15a13b3374406ecd9f73f2f9dab72e1  bytes=36  bom=0  eol=lf
+  - home/.local/bin/swarmboard  symlink -> <PKG>/dist/bin/swarmboard.mjs
+  - home/.local/bin/swarmboard-daemon  symlink -> <PKG>/dist/bin/swarmboard-daemon.mjs
+  - home/.local/bin/swarmboard-mcp  symlink -> <PKG>/dist/bin/swarmboard-mcp.mjs
+  - home/.zshenv  file  sha256:f6f49a2c27eebf5e713f84519e27902ae497ef1d1bb88214da5e5b9f89b4c820  bytes=114  bom=0  eol=lf
+  - home/AGENTS.md  file  sha256:d82f2090b83af92b4396faaf5b081ce4c5b05a7f5747a5b50951e9520a387469  bytes=5116  bom=0  eol=lf
+  - home/CLAUDE.md  file  sha256:d82f2090b83af92b4396faaf5b081ce4c5b05a7f5747a5b50951e9520a387469  bytes=5116  bom=0  eol=lf
+  + home/.zshenv  file  sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  bytes=0  bom=0  eol=none
+  + home/AGENTS.md  file  sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  bytes=0  bom=0  eol=none
+  + home/CLAUDE.md  file  sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  bytes=0  bom=0  eol=none
+changed file texts:
+  --- home/.zshenv
+  <no trailing newline>
+
+## uninstall --purge-data
+report:
+  ok: true
+  dryRun: false
+  purgeData: true
+  home: "<HOME>"
+  daemonStopped: false
+  removed: [2]
+    {"kind":"data","target":"<HOME>/.local/state/swarmboard","status":"removed"}
+    {"kind":"data","target":"<HOME>/.config/swarmboard","status":"removed"}
+  preservedData: [0]
+summary:
+  | Swarmboard uninstall complete (home=<HOME>)
+  |   removed: 2 item(s)
+  |     - [data] <HOME>/.local/state/swarmboard (removed)
+  |     - [data] <HOME>/.config/swarmboard (removed)
+exec calls: 0
+tree changes since previous stage: -4 +0
+  - home/.config/swarmboard/  dir
+  - home/.config/swarmboard/config.json  file  sha256:cd8974fdde14325fdbed1be599671054e360f8a9213177d4e4dc93746e6909bb  bytes=494  bom=0  eol=lf
+  - home/.local/state/swarmboard/  dir
+  - home/.local/state/swarmboard/global/  dir
+changed file texts:

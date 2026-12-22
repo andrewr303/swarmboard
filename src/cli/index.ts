@@ -54,6 +54,7 @@ import { cmdTasks } from './commands/tasks.ts'
 import { cmdTeam, cmdTemplate } from './commands/team.ts'
 import { cmdWatch } from './commands/watch.ts'
 import { COMMAND_HELP, MAIN_HELP } from './help.ts'
+import { decodeTextInput } from './text-input.ts'
 import {
   collectEnvSecrets,
   createFormatter,
@@ -73,7 +74,7 @@ export interface RunCliOptions {
   readonly io?: CliIo
 }
 
-export function createProcessIo(signal?: AbortSignal): CliIo {
+export function createProcessIo(signal?: AbortSignal, platform: NodeJS.Platform = process.platform): CliIo {
   return {
     stdout(text: string): void {
       process.stdout.write(text)
@@ -86,7 +87,7 @@ export function createProcessIo(signal?: AbortSignal): CliIo {
       for await (const chunk of process.stdin) {
         chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk)
       }
-      return Buffer.concat(chunks).toString('utf8')
+      return decodeTextInput(Buffer.concat(chunks), platform)
     },
     stdinIsTTY: Boolean(process.stdin.isTTY),
     stdoutIsTTY: Boolean(process.stdout.isTTY),

@@ -233,6 +233,21 @@ export function staleWakeupLock(lockPath: string): boolean {
 }
 
 /**
+ * True when an exclusive create of the .wakeup.lock failed because a Windows delete-pending file still has an open handle:
+ * win32 reports EPERM/EACCES there where POSIX (and win32 normally) report EEXIST. Always false off win32.
+ * Not exported: the core's public surface is pinned (tests/core/host0/public-surface.test.ts).
+ */
+function isWakeupLockPending(code: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32' && (code === 'EPERM' || code === 'EACCES')
+}
+
+/**
+ * How many retries (each sleeps 1-5 ms, so ~1 s on win32, the only platform where it applies) a win32 EPERM/EACCES from the lock create is treated as "held" before it is reported as
+ * a real error (about a second). Counted, not timed, so the core keeps reading the wall clock only where the design lists it.
+ */
+const WAKEUP_LOCK_PENDING_ATTEMPTS = 200
+
+/**
  * Removes the .wakeup.lock only if it is still the one `token` made: a holder whose lock another
  * writer broke (after the five-second fallback) must not remove the lock that writer holds now.
  * @internal
@@ -898,6 +913,7 @@ export class SqliteUnifiedStore implements StorageBackend {
     const start = Date.now()
     const token = wakeupLockToken()
     let lockFd: number | null = null
+    let pendingAttempts = 0
     while (lockFd === null) {
       try {
         lockFd = fs.openSync(lockPath, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_RDWR, 0o644)
@@ -905,7 +921,13 @@ export class SqliteUnifiedStore implements StorageBackend {
         fs.writeSync(lockFd, token)
       } catch (err) {
         const code = (err as { code?: string } | null)?.code
-        if (code !== 'EEXIST') {
+        // win32 only: a delete-pending lock reports EPERM/EACCES, not EEXIST. Held, retry (bounded), never "stale".
+        const pending = code !== 'EEXIST' && lockFd === null && isWakeupLockPending(code)
+        if (pending) {
+          pendingAttempts += 1
+          if (pendingAttempts > WAKEUP_LOCK_PENDING_ATTEMPTS) throw err
+        }
+        if (code !== 'EEXIST' && !pending) {
           if (lockFd !== null) {
             // Created, but its pid could not be written: it's ours to remove.
             fs.closeSync(lockFd)
@@ -917,7 +939,7 @@ export class SqliteUnifiedStore implements StorageBackend {
           }
           throw err
         }
-        if (staleWakeupLock(lockPath)) {
+        if (!pending && staleWakeupLock(lockPath)) {
           try {
             fs.unlinkSync(lockPath)
           } catch {

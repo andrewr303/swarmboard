@@ -1,0 +1,430 @@
+## swarmboard hook snippet claude --as claude
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "UserPromptSubmit": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --timeout 0s",
+  |             "timeout": 30
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet codex --as claude
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --timeout 0s",
+  |             "timeout": 30
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet andrewcode --as claude
+exit: 0
+stdout:
+  | # Add to ~/.andrewcode/config.toml (or .andrewcode/config.toml per project)
+  | # SessionStart is omitted because it is observation-only in AndrewCode (stdout is ignored);
+  | # UserPromptSubmit appends stdout to context and Stop feeds exit-2 stderr back to the model.
+  | [[hooks]]
+  | event = "UserPromptSubmit"
+  | command = "swarmboard hook brief --as claude"
+  | timeout = 10
+  | 
+  | [[hooks]]
+  | event = "Stop"
+  | command = "swarmboard hook rewake --as claude --timeout 0s"
+  | timeout = 30
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet octopus --as claude
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "UserPromptSubmit": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --timeout 0s",
+  |             "timeout": 30
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "TeammateIdle": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --ready-channel swarms/octo/work --timeout 0s",
+  |             "timeout": 15
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet copilot --as claude
+exit: 0
+stdout:
+  | {
+  |   "version": 1,
+  |   "hooks": {
+  |     "sessionStart": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook brief --as claude",
+  |         "timeoutSec": 10
+  |       }
+  |     ],
+  |     "postToolUse": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook post-tool --copilot --as claude",
+  |         "timeoutSec": 10
+  |       }
+  |     ],
+  |     "sessionEnd": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook session-end --as claude",
+  |         "timeoutSec": 5
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet claude --as claude --async
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "UserPromptSubmit": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --timeout 0s",
+  |             "timeout": 60,
+  |             "asyncRewake": true
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet claude --as claude --session-scoped
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "UserPromptSubmit": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "PostToolUse": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook post-tool --event PostToolUse --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --timeout 0s",
+  |             "timeout": 30
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "SessionEnd": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook session-end --as claude",
+  |             "timeout": 5
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet claude --as claude --channel repos/example/dev --timeout 30s
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude --channel repos/example/dev",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "UserPromptSubmit": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude --channel repos/example/dev",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --channel repos/example/dev --timeout 30s",
+  |             "timeout": 40
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet codex --as claude --ready-channel swarms/run1/work
+exit: 0
+stdout:
+  | {
+  |   "hooks": {
+  |     "SessionStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook brief --as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
+  |     "Stop": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook rewake --as claude --ready-channel swarms/run1/work --timeout 0s",
+  |             "timeout": 30
+  |           }
+  |         ]
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet octopus --as claude --json
+exit: 0
+stdout:
+  | {
+  |   "harness": "octopus",
+  |   "targetFile": "~/.claude/settings.json",
+  |   "format": "json",
+  |   "snippet": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"swarmboard hook brief --as claude\",\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"swarmboard hook brief --as claude\",\n            \"timeout\": 10\n          }\n        ]\n      }\n    ],\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"swarmboard hook rewake --as claude --timeout 0s\",\n            \"timeout\": 30\n          }\n        ]\n      }\n    ],\n    \"TeammateIdle\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"swarmboard hook rewake --as claude --ready-channel swarms/octo/work --timeout 0s\",\n            \"timeout\": 15\n          }\n        ]\n      }\n    ]\n  }\n}\n",
+  |   "notes": [
+  |     "Merge into ~/.claude/settings.json alongside Claude Octopus plugin hooks.",
+  |     "TeammateIdle checks #swarms/octo/work for unblocked Swarmboard tasks and exits 2 with metadata-only task IDs to keep idle workers moving.",
+  |     "Replace swarms/octo/work with your active run channel (e.g. from `swarmboard swarm init <run-id> --harness octopus`)."
+  |   ]
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet copilot
+exit: 0
+stdout:
+  | {
+  |   "version": 1,
+  |   "hooks": {
+  |     "sessionStart": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook brief --as copilot",
+  |         "timeoutSec": 10
+  |       }
+  |     ],
+  |     "postToolUse": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook post-tool --copilot --as copilot",
+  |         "timeoutSec": 10
+  |       }
+  |     ],
+  |     "sessionEnd": [
+  |       {
+  |         "type": "command",
+  |         "bash": "swarmboard hook session-end --as copilot",
+  |         "timeoutSec": 5
+  |       }
+  |     ]
+  |   }
+  | }
+  | 
+stderr:
+  | 
+
+## swarmboard hook snippet nope --as claude
+exit: 1
+stdout:
+  | 
+stderr:
+  | error [invalid_request]: usage: swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
+  | 

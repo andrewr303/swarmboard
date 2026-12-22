@@ -1,13 +1,15 @@
 // Tests for install.sh update/backup/flags flow, swarmboard-install-update.command,
 // Windows installer/updater scripts (swarmboard-install-update.cmd + install.ps1),
 // and release packaging of installer scripts. All execution runs in isolated temp directories.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildWinCmdShim, buildWinShShim, WIN_SH_SHIM_MARKER } from '../../src/host/win-bins.ts'
 import { IS_WIN } from '../platform.ts'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..', '..')
@@ -17,6 +19,10 @@ const INSTALL_COMMAND = path.join(REPO_ROOT, 'install.command')
 const INSTALL_PS1 = path.join(REPO_ROOT, 'install.ps1')
 const COMMAND_CMD = path.join(REPO_ROOT, 'swarmboard-install-update.cmd')
 const BUILD_RELEASE_SCRIPT = path.join(REPO_ROOT, 'scripts', 'build-release.mjs')
+const VERIFY_UPGRADE_SCRIPT = path.join(REPO_ROOT, 'scripts', 'verify-upgrade.mjs')
+// A folder name outside every single-byte ANSI code page (Latin, Cyrillic and CJK together): Windows tar.exe reads
+// its argv in that code page, so such a path must never reach its command line.
+const NON_ACP_NAME = 'Jos\u00e9 \u0436 \u674e'
 const PKG_VERSION = (JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as { version: string }).version
 
 const tmpDirs: string[] = []
@@ -27,7 +33,8 @@ afterAll(() => {
 })
 
 function mkTmp(prefix: string): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
+  // .native: the runner's TEMP is an 8.3 short path (RUNNER~1) that PowerShell and the launcher report in long form.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)))
   tmpDirs.push(dir)
   return dir
 }
@@ -85,7 +92,12 @@ describe('installer scripts syntax and platform contracts', () => {
     expect(raw).toContain('https://raw.githubusercontent.com/andrewr303/swarmboard/main/install.ps1')
     expect(raw).toContain('swarmboard-install.ps1')
     expect(raw).toContain('%TEMP%\\swarmboard-install.ps1')
-    expect(raw).toMatch(/\r\npause\r\n/i)
+    // Pauses by default (double-click keeps the window open); SWARMBOARD_NO_PAUSE opts out for automation,
+    // where `pause` would block forever on an open stdin pipe. The opt-out is documented in the header.
+    expect(raw).toMatch(/\r\nif not defined SWARMBOARD_NO_PAUSE pause\r\n/i)
+    expect(raw.split('setlocal')[0]).toContain('SWARMBOARD_NO_PAUSE=1')
+    // Download without the PowerShell 5.1 progress bar, which slows Invoke-WebRequest several times over.
+    expect(raw).toContain("$ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest")
   })
 
   it('install.ps1 declares required flags, PS 5.1 compatibility, backup/swap/User-PATH safety, and no Machine PATH edits', () => {
@@ -129,9 +141,34 @@ describe('installer scripts syntax and platform contracts', () => {
     )
     // Stop daemon BEFORE staged swap on Windows
     const daemonStopIdx = ps1.indexOf("'daemon', 'stop'")
-    const stagedSwapIdx = ps1.indexOf('Move-Item -LiteralPath $StageTarget -Destination $Dir')
+    const stagedSwapIdx = ps1.indexOf('Move-DirectoryAtomic -Source $StageTarget -Destination $Dir')
     expect(daemonStopIdx).toBeGreaterThan(0)
     expect(stagedSwapIdx).toBeGreaterThan(daemonStopIdx)
+    // The swap is two whole-directory renames with rollback, never Move-Item (which half-moves a folder in use).
+    expect(ps1).toContain('[System.IO.Directory]::Move($Source, $Destination)')
+    expect(ps1).toContain('Move-DirectoryAtomic -Source $Dir -Destination $OldBackup')
+    expect(ps1).toContain('Move-DirectoryAtomic -Source $OldBackup -Destination $Dir')
+    expect(ps1).not.toMatch(/Move-Item\s+-/)
+
+    // tar.exe reads argv in the ANSI code page: it only ever gets relative ASCII names, run from inside $TmpRoot.
+    expect(ps1).toContain("Invoke-Native -FilePath $TarExe -Arguments @('-xzf', 'archive.tar.gz', '-C', 'extract')")
+    expect(ps1).toContain('Push-Location -LiteralPath $TmpRoot')
+    // Downloads run without the progress bar; relative paths follow the PowerShell location.
+    expect(ps1).toContain("$ProgressPreference = 'SilentlyContinue'")
+    expect(ps1).toContain('Invoke-WithoutProgress {')
+    expect(ps1).toContain('(Get-Location -PSProvider FileSystem).ProviderPath')
+    for (const p of ['$HomeDir', '$Dir', '$BinDir', '$Tarball']) {
+      expect(ps1).toContain(`${p} = Resolve-UserPath ${p}`)
+    }
+    expect(ps1).not.toContain('GetFullPath($')
+
+    // Shim text mirrors buildWinCmdShim / buildWinShShim (src/host/win-bins.ts); the Windows flows compare bytes.
+    expect(buildWinCmdShim('C:\\a\\swarmboard.mjs')).toBe('@echo off\r\n(goto) 2>nul & node "C:\\a\\swarmboard.mjs" %*\r\n')
+    expect(ps1).toContain('return "@echo off`r`n(goto) 2>nul & node `"$pct`" %*`r`n"')
+    expect(ps1).toContain(`'for /f "tokens=2 delims=:." %%c in (''chcp'') do set "SB_CP=%%c"'`)
+    expect(ps1).toContain('"(goto) 2>nul & chcp %SB_CP% >nul & node `"$pct`" %*"')
+    expect(buildWinShShim('C:\\a\\swarmboard.mjs')).toBe(`#!/bin/sh\n${WIN_SH_SHIM_MARKER}\nexec node 'C:/a/swarmboard.mjs' "$@"\n`)
+    expect(ps1).toContain(`return "#!/bin/sh\`n${WIN_SH_SHIM_MARKER}\`nexec node '$quoted' \`"\`$@\`"\`n"`)
 
     // PowerShell 5.1 compatibility guards (no PS 7+ null-coalescing or -AsHashtable, TLS 1.2 + -UseBasicParsing)
     expect(ps1).not.toContain('-AsHashtable')
@@ -139,6 +176,19 @@ describe('installer scripts syntax and platform contracts', () => {
     expect(ps1).toContain('[Net.SecurityProtocolType]::Tls12')
     expect(ps1).toContain('-UseBasicParsing')
     expect(ps1).toContain('UTF8Encoding($false)')
+  })
+
+  it('release scripts keep their POSIX tar calls and give Windows tar.exe only System32 + ASCII arguments', () => {
+    const build = fs.readFileSync(BUILD_RELEASE_SCRIPT, 'utf8')
+    // POSIX invocations are unchanged; the win32 branch runs tar inside the folder with ASCII names only.
+    expect(build).toContain("execFileSync(TAR, ['-czf', standalonePath, '-C', stageParent, bundleFolderName], {")
+    expect(build).toContain("return execFileSync(TAR, ['-tzf', archivePath], {")
+    expect(build).toContain("execFileSync(TAR, ['-czf', standaloneFilename, bundleFolderName], {")
+    expect(build).toContain("execFileSync(TAR, ['-tzf', path.basename(archivePath)], {")
+    const verify = fs.readFileSync(VERIFY_UPGRADE_SCRIPT, 'utf8')
+    // Under Git Bash a bare `tar.exe` is GNU tar, which reads `C:\...` as host:path; win32 prefers System32\tar.exe.
+    expect(verify).toContain("const tarBin = IS_WIN ? resolveWindowsTar() : 'tar'")
+    expect(verify).toContain("path.join(process.env['SystemRoot'] || 'C:\\\\Windows', 'System32', 'tar.exe')")
   })
 
   it('scripts/build-release.mjs packages installer scripts alongside archives and includes them in SHA256SUMS.txt', () => {
@@ -428,23 +478,232 @@ describe.skipIf(!IS_WIN)('install.ps1 flows (isolated -HomeDir)', () => {
   let tarballPath = ''
 
   beforeAll(() => {
-    const relOut = mkTmp('sb-ps1-rel-')
+    // Stage (TEMP) and write (--out) the release under folders tar.exe cannot name in its ANSI argv, so this also
+    // proves build-release.mjs keeps such paths off tar's command line. Every test below installs from that path.
+    const relBase = mkTmp('sb-ps1-rel-')
+    const relOut = path.join(relBase, `out ${NON_ACP_NAME}`)
+    const stageTemp = path.join(relBase, `tmp ${NON_ACP_NAME}`)
+    fs.mkdirSync(stageTemp, { recursive: true })
     const raw = execFileSync(
       process.execPath,
       [BUILD_RELEASE_SCRIPT, '--skip-build', '--skip-npm-pack', '--out', relOut, '--json'],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: { ...process.env, TEMP: stageTemp, TMP: stageTemp } },
     )
     const report = JSON.parse(raw) as { artifacts: { kind: string; path: string }[] }
     tarballPath = report.artifacts.find((a) => a.kind === 'standalone')!.path
     expect(fs.existsSync(tarballPath)).toBe(true)
+    expect(fs.readdirSync(stageTemp)).toEqual([])
   }, 60_000)
 
-  const runPs1 = (args: string[]) =>
+  const runPs1 = (args: string[], env: Record<string, string> = {}) =>
     spawnSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', INSTALL_PS1, ...args],
-      { cwd: os.tmpdir(), encoding: 'utf8', timeout: 120_000, windowsHide: true },
+      { cwd: os.tmpdir(), encoding: 'utf8', timeout: 120_000, windowsHide: true, env: { ...process.env, ...env } },
     )
+
+  const cliVersion = (appDir: string) =>
+    spawnSync(process.execPath, [path.join(appDir, 'dist', 'bin', 'swarmboard.mjs'), '--version'], {
+      cwd: os.tmpdir(),
+      encoding: 'utf8',
+      windowsHide: true,
+    }).stdout
+
+  it('a swap blocked by a process inside the app dir fails cleanly and leaves the previous install runnable', async () => {
+    const root = mkTmp('sb-ps1-lock-')
+    const appDir = path.join(root, 'app')
+    const base = ['-Tarball', tarballPath, '-HomeDir', path.join(root, 'home'), '-Dir', appDir, '-BinDir', path.join(root, 'bin'), '-NoSetup']
+    const fresh = runPs1(base)
+    expect(fresh.status, `fresh stdout: ${fresh.stdout}\nstderr: ${fresh.stderr}`).toBe(0)
+    const fileCount = (dir: string) => fs.readdirSync(dir, { recursive: true }).length
+    const installedFiles = fileCount(appDir)
+    const leftovers = () => fs.readdirSync(root).filter((n) => /^app\.(new|old)\./.test(n))
+
+    // A process whose working directory is inside the app (a terminal cd'd into it) blocks renaming the folder.
+    const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      cwd: path.join(appDir, 'dist'),
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    try {
+      await once(holder, 'spawn')
+      const locked = runPs1(base)
+      expect(locked.status, `locked stdout: ${locked.stdout}`).toBe(1)
+      expect(locked.stdout).toContain(`Could not replace ${appDir}`)
+      expect(locked.stdout).toContain('The existing install was left in place and still works')
+      expect(fileCount(appDir)).toBe(installedFiles)
+      expect(cliVersion(appDir)).toContain(PKG_VERSION)
+      expect(leftovers()).toEqual([])
+    } finally {
+      holder.kill()
+    }
+    await once(holder, 'exit')
+
+    const retried = runPs1(base)
+    expect(retried.status, `retry stdout: ${retried.stdout}\nstderr: ${retried.stderr}`).toBe(0)
+    expect(cliVersion(appDir)).toContain(PKG_VERSION)
+    expect(leftovers()).toEqual([])
+  }, 180_000)
+
+  it('installs when %TEMP%, the tarball and the home folder are outside the ANSI code page', () => {
+    const root = path.join(mkTmp('sb-ps1-acp-'), NON_ACP_NAME)
+    const tempDir = path.join(root, 'Temp')
+    fs.mkdirSync(tempDir, { recursive: true })
+    const localTarball = path.join(root, 'rel.tar.gz')
+    fs.copyFileSync(tarballPath, localTarball)
+    const home = path.join(root, 'home')
+    const appDir = path.join(home, 'app')
+    const res = runPs1(['-Tarball', localTarball, '-HomeDir', home, '-Dir', appDir, '-BinDir', path.join(home, 'bin'), '-NoSetup'], {
+      TEMP: tempDir,
+      TMP: tempDir,
+    })
+    expect(res.status, `stdout: ${res.stdout}\nstderr: ${res.stderr}`).toBe(0)
+    expect(cliVersion(appDir)).toContain(PKG_VERSION)
+    expect(fs.readdirSync(tempDir)).toEqual([])
+  }, 120_000)
+
+  it('writes .cmd and sh shims byte-identical to win-bins.ts, never beside a native .exe, and usable under code page 437', () => {
+    const home = path.join(mkTmp('sb-ps1-shims-'), NON_ACP_NAME)
+    const appDir = path.join(home, '.local', 'share', 'swarmboard', 'app')
+    const binDir = path.join(home, '.local', 'bin')
+    fs.mkdirSync(binDir, { recursive: true })
+    // State from an earlier `swarmboard setup`: a native launcher + sidecar for `swarmboard`, with a stale sh shim of
+    // ours beside it; plus a foreign extensionless `swarmboard-daemon` that is not ours.
+    const exeBytes = Buffer.from('MZ stand-in for a compiled launcher')
+    fs.writeFileSync(path.join(binDir, 'swarmboard.exe'), exeBytes)
+    fs.writeFileSync(path.join(binDir, 'swarmboard.shim'), 'sidecar\n')
+    fs.writeFileSync(path.join(binDir, 'swarmboard'), buildWinShShim('C:\\old\\dist\\bin\\swarmboard.mjs'))
+    fs.writeFileSync(path.join(binDir, 'swarmboard-daemon'), '#!/bin/sh\necho another tool\n')
+
+    const res = runPs1(['-Tarball', tarballPath, '-HomeDir', home, '-Dir', appDir, '-BinDir', binDir, '-NoSetup'])
+    expect(res.status, `stdout: ${res.stdout}\nstderr: ${res.stderr}`).toBe(0)
+    const target = (name: string) => path.join(appDir, 'dist', 'bin', `${name}.mjs`)
+    for (const name of ['swarmboard', 'swarmboard-mcp', 'swarmboard-daemon']) {
+      expect(fs.readFileSync(path.join(binDir, `${name}.cmd`)).equals(Buffer.from(buildWinCmdShim(target(name), { binDir }), 'utf8')), name).toBe(true)
+    }
+    // Non-ASCII install path: the .cmd reaches the app through %~dp0 and an ASCII relative path.
+    expect(fs.readFileSync(path.join(binDir, 'swarmboard.cmd'), 'utf8')).toContain('"%~dp0..\\share\\swarmboard\\app\\dist\\bin\\swarmboard.mjs"')
+    expect(fs.readFileSync(path.join(binDir, 'swarmboard-mcp'), 'utf8')).toBe(buildWinShShim(target('swarmboard-mcp')))
+    // The native launcher is untouched and our sh shim beside it is gone (MSYS sees `swarmboard` and `swarmboard.exe`
+    // as one name); the foreign file is left alone with a warning.
+    expect(fs.readFileSync(path.join(binDir, 'swarmboard.exe')).equals(exeBytes)).toBe(true)
+    expect(fs.readFileSync(path.join(binDir, 'swarmboard.shim'), 'utf8')).toBe('sidecar\n')
+    expect(fs.existsSync(path.join(binDir, 'swarmboard'))).toBe(false)
+    expect(fs.readFileSync(path.join(binDir, 'swarmboard-daemon'), 'utf8')).toBe('#!/bin/sh\necho another tool\n')
+    expect(res.stdout).toContain('swarmboard-daemon is not a swarmboard shim; left in place')
+
+    // cmd decodes batch files in the console code page: the shim must still find the app under an OEM page (437).
+    // The caller's code page is restored on the same line; skip when there is no console to switch.
+    const comspec = process.env['ComSpec'] ?? 'cmd.exe'
+    const cp = /(\d+)/.exec(spawnSync(comspec, ['/d', '/c', 'chcp'], { encoding: 'utf8', windowsHide: true }).stdout ?? '')?.[1]
+    if (cp) {
+      const run = spawnSync(comspec, ['/d', '/c', `chcp 437 >nul & swarmboard.cmd --version & chcp ${cp} >nul`], {
+        cwd: binDir,
+        encoding: 'utf8',
+        windowsHide: true,
+      })
+      expect(run.stdout, run.stderr).toContain(`swarmboard ${PKG_VERSION}`)
+    }
+  }, 120_000)
+
+  it('resolves relative -Tarball/-HomeDir/-Dir/-BinDir against the PowerShell location, not the process cwd', () => {
+    const root = mkTmp('sb-ps1-relpath-')
+    fs.copyFileSync(tarballPath, path.join(root, 'rel.tar.gz'))
+    const q = (s: string) => `'${s.replace(/'/g, "''")}'`
+    const script = `Set-Location -LiteralPath ${q(root)}; & ${q(INSTALL_PS1)} -Tarball .\\rel.tar.gz -HomeDir .\\home -Dir .\\app\\ -BinDir bin -NoSetup -DryRun`
+    const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+      cwd: os.tmpdir(),
+      encoding: 'utf8',
+      timeout: 120_000,
+      windowsHide: true,
+    })
+    expect(res.status, `stdout: ${res.stdout}\nstderr: ${res.stderr}`).toBe(0)
+    expect(res.stdout).toContain(`Using local standalone archive: ${path.join(root, 'rel.tar.gz')}`)
+    // The trailing separator in `.\app\` is dropped, so the staging folders stay siblings of the app dir.
+    expect(/would install standalone app into (.+?)\r?\n/.exec(res.stdout)?.[1]).toBe(path.join(root, 'app'))
+    expect(res.stdout).toContain(path.join(root, 'bin'))
+    // A real -HomeDir run never edits User PATH, so the dry run must not claim it would.
+    expect(res.stdout).toContain('would leave User PATH unchanged (-HomeDir given)')
+    expect(res.stdout).not.toContain('to User PATH')
+  }, 120_000)
+
+  it('-Uninstall without a CLI removes every shim variant, keeps foreign files, and never fails on a running launcher', async () => {
+    const root = mkTmp('sb-ps1-unin-')
+    const appDir = path.join(root, 'app')
+    const binDir = path.join(root, 'bin')
+    fs.mkdirSync(appDir, { recursive: true })
+    fs.mkdirSync(binDir, { recursive: true })
+    const mjs = (name: string) => path.join(appDir, 'dist', 'bin', `${name}.mjs`)
+    const write = (name: string, text: string) => fs.writeFileSync(path.join(binDir, name), text)
+    write('swarmboard.cmd', `@echo off\r\nnode "${mjs('swarmboard')}" %*\r\n`)
+    write('swarmboard-daemon.cmd', `@echo off\r\nnode "${mjs('swarmboard-daemon')}" %*\r\n`)
+    write('swarmboard', `#!/bin/sh\nexec node '${mjs('swarmboard').replace(/\\/g, '/')}' "$@"\n`)
+    write('swarmboard.shim', `${mjs('swarmboard')}\n`)
+    write('swarmboard-mcp.shim', `${mjs('swarmboard-mcp')}\n`)
+    write('swarmboard-mcp', '#!/bin/sh\necho another tool\n') // foreign: kept
+    write('other.cmd', '@echo off\r\necho unrelated\r\n') // unrelated: kept
+    const ping = path.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'PING.EXE')
+    for (const name of ['swarmboard.exe', 'swarmboard-mcp.exe', 'swarmboard.exe.old-1700000000000']) {
+      fs.copyFileSync(ping, path.join(binDir, name))
+    }
+    // A launcher that is still running cannot be deleted; it is renamed aside instead and the uninstall succeeds.
+    const busy = spawn(path.join(binDir, 'swarmboard-mcp.exe'), ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+    try {
+      await once(busy, 'spawn')
+      const base = ['-Uninstall', '-HomeDir', path.join(root, 'home'), '-Dir', appDir, '-BinDir', binDir]
+      const dry = runPs1([...base, '-DryRun'])
+      expect(dry.status, `dry stdout: ${dry.stdout}\nstderr: ${dry.stderr}`).toBe(0)
+      expect(fs.readdirSync(binDir)).toHaveLength(10)
+
+      const res = runPs1(base)
+      expect(res.status, `stdout: ${res.stdout}\nstderr: ${res.stderr}`).toBe(0)
+      expect(res.stdout).toContain('Uninstall complete.')
+      expect(res.stdout).toContain('swarmboard-mcp.exe is still running; renamed it to')
+      const left = fs.readdirSync(binDir).sort()
+      expect(left.filter((n) => !/^swarmboard-mcp\.exe\.old-\d+$/.test(n))).toEqual(['other.cmd', 'swarmboard-mcp'])
+      expect(left).toHaveLength(3)
+      expect(fs.existsSync(appDir)).toBe(false)
+    } finally {
+      busy.kill()
+    }
+    await once(busy, 'exit')
+
+    // Once the launcher exits, the next uninstall sweeps the renamed copy too.
+    const again = runPs1(['-Uninstall', '-HomeDir', path.join(root, 'home'), '-Dir', appDir, '-BinDir', binDir])
+    expect(again.status, `again stdout: ${again.stdout}\nstderr: ${again.stderr}`).toBe(0)
+    expect(fs.readdirSync(binDir).sort()).toEqual(['other.cmd', 'swarmboard-mcp'])
+  }, 120_000)
+
+  it('swarmboard-install-update.cmd pauses by default and skips the pause when SWARMBOARD_NO_PAUSE is set', () => {
+    const root = mkTmp('sb-cmd-pause-')
+    const localTarball = path.join(root, 'rel.tar.gz')
+    fs.copyFileSync(tarballPath, localTarball)
+    const args = ['-Tarball', localTarball, '-HomeDir', path.join(root, 'home'), '-Dir', path.join(root, 'app'), '-BinDir', path.join(root, 'bin'), '-DryRun', '-NoSetup']
+    const line = [COMMAND_CMD, ...args].map((a) => (a.startsWith('-') ? a : `"${a}"`)).join(' ')
+    const run = (noPause: boolean) => {
+      const env: NodeJS.ProcessEnv = { ...process.env }
+      delete env['SWARMBOARD_NO_PAUSE']
+      if (noPause) env['SWARMBOARD_NO_PAUSE'] = '1'
+      // stdin is NUL here, so even the default `pause` returns at once instead of waiting for a key.
+      return spawnSync(process.env['ComSpec'] ?? 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], {
+        cwd: os.tmpdir(),
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 120_000,
+        windowsHide: true,
+        windowsVerbatimArguments: true,
+      })
+    }
+    const paused = run(false)
+    expect(paused.status, `stdout: ${paused.stdout}\nstderr: ${paused.stderr}`).toBe(0)
+    expect(paused.stdout).toContain('[dry-run] would install standalone app')
+    expect(paused.stdout).toContain('Press any key to continue')
+    const skipped = run(true)
+    expect(skipped.status, `stdout: ${skipped.stdout}\nstderr: ${skipped.stderr}`).toBe(0)
+    expect(skipped.stdout).toContain('[dry-run] would install standalone app')
+    expect(skipped.stdout).not.toContain('Press any key to continue')
+  }, 120_000)
 
   it('fresh install, then an update that backs up the board and keeps exactly one coordination note', () => {
     const home = mkTmp('sb-ps1-home-')
