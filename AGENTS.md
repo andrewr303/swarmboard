@@ -2,6 +2,22 @@
 
 These are instructions for working on this repository. `docs/skill/SKILL.md` and the instruction block in `src/host/setup.ts` are product text that setup installs for users. Change them only as a product change.
 
+## Skills
+
+At the start of every task, and again when the task changes, load each skill whose trigger matches before you act. Repo skills are in `.claude/skills/<name>/SKILL.md`, with the same copies in `.agents/skills/`.
+
+| When | Skill |
+| --- | --- |
+| Any coding task: writing, fixing, refactoring or reviewing code, or choosing a dependency | `ponytail` |
+| Reviewing a diff, branch, commit or PR | `ponytail-review` |
+| Auditing the repo or a folder, or asked what can be deleted | `ponytail-audit` |
+| Listing deferred `shortcut:` comments | `ponytail-debt` |
+| Asked what ponytail saves, or how to use it | `ponytail-gain`, `ponytail-help` |
+
+Run `ponytail-task-to-pr` only when the user calls it by name, because it pushes and posts on GitHub.
+
+For other work, check the skills your tool lists and the rest of these folders, and load the ones that fit. This file and the user's request override any skill, including on reply format, checks, review rounds and PR comments.
+
 ## Commands
 
 - Install: `pnpm install` (Node 22.18 or later)
