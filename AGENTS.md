@@ -26,6 +26,8 @@ For other work, check the skills your tool lists and the rest of these folders, 
 - Full gate before a PR: `pnpm check` (typecheck, build, test)
 - UI bundle only: `pnpm build:ui`
 
+Never use a macOS runner (`macos-*`, or a third-party macOS label) in a GitHub Actions workflow, and never start a workflow that has one. Run Mac and iOS checks locally on a Mac and put the result in the PR. CI therefore tests Linux and Windows only: run `pnpm check` on a Mac when a change can behave differently there.
+
 Some tests load `dist/`, which is gitignored. In a fresh checkout or after a source change, run `pnpm build` before the full suite, or packaging tests fail or check old code.
 
 The multi-process and timing tests (`tests/**/proc/` and the files CI runs in its second test step) can fail when the machine is busy. Before calling one a regression, rerun it alone with `pnpm exec vitest run --fileParallelism=false --maxWorkers=1 <file>`.
