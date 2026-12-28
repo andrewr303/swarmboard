@@ -164,7 +164,8 @@ Assemble a priority-packed, trust-quoted context packet (default ~4000 tokens) w
   who: `Usage: swarmboard who [channel] [--all] [--status <active|busy|idle|offline>] [-n|--limit N]`,
   presence: `Usage: swarmboard presence set <active|busy|idle|offline> [--channel <ch>] [--task <id>] [--note <t>] [--harness <h>] [--model <m>] [--ttl 120s]
        swarmboard presence list [channel] [--all]`,
-  wait: `Usage: swarmboard wait [channel|id] [--inbox] [--mentions [who]] [--re <id>] [-l k=v] [--after <cur>] [--timeout 20s] [--hook-rewake]
+  wait: `Usage: swarmboard wait [channel|id] [--inbox] [--mentions [who]] [--re <id>] [--by <who>] [-l k=v] [--after <cur>] [--timeout 20s] [--hook-rewake]
+With --inbox, --re watches a root's thread or direct replies to a specific reply. Use --by to select a sender.
 With --hook-rewake: exits 2 with a compact wake summary when new items arrive, exits 0 on quiet timeout.`,
   hook: `Usage: swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
        swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]

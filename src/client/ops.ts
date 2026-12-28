@@ -1364,7 +1364,7 @@ const RAW_OPS = {
     retry: 'in-process',
     wait: 'core',
     waitMaxS: 300,
-    errors: ['invalid_cursor'],
+    errors: ['invalid_cursor', 'message_not_found'],
     compat: null,
     since: PROTOCOL_VERSION,
     stability: 'stable',

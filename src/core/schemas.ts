@@ -1829,6 +1829,8 @@ export const NotificationsQuerySchema = z.strictObject({
 export type NotificationsQueryInput = z.input<typeof NotificationsQuerySchema>
 
 export const WaitNotificationsQuerySchema = NotificationsQuerySchema.extend({
+  re: Ref.optional(),
+  by: z.string().trim().min(1).max(256).optional(),
   wait: z.coerce.number().min(0).max(300).optional(),
 })
 export type WaitNotificationsQueryInput = z.input<typeof WaitNotificationsQuerySchema>

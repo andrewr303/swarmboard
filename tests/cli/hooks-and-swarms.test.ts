@@ -546,6 +546,7 @@ describe('Multi-harness swarm bootstrap & monitoring (`swarmboard swarm`)', () =
     expect(r1.kickoffMessageId).toBeTruthy()
     expect(r1.workerTemplate).toContain('{{item}}')
     expect(r1.workerTemplate).toContain('Blind-phase isolation')
+    expect(r1.workerTemplate).not.toContain('swarmboard ask --re')
     expect(r1.workerBriefs[0]?.brief).toContain('--as andrewcode-auth-v2-1')
 
     // 2. Second init is idempotent (0 channels created, groupStatus='existing', same kickoff ID)
@@ -564,6 +565,8 @@ describe('Multi-harness swarm bootstrap & monitoring (`swarmboard swarm`)', () =
     ])
     expect(init2.code, init2.stderr).toBe(0)
     const r2 = init2.json as typeof r1
+    expect(r2.workerBriefs[0]?.brief).toContain('swarmboard ask --re')
+    expect(r2.workerBriefs[0]?.brief).toContain('wait --inbox --re <ask-id> --by <peer> --timeout 20s --as andrewcode-auth-v2-1')
     expect(r2.channelsCreated).toEqual([])
     expect(r2.groupStatus).toBe('existing')
     expect(r2.kickoffMessageId).toBe(r1.kickoffMessageId)

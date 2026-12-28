@@ -156,6 +156,7 @@ import {
   recipientAliases,
   recipientKeysOf,
   requireHumanVerified,
+  matchActorRows,
   resolveActorRow,
   resolveMessageId,
   resolveRecipient,
@@ -9029,6 +9030,8 @@ export class BoardService {
       reason?: NotificationReason
       priority?: NotificationPriority
       channel?: string
+      re?: string
+      by?: string
       after?: string
       limit?: number
     },
@@ -9041,10 +9044,10 @@ export class BoardService {
     const keysJson = JSON.stringify(recipientKeysOf(caller))
     const unreadOnly = query.unreadOnly ?? true
     const limit = query.limit ?? 50
-    const afterIndex = query.after !== undefined ? cursorAt(query.after) : undefined
+    let afterIndex = query.after !== undefined ? cursorAt(query.after) : undefined
 
-    // Keep historical assignments available to mentions, wait and ack. Only the
-    // agent digest projects current work, before applying the page limit.
+    // Keep historical assignments available to mentions and ack. The agent digest
+    // and unread waits show current work, before applying the page limit.
     const scope = channelScopeSql('channel', query.channel)
     const recipients = 'recipient IN (SELECT value FROM json_each(?))'
     const conditions = [recipients, scope.sql]
@@ -9054,9 +9057,36 @@ export class BoardService {
           AND t.for_actor = n.recipient AND t.state IN ('waiting', 'ready', 'claimed', 'blocked')
       ))`)
     }
-    const where = [...conditions]
+    const where = [...conditions, 'log_index <= ?']
     const baseParams = [keysJson, ...scope.params]
-    const params: (string | number)[] = [...baseParams]
+    const params: (string | number)[] = [...baseParams, head]
+    if (query.re !== undefined) {
+      const target = this.loadStoredMessage(resolveMessageId(this.store.db, query.re))
+      if (!target || !access.readable(target.channel)) throw this.messageNotFoundError(query.re)()
+      afterIndex = Math.max(afterIndex ?? 0, target.id)
+      // Separate concurrent questions on the same task. A root watches the whole thread.
+      const answers = target.re === null
+        ? 'root_id = ?'
+        : '(root_id = ? AND EXISTS (SELECT 1 FROM board_messages m WHERE m.id = n.message_id AND m.reply_to = ?))'
+      // A peer often answers a DM with a new DM, which starts its own thread in the same channel.
+      where.push('message_id > ?', target.channel.startsWith('dm/')
+        ? `(${answers} OR (channel = ? AND message_id = root_id))`
+        : answers)
+      params.push(target.id, target.re ?? target.id)
+      if (target.re !== null) params.push(target.id)
+      if (target.channel.startsWith('dm/')) params.push(target.channel)
+    }
+    if (query.by !== undefined) {
+      const peers = matchActorRows(this.store.db, query.by)
+      if (peers.length > 1) {
+        throw badRequest(
+          `"${query.by}" can mean ${peers.map((p) => `@${p.handle}`).join(', ')}: give the full handle`,
+          'ambiguous_actor',
+        )
+      }
+      where.push('by_actor = ?')
+      params.push(peers[0]?.id ?? '')
+    }
     if (unreadOnly) where.push('acked_at IS NULL')
     if (query.reason !== undefined) {
       where.push('reason = ?')
@@ -9142,7 +9172,8 @@ export class BoardService {
     }
     return {
       notifications,
-      cursor: String(head),
+      // Forward readers resume at the last item delivered, not past the rest of a burst.
+      cursor: String(afterIndex !== undefined && notifications.length === limit ? notifications.at(-1)!.logIndex : head),
       unread,
       urgent,
     }
@@ -9431,7 +9462,9 @@ export class BoardService {
   ): Promise<NotificationsPage> {
     const { caller: access, raw: rawAccess } = this.requireAdmitted(caller)
     const query = WaitNotificationsQuerySchema.parse(rawQuery)
-    const initial = this.queryNotifications(caller, access, query)
+    // An assignment nobody can act on any more must not end a wait at once.
+    const view = query.unreadOnly === false ? 'history' : 'inbox'
+    const initial = this.queryNotifications(caller, access, query, view)
     const waitMs = Math.round((query.wait ?? 0) * 1000)
     if (initial.notifications.length > 0 || waitMs <= 0 || signal?.aborted) {
       return initial
@@ -9453,7 +9486,7 @@ export class BoardService {
         if (!stop()) return
         try {
           const liveAccess = this.withPrivateAcl(caller, rawAccess)
-          resolve(this.queryNotifications(caller, liveAccess, query))
+          resolve(this.queryNotifications(caller, liveAccess, query, view))
         } catch {
           resolve({ notifications: [], cursor: String(lastCheckedHead), unread: initial.unread, urgent: initial.urgent })
         }
@@ -9465,7 +9498,7 @@ export class BoardService {
           if (head <= lastCheckedHead) return
           lastCheckedHead = head
           const liveAccess = this.withPrivateAcl(caller, rawAccess)
-          const page = this.queryNotifications(caller, liveAccess, query)
+          const page = this.queryNotifications(caller, liveAccess, query, view)
           if (page.notifications.length > 0 && stop()) {
             resolve(page)
           }
@@ -9521,7 +9554,7 @@ export class BoardService {
     return {
       actor: caller.actor.id,
       profile: caller.profile,
-      cursor: String(this.store.getHeadIndex()),
+      cursor: notifPage.cursor,
       unreadNotifications: notifPage.unread,
       urgentCount: notifPage.urgent,
       notifications: notifPage.notifications,

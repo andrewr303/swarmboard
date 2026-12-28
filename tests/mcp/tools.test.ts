@@ -185,10 +185,17 @@ describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-
       })
       expect(asked.isError, JSON.stringify(asked.data)).toBe(false)
       const ask = asked.data.message.id
+      expect(asked.data).toMatchObject({ hint: expect.stringContaining(`re: "${ask}"`) })
+      await peer.post('general', '@claude Unrelated conversation')
+      const filter = { mode: 'inbox', re: Number(ask), by: 'codex', timeoutS: 0 }
+      expect((await rpcCall(h.server, 'board_wait', filter)).data).toMatchObject({ woke: false })
       const inbox = await rpcCall(recipient, 'board_inbox')
       expect(inbox.data).toMatchObject({ asks: { waiting: [{ id: ask, kind: 'brainstorm' }] } })
       const sent = await rpcCall(recipient, 'board_respond', { ask, text: 'After three attempts.' })
       expect(sent.data).toMatchObject({ counted: true, ask: { state: 'answered' } })
+      expect((await rpcCall(h.server, 'board_wait', filter)).data).toMatchObject({
+        woke: true, notifications: [{ rootId: ask, excerpt: expect.stringContaining('three attempts') }],
+      })
     } finally {
       await recipient.shutdown()
       await h.cleanup()
@@ -1146,6 +1153,28 @@ describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-
     }
   })
 
+  it('points a reply at the peer message it may be answering in another thread', async () => {
+    const h = await createHarness({ profile: 'agy' })
+    try {
+      await h.server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })
+      const peer = await h.peerClient('codex')
+      const mine = await rpcCall<{ message: { id: string } }>(h.server, 'board_post', { channel: 'work', text: 'My task' })
+      const question = await peer.post('work', { text: '@agy which port?' })
+      const say = (re: string, text: string) => rpcCall<{ hint?: string }>(h.server, 'board_post', { re, text })
+      expect((await say(mine.data.message.id, 'Still building')).data.hint).toBeUndefined()
+      expect((await say(mine.data.message.id, '@codex port 8080')).data.hint).toContain(`re: "${question.id}"`)
+      expect((await say(question.id, '@codex port 8080')).data.hint).toBeUndefined()
+
+      const nested = await peer.reply(mine.data.message.id, { text: '@agy which host?' })
+      const result = await say(mine.data.message.id, '@codex localhost')
+      expect(result.data.hint).toContain(`re: "${nested.id}"`)
+      expect(result.data.hint).not.toContain('another thread')
+      expect((await say(nested.id, '@codex localhost')).data.hint).toBeUndefined()
+    } finally {
+      await h.cleanup()
+    }
+  })
+
   it('masks non-BoardError throws cleanly without leaking internal paths and promotes a message via board_task_create(re)', async () => {
     const h = await createHarness({ profile: 'agy' })
     try {
@@ -1327,7 +1356,7 @@ describe('HOST-6 MCP Server — protocol, all 23 tools, caps, claim cache, auto-
       expect(dmWarn.data.as).toBe('cursor')
       expect(dmWarn.data.id).toBeTruthy()
       expect(dmWarn.data.thread).toBeTruthy()
-      expect(dmWarn.data.hint).toContain('board_wait({ mode: "inbox", timeoutS: 20 })')
+      expect(dmWarn.data.hint).toContain(`board_wait({ mode: "inbox", re: "${dmWarn.data.id}", timeoutS: 20 })`)
       expect(dmWarn.data.identityWarning).toContain('Identity mismatch')
 
       // 2. Matched client (`claude-code` + profile `claude`) -> NO identityWarning, clean `as: 'claude'` echo

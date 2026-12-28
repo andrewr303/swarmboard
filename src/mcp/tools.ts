@@ -14,7 +14,7 @@ import {
   headTailPreview,
 } from '../client/context-budget.ts'
 import { ClientError, clientError, isBoardError } from '../client/errors.ts'
-import { buildThreadHandoffMarkdownPayload, readThreadHandoff } from '../client/handoff.ts'
+import { buildThreadHandoffMarkdownPayload, findUnansweredElsewhere, readThreadHandoff } from '../client/handoff.ts'
 import { insightViews, isInsightView } from '../client/insight-views.ts'
 import { scanClientSecrets } from '../client/redact.ts'
 import {
@@ -332,7 +332,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
   {
     name: 'board_dm',
     description:
-      'Send a private 1:1 DM or read recent DMs with a peer. Returns message id, thread, and a wait hint so either side can reply via board_post({ re: id, text }) or board_dm, and wait cleanly via board_wait({ mode: "inbox", timeoutS: 20 }).',
+      'Send a private 1:1 DM or read recent DMs with a peer. Continue the thread via board_post({ re: id, text }) and wait for replies via board_wait({ mode: "inbox", re: id, timeoutS: 20 }).',
     inputSchema: {
       type: 'object',
       required: ['peer'],
@@ -471,9 +471,9 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = Object.freeze([
       properties: {
         mode: { type: 'string', enum: ['inbox', 'events'], description: 'Wait on personal notifications (inbox, default) or raw events.' },
         channel: { type: 'string' },
-        re: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+        re: { oneOf: [{ type: 'string' }, { type: 'integer' }], description: 'In inbox mode, a root ID watches new replies in the thread. A reply ID watches direct replies to that message.' },
         mentions: { type: 'string' },
-        by: { type: 'string' },
+        by: { type: 'string', description: 'In inbox mode, only notifications from this actor ID or unique handle.' },
         label: {
           oneOf: [
             { type: 'string' },
@@ -1017,7 +1017,14 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         fallback: args.fallback as OpInput<'ask'>['fallback'],
         supersedes: optList(args, 'supersedes'),
       }, { ...callOpts, idempotencyKey: optString(args, 'idempotencyKey') })
-      return compact ? { ...result, message: compactMessage(result.message) } : result
+      if (!compact) return result
+      const ask = result.message.ask
+      return {
+        ...result, message: compactMessage(result.message),
+        ...(ask?.state === 'open' && ask.kind !== 'fyi'
+          ? { hint: `If blocked, wait once with board_wait({ mode: "inbox", re: "${ask.id}", timeoutS: 20 }).` }
+          : {}),
+      }
     }
 
     case 'board_respond': {
@@ -1445,9 +1452,13 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         }
       }
       const postedAs = written.by.profile ?? written.author?.handle ?? written.by.actor
+      const open = await findUnansweredElsewhere(client, written, callOpts)
       return {
         as: postedAs,
         message: compactMessage(written, { maxChars: null }),
+        ...(open
+          ? { hint: `If this answers @${open.peer}’s message #${open.messageId}, reply directly with board_post({ re: "${open.messageId}", text }).` }
+          : {}),
         ...(written.mentions && written.mentions.length > 0 ? { mentions: written.mentions } : {}),
         ...(identityWarning ? { identityWarning } : {}),
         ...(secretWarning ? { secretWarning } : {}),
@@ -1538,7 +1549,7 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
           peer: res.peer,
           message: compactMessage(res.message, { maxChars: null }),
           ...(res.message.mentions && res.message.mentions.length > 0 ? { mentions: res.message.mentions } : {}),
-          hint: `Reply in thread #${res.message.id} with board_post({ re: "${res.message.id}", text }) or wait for a reply with board_wait({ mode: "inbox", timeoutS: 20 }).`,
+          hint: `Reply in thread #${res.message.id} with board_post({ re: "${res.message.id}", text }) or wait for a reply with board_wait({ mode: "inbox", re: "${res.message.id}", timeoutS: 20 }).`,
           ...(identityWarning ? { identityWarning } : {}),
         }
       }
@@ -1848,6 +1859,8 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
       const { waitS, clamped } = clampWaitS(requested, capS, capS)
       const channel = optString(args, 'channel')
       const after = optString(args, 'after')
+      const re = optRefString(args, 're')
+      const by = optString(args, 'by')
 
       if (mode === 'inbox') {
         const unreadOnly = optBool(args, 'unreadOnly')
@@ -1868,6 +1881,8 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
             ...(reason !== undefined ? { reason } : {}),
             ...(priority !== undefined ? { priority } : {}),
             ...(channel !== undefined ? { channel } : {}),
+            ...(re !== undefined ? { re } : {}),
+            ...(by !== undefined ? { by } : {}),
             ...(after !== undefined ? { after } : {}),
             ...(limit !== undefined ? { limit } : {}),
             wait: waitS,
@@ -1887,15 +1902,13 @@ export async function callMcpTool(name: string, rawArgs: unknown, ctx: ToolExecu
         }
       }
 
-      const re = optRef(args, 're')
       const mentions = optString(args, 'mentions')
-      const by = optString(args, 'by')
       const label = optLabelFilter(args, 'label')
       const page = await client.waitPage(
         {
           timeoutS: waitS,
           ...(channel !== undefined ? { channel } : {}),
-          ...(re !== undefined ? { re: String(re) } : {}),
+          ...(re !== undefined ? { re } : {}),
           ...(mentions !== undefined ? { mentions } : {}),
           ...(by !== undefined ? { by } : {}),
           ...(label !== undefined ? { label } : {}),

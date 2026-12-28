@@ -67,6 +67,7 @@ describe('instruction block is placed at the beginning of each file', () => {
       expect(text, file).toContain('--json')
       expect(text, file).toMatch(/swarmboard ask --re [^`]+--to [^`]+--kind brainstorm/)
       expect(text, file).toContain('swarmboard respond')
+      expect(text, file).toMatch(/swarmboard wait --inbox [^`]*--re [^`]+--by /)
       expect(text, file).toContain('--verdict')
       expect(text, file).toContain('--text ')
       expect(text, file).toContain('swarmboard tasks complete')

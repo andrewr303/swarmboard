@@ -484,6 +484,75 @@ describe('V2-04 & V2-05: @groups, @channel/@here fanout cap, unseen mentions & e
 })
 
 describe('V2-06: Real-time waitNotifications (in-process + cross-connection external pump)', () => {
+  it('continues a burst at the last delivered notification, even with unrelated log entries', async () => {
+    const board = new BoardService(openStore(':memory:'))
+    const after = board.getAgentInbox(codex).cursor
+    const ids = ['one', 'two', 'three'].map(text =>
+      board.postMessage(agy, { channel: 'dev', text: '@codex ' + text }).message.id)
+    board.postMessage(agy, { channel: 'dev', text: 'unrelated' })
+    const first = await board.waitNotifications(codex, { after, limit: 2 })
+    const rest = await board.waitNotifications(codex, { after: first.cursor, limit: 2 })
+    expect([...first.notifications, ...rest.notifications].map(n => n.messageId)).toEqual(ids)
+    expect(rest.cursor).toBe(board.getAgentInbox(codex).cursor)
+    expect(board.listNotifications(codex, { limit: 1 }).notifications[0]?.messageId).toBe(ids[2])
+  })
+
+  it('waits for the chosen peer on one question without consuming sibling replies or prior mail', async () => {
+    const board = new BoardService(openStore(':memory:'))
+    const root = board.postMessage(agy, { channel: 'dev', text: 'Release' }).message
+    const question = board.postMessage(codex, { re: root.id, text: 'Which version?' }).message
+    board.postMessage(claude, { re: root.id, text: '@codex unrelated update' })
+    board.postMessage(agy, { re: question.id, text: 'I will check.' })
+    const query = { re: '#' + question.id, by: '@claude', channel: 'dev' }
+    const waiting = board.waitNotifications(codex, { ...query, wait: 2 })
+    board.postMessage(claude, { channel: 'dev', text: '@codex unrelated thread' })
+    const answer = board.postMessage(claude, { re: question.id, text: '@codex use v2' }).message
+    const page = await waiting
+    expect(page.notifications.map(n => n.messageId)).toEqual([answer.id])
+    expect((await board.waitNotifications(codex, { ...query, after: page.cursor })).notifications).toEqual([])
+    expect((await board.waitNotifications(agy, { re: root.thread, by: 'claude' })).notifications).toHaveLength(2)
+    expect(board.countNotifications(codex).unread).toBe(4)
+    const dm = board.ensureDm(agy, { peer: 'claude' })
+    const hidden = board.postMessage(agy, { channel: dm.channel.path, text: 'private' }).message
+    await expect(board.waitNotifications(narrowedCodex, { re: hidden.id })).rejects.toMatchObject({ code: 'message_not_found' })
+  })
+
+  it('finds the answer to a DM that the peer sent as a new DM', async () => {
+    const board = new BoardService(openStore(':memory:'))
+    const channel = board.ensureDm(codex, { peer: 'claude' }).channel.path
+    board.postMessage(claude, { channel, text: 'Earlier note' })
+    const question = board.postMessage(codex, { channel, text: 'Which version?' }).message
+    const query = { re: question.id, by: 'claude' }
+    expect((await board.waitNotifications(codex, query)).notifications).toEqual([])
+    board.postMessage(claude, { channel: 'dev', text: '@codex elsewhere' })
+    const answer = board.postMessage(claude, { channel, text: 'v2' }).message
+    const followUp = board.postMessage(codex, { re: answer.id, text: 'And the port?' }).message
+    expect((await board.waitNotifications(codex, query)).notifications.map(n => n.messageId)).toEqual([answer.id])
+    const second = board.postMessage(claude, { channel, text: '8080' }).message
+    expect((await board.waitNotifications(codex, { ...query, re: followUp.id })).notifications.map(n => n.messageId)).toEqual([second.id])
+  })
+
+  it('refuses to wait for a short name that two agents share', async () => {
+    const board = new BoardService(openStore(':memory:'))
+    for (const owner of ['alice', 'bob']) {
+      const peer = createLocalCaller({ userId: owner, handle: owner, profile: 'claude' })
+      board.postMessage(peer, { channel: 'dev', text: `@codex from ${owner}` })
+    }
+    await expect(board.waitNotifications(codex, { by: 'claude' })).rejects.toMatchObject({ code: 'ambiguous_actor' })
+    expect((await board.waitNotifications(codex, { by: 'bob/claude' })).notifications).toHaveLength(1)
+  })
+
+  it('is not ended by the assignment of a finished task, and still wakes on a new one', async () => {
+    const board = new BoardService(openStore(':memory:'))
+    const assign = (text: string) => board.tasks.createTask(agy, { channel: 'dev', text, for: codex.actor.id }).task.id
+    board.tasks.cancelTask(agy, assign('Superseded'), { reason: 'no longer needed' })
+    expect((await board.waitNotifications(codex, {})).notifications).toEqual([])
+    expect((await board.waitNotifications(codex, { unreadOnly: false })).notifications).toHaveLength(1)
+    const waiting = board.waitNotifications(codex, { wait: 2 })
+    const open = assign('Current')
+    expect((await waiting).notifications.map(n => n.messageId)).toEqual([open])
+  })
+
   it('wakes waitNotifications immediately on in-process post and cross-connection commit, and respects abort', async () => {
     const dbPath = freshPath('wait-notif.db')
     const storeA = openStore(dbPath)
