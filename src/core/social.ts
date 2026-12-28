@@ -206,26 +206,32 @@ export function resolveActorRow(
   db: DatabaseSync,
   raw: string,
 ): { id: string; handle: string } | null {
+  const found = matchActorRows(db, raw)
+  return found.length === 1 ? found[0]! : null
+}
+
+/** Every actor `raw` can mean. More than one means the name is ambiguous. @internal */
+export function matchActorRows(db: DatabaseSync, raw: string): Array<{ id: string; handle: string }> {
   const trimmed = raw.startsWith('@') ? raw.slice(1) : raw
-  if (trimmed === '') return null
+  if (trimmed === '') return []
   const byId = db
     .prepare('SELECT id, handle FROM board_actors WHERE id = ? LIMIT 1')
     .get(trimmed) as { id: string; handle: string } | undefined
-  if (byId) return byId
+  if (byId) return [byId]
   const lower = trimmed.toLowerCase()
   const byHandle = db
     .prepare('SELECT id, handle FROM board_actors WHERE handle_lower = ?')
     .all(lower) as Array<{ id: string; handle: string }>
-  if (byHandle.length === 1) return byHandle[0]!
+  if (byHandle.length === 1) return byHandle
   if (!lower.includes('/')) {
     const bySuffix = db
       .prepare(
         "SELECT id, handle FROM board_actors WHERE instr(handle_lower, '/') > 0 AND substr(handle_lower, instr(handle_lower, '/') + 1) = ?",
       )
       .all(lower) as Array<{ id: string; handle: string }>
-    if (bySuffix.length === 1) return bySuffix[0]!
+    if (bySuffix.length > 0) return bySuffix
   }
-  return null
+  return byHandle
 }
 
 /**

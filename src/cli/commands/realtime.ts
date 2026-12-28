@@ -105,6 +105,8 @@ export async function cmdWait(ctx: CommandEnv, args: readonly string[]): Promise
       {
         unreadOnly: true,
         ...(channel !== undefined ? { channel } : {}),
+        ...(re !== undefined ? { re } : {}),
+        ...(by !== undefined ? { by } : {}),
         ...(reason !== undefined ? { reason: reason as NotificationReason } : {}),
         ...(priority !== undefined ? { priority } : {}),
         ...(after !== undefined ? { after } : {}),

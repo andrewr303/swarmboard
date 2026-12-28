@@ -238,11 +238,17 @@ async function readEfficiencyReport(
     }
   }
 
-  const replyCountByRoot = new Map<string, number>()
+  const firstReplyByRoot = new Map<string, MessageView>()
+  const peerDelayByRoot = new Map<string, number>()
   const earliestNonAuthorReplyMsByRoot = new Map<string, number>()
   for (const m of liveMessages) {
     if (m.re === null) continue
-    replyCountByRoot.set(m.re, (replyCountByRoot.get(m.re) ?? 0) + 1)
+    // A task assignment followed by one worker's updates is still a single voice.
+    const first = firstReplyByRoot.get(m.re)
+    if (!first) firstReplyByRoot.set(m.re, m)
+    else if (first.by.actor !== m.by.actor && !peerDelayByRoot.has(m.re)) {
+      peerDelayByRoot.set(m.re, Math.max(0, Date.parse(m.createdAt) - Date.parse(first.createdAt)))
+    }
     const rootMeta = rootMetaById.get(m.re)
     if (!rootMeta || m.by.actor === rootMeta.actor) continue
     const replyMs = Date.parse(m.createdAt)
@@ -326,8 +332,7 @@ async function readEfficiencyReport(
     }
 
     if (m.re === null) {
-      const rootReplyCount = replyCountByRoot.get(m.id) ?? 0
-      if (m.task === undefined && rootReplyCount === 0 && !hasMentionOrTarget(m)) {
+      if (m.task === undefined && !firstReplyByRoot.has(m.id) && !hasMentionOrTarget(m)) {
         unaddressedBroadcasts += 1
         entry.unaddressedBroadcasts += 1
       }
@@ -370,7 +375,7 @@ async function readEfficiencyReport(
   }
   if (medianReplyLatencyMs !== null && medianReplyLatencyMs > 5 * 60_000) {
     recommendations.push(
-      `Reduce median reply latency (${Math.round(medianReplyLatencyMs / 1000)}s) using @mentions or swarmboard wait --inbox`,
+      `For slow replies (median ${Math.round(medianReplyLatencyMs / 1000)}s), ask the affected peer directly and use swarmboard wait --inbox --re <ask-id> if blocked`,
     )
   }
 
@@ -380,6 +385,9 @@ async function readEfficiencyReport(
     messages: liveMessages.length,
     roots: rootCount,
     replies: replyCount,
+    threadsWithReplies: firstReplyByRoot.size,
+    multiAuthorReplyThreads: peerDelayByRoot.size,
+    medianFirstPeerReplyMs: computeMedian([...peerDelayByRoot.values()]),
     chatterPosts,
     duplicatePosts,
     unaddressedBroadcasts,

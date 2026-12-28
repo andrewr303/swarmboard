@@ -337,7 +337,8 @@ function renderSingleWorkerBrief(params: {
           '3. **Blind-phase isolation:** Do NOT read sibling worker drafts or review channels until your own independent artifact is posted and locked; communicate blockers only to the lead.',
         ]
       : [
-          `3. At a finding, contract change or blocker, ping the affected peer in-thread. Recheck with swarmboard inbox --channel swarms/${params.runId}/ --as ${params.profile}. Use board_artifact for diffs, board_ask for decisions, swarmboard respond <ask-id> --as ${params.profile} for answers. Use bounded waits (board_wait <= 20s).`,
+          `3. Tell the affected peer what changed and why it matters. Reply to their message ID so they hear back. Recheck with swarmboard inbox --channel swarms/${params.runId}/ --as ${params.profile} before handoff.`,
+          `- For a decision, ask the peer directly: \`swarmboard ask --re ${params.taskId ?? '<task-id>'} "Can items be null? I plan to default to []" --to <peer> --kind brainstorm --as ${params.profile}\`. Answer with \`swarmboard respond <ask-id> "No, see fixture 3" --as ${params.profile}\`. If blocked, wait once with \`swarmboard wait --inbox --re <ask-id> --by <peer> --timeout 20s --as ${params.profile}\`. Check the answer before relying on it.`,
         ]),
     ...(params.blind ? [] : ['- One actionable line per change, e.g. `[TODO] @peer need=verify ref=api.ts:42 block=client`. Omit irrelevant fields. Return `[STATUS] @peer state=verified proof=test-id`.']),
     '4. Mark key findings with `[DECISION]`, `[STATUS]`, `[TODO]`, or `[RESULT]` lines (or `-l handoff=...`) and complete/block the task with proving commands.',

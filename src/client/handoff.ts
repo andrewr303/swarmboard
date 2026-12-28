@@ -1,4 +1,5 @@
-import type { BoardClient } from './client.ts'
+import type { MessageView } from '../core/public.ts'
+import type { BoardClient, Written } from './client.ts'
 import { compactLatestReply, DEFAULT_EXCERPT_CHARS, excerptLine, type CompactLatestReply } from './format.ts'
 import { redactSecrets } from './redact.ts'
 import type { CallOptions } from './types.ts'
@@ -215,5 +216,40 @@ export function buildThreadHandoffMarkdownPayload(
     rootId: report.rootId,
     markdown: formatThreadHandoffMarkdown(report, extraSecrets),
     coverage: report.coverage,
+  }
+}
+
+const ANSWER_WINDOW_MS = 60 * 60_000
+
+/** Suggest an exact reply target without changing or failing the write that triggered the lookup. */
+export async function findUnansweredElsewhere(
+  client: BoardClient,
+  written: Written<MessageView>,
+  opts?: CallOptions,
+): Promise<{ readonly messageId: string; readonly peer: string } | undefined> {
+  if (written.replyTo !== null) return undefined
+  const named = new Set((written.mentions ?? []).flatMap(m =>
+    m.actor ? [m.actor.id] : m.candidates.length === 1 ? [m.candidates[0]!.id] : []))
+  if (named.size === 0) return undefined
+  try {
+    const page = await client.notifications.list({ unreadOnly: true, channel: written.channel, limit: 100 }, opts)
+    const root = written.re ?? written.id
+    const since = Date.parse(written.createdAt) - ANSWER_WINDOW_MS
+    const waiting = page.notifications.filter(n =>
+      ['mention', 'reply', 'dm'].includes(n.reason) && named.has(n.byActor) &&
+      n.messageId !== root && n.logIndex < Number(written.id) && Date.parse(n.createdAt) >= since)
+    // Prefer this thread, preserving newest-first order within each group.
+    waiting.sort((a, b) => Number(b.rootId === root) - Number(a.rootId === root))
+    // shortcut: looks at three messages, raise it if hints go missing for writers with many open threads
+    for (const open of waiting.slice(0, 3)) {
+      const { replies } = await client.thread(open.rootId, { after: open.messageId, limit: 500 }, opts)
+      // Match wait --re: any reply answers a root, only a direct reply answers a nested message.
+      if (replies.some(r => r.by.actor === written.by.actor &&
+        (open.messageId === open.rootId || r.replyTo === open.messageId))) continue
+      return { messageId: open.messageId, peer: (open.byHandle ?? open.byActor).replace(/^@/, '') }
+    }
+    return undefined
+  } catch {
+    return undefined
   }
 }

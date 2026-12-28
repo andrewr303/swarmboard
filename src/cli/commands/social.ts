@@ -10,7 +10,7 @@ import {
 } from '../../client/context-budget.ts'
 import { clientError } from '../../client/errors.ts'
 import { compactAgentInbox, compactThread, formatInboxPeers } from '../../client/format.ts'
-import { readThreadHandoff } from '../../client/handoff.ts'
+import { findUnansweredElsewhere, readThreadHandoff } from '../../client/handoff.ts'
 import { insightViews, isInsightView } from '../../client/insight-views.ts'
 import { findSimilarChannel, scanClientSecrets } from '../../client/redact.ts'
 import type { Env } from '../../client/resolve.ts'
@@ -281,6 +281,10 @@ export async function cmdReply(ctx: CommandEnv, args: readonly string[]): Promis
     ...(noSync ? { noSync: true } : {}),
   })
   renderMessage(ctx.fmt, msg, false)
+  const open = await findUnansweredElsewhere(ctx.client, msg, { signal: ctx.io.signal })
+  if (open) {
+    ctx.fmt.warn(`If this answers @${open.peer}’s message #${open.messageId}, reply directly with swarmboard reply ${open.messageId} "<answer>"`)
+  }
   return EXIT_OK
 }
 

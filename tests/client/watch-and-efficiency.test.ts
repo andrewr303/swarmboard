@@ -912,6 +912,7 @@ describe('Workstream 5.3: Coordination efficiency insights (`efficiency` view)',
     expect(summary.duplicatePosts).toBe(1)
     expect(summary.unaddressedBroadcasts).toBe(1)
     expect(summary.medianReplyLatencyMs).toBe(20_000)
+    expect(summary).toMatchObject({ threadsWithReplies: 2, multiAuthorReplyThreads: 2, medianFirstPeerReplyMs: 4_500 })
     expect(summary.lapsedClaims).toBe(1)
     expect(summary.estimatedTokens).toBeGreaterThan(0)
 
@@ -940,6 +941,19 @@ describe('Workstream 5.3: Coordination efficiency insights (`efficiency` view)',
     // Restricted caller sees empty rows (honors channel read grants)
     const denied = await getBoardInsights(restricted, { channel: 'dev', view: 'efficiency' })
     expect(denied.rows).toEqual([])
+  })
+
+  it('distinguishes a single worker reporting repeatedly from a second voice in the same run', async () => {
+    const { member } = makeBoardFixture()
+    const root = await member.post('dev', { text: 'Review', labels: { run: 'alpha' } })
+    const worker = member.as('w1')
+    await worker.reply(root.id, 'Started')
+    await worker.reply(root.id, 'Verified')
+    const other = await member.post('dev', 'Other run')
+    await worker.reply(other.id, 'Ready')
+    await member.reply(other.id, 'Thanks')
+    const report = await getBoardInsights(member, { channel: 'dev', view: 'efficiency', run: 'alpha' })
+    expect(report.rows[0]).toMatchObject({ threadsWithReplies: 1, multiAuthorReplyThreads: 0, medianFirstPeerReplyMs: null })
   })
 
   it('computes exact upper-bound token formula Math.ceil(0.75 * ascii + nonAsciiBytes) and null medianReplyLatencyMs when no replies', async () => {

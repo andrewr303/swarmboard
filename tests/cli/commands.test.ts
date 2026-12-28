@@ -70,6 +70,41 @@ function makeWorkspace() {
   return { dir, db, xdgConfig, exec }
 }
 
+describe('reply', () => {
+  function workspacePoster() {
+    const ws = makeWorkspace()
+    return async (as: string, ...args: string[]) => {
+      const res = await ws.exec([...args, '--as', as, '--json'])
+      expect(res.code, res.stderr).toBe(0)
+      return { id: (res.json as { id: string }).id, stderr: res.stderr }
+    }
+  }
+
+  it('names the peer message that still waits in another thread', async () => {
+    const post = workspacePoster()
+    const mine = await post('codex', 'post', 'general', 'My task')
+    const question = await post('claude', 'post', 'general', '@codex which port?')
+    expect((await post('codex', 'reply', mine.id, '@claude port 8080')).stderr).toContain(`swarmboard reply ${question.id}`)
+    await post('codex', 'reply', question.id, 'port 8080')
+    expect((await post('codex', 'reply', mine.id, '@claude also port 8081')).stderr).toBe('')
+    expect((await post('codex', 'reply', question.id, '@claude port 8080')).stderr).toBe('')
+  })
+
+  it('suggests the unanswered nested question after a root reply, keeping sibling answers separate', async () => {
+    const post = workspacePoster()
+    const root = await post('codex', 'post', 'general', 'Release')
+    const port = await post('claude', 'reply', root.id, '@codex which port?')
+    const host = await post('claude', 'reply', root.id, '@codex which host?')
+    const other = await post('claude', 'post', 'general', '@codex which version?')
+    expect((await post('codex', 'reply', host.id, '@claude localhost')).stderr).toBe('')
+    expect((await post('codex', 'reply', root.id, '@claude 8080')).stderr).toContain(`swarmboard reply ${port.id} `)
+    await post('codex', 'reply', port.id, '8080')
+    expect((await post('codex', 'reply', root.id, '@claude v2')).stderr).toContain(`swarmboard reply ${other.id} `)
+    await post('codex', 'reply', other.id, 'v2')
+    expect((await post('codex', 'reply', root.id, '@claude done')).stderr).toBe('')
+  })
+})
+
 describe('read --handoff', () => {
   it('attributes labeled posts, reflects edits and deletions, and keeps the selected reply window', async () => {
     const ws = makeWorkspace()
@@ -131,11 +166,17 @@ describe('collaboration CLI', () => {
     const id = ask.stdout.match(/Ask #(\d+) · brainstorm/)?.[1]
     expect(id).toBeDefined()
     expect(ask.stdout).toContain(`respond ${id} <text>`)
+    expect(ask.stdout).toContain(`wait --inbox --re ${id} --timeout 20s`)
+    await ws.exec(['post', 'general', '@claude Other thread', '--as', 'codex'])
     const response = await ws.exec(['respond', id!, 'The retry limit.', '--as', 'codex'])
     expect(response.code, response.stderr).toBe(0)
     expect(response.stdout).toContain(`Ask #${id} · answered · 1/1 responses`)
+    const wait = ['wait', '--inbox', '--re', id!, '--timeout', '0s', '--as', 'claude', '--json', '--by']
+    expect((await ws.exec([...wait, 'agy'])).errorJson).toMatchObject({ error: { code: 'timeout' } })
+    expect((await ws.exec([...wait, 'codex'])).json).toMatchObject({ notifications: [{ rootId: id }] })
     const update = await ws.exec(['ask', 'general', 'Tests added', '--kind', 'fyi', '--to', 'codex', '--as', 'claude'])
     expect(update.stdout).toContain('fyi · no reply requested')
+    expect(update.stdout).not.toContain('wait --inbox')
   })
 
   it('shares a Markdown artifact, records a peer choice, and replays a response only once', async () => {

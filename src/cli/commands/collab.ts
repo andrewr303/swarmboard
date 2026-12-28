@@ -244,6 +244,9 @@ export async function cmdAsk(ctx: CommandEnv, args: readonly string[]): Promise<
     renderMessage(ctx.fmt, result.message)
     const ask = result.message.ask
     if (ask) ctx.fmt.line(`Ask #${ask.id} · ${ask.kind} · ${responseHint(ask)}`)
+    if (ask?.state === 'open' && ask.kind !== 'fyi') {
+      ctx.fmt.line(`If blocked, wait once for replies: swarmboard wait --inbox --re ${ask.id} --timeout 20s`)
+    }
     for (const peer of result.recipients) ctx.fmt.line('@' + peer.handle.replace(/^@/, '') + ' ' + peer.status)
   }
   return EXIT_OK
