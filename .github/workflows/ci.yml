@@ -15,26 +15,33 @@ permissions:
 
 jobs:
   check:
-    name: Typecheck, Build & Test (Node ${{ matrix.node-version }})
+    name: ${{ matrix.part == 'unit' && 'Typecheck, Build & Test' || 'Timing tests' }} (Node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         node-version:
           - "22"
           - "24"
+        # The two parts run side by side, each on its own runner. Their file lists are in .github/scripts/test-part.mjs.
+        part:
+          - unit
+          - timing
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
       - name: Setup Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
@@ -49,59 +56,54 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: matrix.part == 'unit'
         run: pnpm typecheck
 
       - name: Build
         run: pnpm build
 
       - name: Verify committed UI bundle is fresh
+        if: matrix.part == 'unit'
         run: git diff --exit-code -- src/ui/bundle.ts
 
       - name: Test (unit & integration)
-        run: >-
-          pnpm exec vitest run --maxWorkers=2
-          --exclude 'tests/host/wake-bridge.test.ts'
-          --exclude 'tests/client/transport-inproc.test.ts'
-          --exclude 'tests/conformance/waits.test.ts'
-          --exclude 'tests/host/proc/**'
-          --exclude 'tests/core/tasks/proc/**'
-          --exclude 'tests/client/proc/**'
-          --exclude 'tests/conformance/proc/**'
+        if: matrix.part == 'unit'
+        run: pnpm exec node .github/scripts/test-part.mjs unit
 
       - name: Test (multi-process & timing-sensitive)
-        run: >-
-          pnpm exec vitest run --fileParallelism=false --maxWorkers=1
-          tests/host/wake-bridge.test.ts
-          tests/client/transport-inproc.test.ts
-          tests/conformance/waits.test.ts
-          tests/host/proc
-          tests/core/tasks/proc
-          tests/client/proc
-          tests/conformance/proc
+        if: matrix.part == 'timing'
+        run: pnpm exec node .github/scripts/test-part.mjs timing
 
       - name: Verify release packaging
+        if: matrix.part == 'unit'
         run: pnpm run pack:release --skip-build
 
   check-os:
-    name: Typecheck, Build & Test (${{ matrix.os }}, Node 24)
+    name: ${{ matrix.part == 'unit' && 'Typecheck, Build & Test' || 'Timing tests, informational' }} (${{ matrix.os }}, Node 24)
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os:
           - windows-latest
+        part:
+          - unit
+          - timing
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
           cache: pnpm
@@ -110,57 +112,43 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Typecheck
+        if: matrix.part == 'unit'
         run: pnpm typecheck
 
       - name: Build
         run: pnpm build
 
       - name: Test (unit & integration)
-        run: >-
-          pnpm exec vitest run --maxWorkers=2
-          --exclude 'tests/host/wake-bridge.test.ts'
-          --exclude 'tests/client/transport-inproc.test.ts'
-          --exclude 'tests/conformance/waits.test.ts'
-          --exclude 'tests/conformance/busy.test.ts'
-          --exclude 'tests/conformance/shared-file-open.test.ts'
-          --exclude 'tests/host/proc/**'
-          --exclude 'tests/core/tasks/proc/**'
-          --exclude 'tests/client/proc/**'
-          --exclude 'tests/conformance/proc/**'
+        if: matrix.part == 'unit'
+        run: pnpm exec node .github/scripts/test-part.mjs unit
 
       # Informational on Windows: these suites assert latency bounds (e.g. 300 ms aborts, 250 ms max gaps) that are
-      # calibrated for the ubuntu runner and miss by a few ms on slower shared runners. The functional pass above is the gate.
+      # calibrated for the ubuntu runner and miss by a few ms on slower shared runners. The unit & integration leg is the gate.
       - name: Test (multi-process & timing-sensitive, informational)
+        if: matrix.part == 'timing'
         continue-on-error: true
-        run: >-
-          pnpm exec vitest run --fileParallelism=false --maxWorkers=1
-          tests/host/wake-bridge.test.ts
-          tests/client/transport-inproc.test.ts
-          tests/conformance/waits.test.ts
-          tests/conformance/busy.test.ts
-          tests/conformance/shared-file-open.test.ts
-          tests/host/proc
-          tests/core/tasks/proc
-          tests/client/proc
-          tests/conformance/proc
+        run: pnpm exec node .github/scripts/test-part.mjs timing
 
   pack-release:
     name: Pack Release Tarball for Upgrade Verification
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.ver.outputs.version }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 10
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
           cache: pnpm
@@ -176,7 +164,7 @@ jobs:
           echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
 
       - name: Upload release archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ci-release-artifacts
           path: release/
@@ -186,6 +174,7 @@ jobs:
     name: Verify Upgrade from Public v0.2.0 (${{ matrix.os }})
     needs: pack-release
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -195,15 +184,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
 
       - name: Download release archive
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ci-release-artifacts
           path: release

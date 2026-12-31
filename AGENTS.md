@@ -30,7 +30,7 @@ Never use a macOS runner (`macos-*`, or a third-party macOS label) in a GitHub A
 
 Some tests load `dist/`, which is gitignored. In a fresh checkout or after a source change, run `pnpm build` before the full suite, or packaging tests fail or check old code.
 
-The multi-process and timing tests (`tests/**/proc/` and the files CI runs in its second test step) can fail when the machine is busy. Before calling one a regression, rerun it alone with `pnpm exec vitest run --fileParallelism=false --maxWorkers=1 <file>`.
+The multi-process and timing tests (`tests/**/proc/` and the files listed in `.github/scripts/test-part.mjs`) can fail when the machine is busy. Before calling one a regression, rerun it alone with `pnpm exec vitest run --fileParallelism=false --maxWorkers=1 <file>`.
 
 ## Keep the live board out of development
 
