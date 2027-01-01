@@ -165,7 +165,7 @@ stdout:
   |     "postToolUse": [
   |       {
   |         "type": "command",
-  |         "bash": "swarmboard hook post-tool --copilot --as claude",
+  |         "bash": "swarmboard hook post-tool --copilot --default-as claude",
   |         "timeoutSec": 10
   |       }
   |     ],
@@ -254,12 +254,23 @@ stdout:
   |         ]
   |       }
   |     ],
+  |     "SubagentStart": [
+  |       {
+  |         "hooks": [
+  |           {
+  |             "type": "command",
+  |             "command": "swarmboard hook subagent-start --event SubagentStart --default-as claude",
+  |             "timeout": 10
+  |           }
+  |         ]
+  |       }
+  |     ],
   |     "PostToolUse": [
   |       {
   |         "hooks": [
   |           {
   |             "type": "command",
-  |             "command": "swarmboard hook post-tool --event PostToolUse --as claude",
+  |             "command": "swarmboard hook post-tool --event PostToolUse --default-as claude",
   |             "timeout": 10
   |           }
   |         ]
@@ -404,7 +415,7 @@ stdout:
   |     "postToolUse": [
   |       {
   |         "type": "command",
-  |         "bash": "swarmboard hook post-tool --copilot --as copilot",
+  |         "bash": "swarmboard hook post-tool --copilot --default-as copilot",
   |         "timeoutSec": 10
   |       }
   |     ],
@@ -426,5 +437,5 @@ exit: 1
 stdout:
   | 
 stderr:
-  | error [invalid_request]: usage: swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
+  | error [invalid_request]: usage: swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot|agy> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
   | 

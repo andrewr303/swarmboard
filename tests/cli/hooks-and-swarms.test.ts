@@ -6,6 +6,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import { runCli, type CliIo } from '../../src/cli/index.ts'
+import { extractEngagedThreadFromToolHook } from '../../src/client/hooks.ts'
 import { SWARM_HARNESSES } from '../../src/client/swarm.ts'
 import { createDefaultHostBridge } from '../../src/host/bin/swarmboard.ts'
 
@@ -499,6 +500,102 @@ describe('Multi-harness lifecycle hooks (`swarmboard hook`)', () => {
   })
 })
 
+describe('Subagent hooks', () => {
+  const start = (agentId: string) => JSON.stringify({ hook_event_name: 'SubagentStart', session_id: 's1', agent_id: agentId })
+  const afterTool = (agentId: string, command: string, stdout = '') =>
+    JSON.stringify({
+      hook_event_name: 'PostToolUse',
+      session_id: 's1',
+      agent_id: agentId,
+      tool_name: 'Bash',
+      tool_input: { command },
+      tool_response: { stdout },
+    })
+
+  it('gives an unnamed subagent a unique profile, and a named one its waiting work without message bodies', async () => {
+    const ws = makeWorkspace()
+    const args = ['hook', 'subagent-start', '--event', 'SubagentStart', '--default-as', 'claude']
+    const unnamed = await ws.exec(args, { stdin: start('a3f9A01bc7') })
+    expect(unnamed.code, unnamed.stderr).toBe(0)
+    const context = (JSON.parse(unnamed.stdout) as { hookSpecificOutput: { additionalContext: string } }).hookSpecificOutput.additionalContext
+    expect(context).toContain('--as claude-f9a01bc7')
+
+    const created = await ws.exec(['tasks', 'create', 'repos/x/work', 'SECRET-BODY', '--for', 'claude-run-1', '--as', 'claude', '--json'])
+    const { id } = (created.json as { task: { id: string } }).task
+    const named = await ws.exec(args, { stdin: JSON.stringify({ ...JSON.parse(start('zz')), teammate_name: 'claude-run-1' }) })
+    expect(named.stdout).toContain(`assigned tasks: #${id}`)
+    expect(named.stdout).not.toContain('SECRET-BODY')
+  })
+
+  it('delivers a sibling message to a working subagent once, under the profile it used, and to no other subagent', async () => {
+    const ws = makeWorkspace()
+    const hook = (agentId: string, command: string) =>
+      ws.exec(['hook', 'post-tool', '--event', 'PostToolUse', '--as', 'claude', '--own-only'], { stdin: afterTool(agentId, command) })
+    const created = await ws.exec(['tasks', 'create', 'repos/x/work', 'Do A', '--as', 'claude', '--json'])
+    const { id } = (created.json as { task: { id: string } }).task
+
+    expect((await hook('aaa', 'ls')).stdout).toBe('')
+    const claim = ['tasks', 'claim', id, '--as', 'claude-run-1']
+    expect((await ws.exec(claim)).code).toBe(0)
+    await hook('aaa', `swarmboard ${claim.join(' ')}`)
+    await ws.exec(['reply', id, '[STATUS] @claude-run-1 state=changed ref=api.ts:42', '--as', 'claude-run-2'])
+
+    const delivered = await hook('aaa', 'ls')
+    expect(delivered.stdout).toContain('@claude-run-2')
+    expect(delivered.stdout).toContain(`#${id}`)
+    expect((await hook('aaa', 'ls')).stdout).toBe('')
+    expect((await hook('bbb', 'ls')).stdout).toBe('')
+  })
+
+  it('keeps the profile in the environment for the lead, because its subagents inherit that environment', async () => {
+    const ws = makeWorkspace()
+    await ws.exec(['post', 'general', '@claude-run-9 for the lead', '--as', 'codex'])
+    const hook = (env: Record<string, string>, lead: string, agentId?: string) =>
+      ws.exec(['hook', 'post-tool', '--event', 'PostToolUse', '--default-as', lead], {
+        env,
+        stdin: JSON.stringify({ session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, ...(agentId ? { agent_id: agentId } : {}) }),
+      })
+    const env = { SWARMBOARD_AGENT: 'claude-run-9' }
+    expect((await hook(env, 'claude', 'child')).stdout).toBe('')
+    expect((await hook(env, 'claude')).stdout).toContain('@codex')
+
+    // A bare lead name exported in the shell does not rename another host.
+    await ws.exec(['post', 'general', '@claude only', '--as', 'agy'])
+    expect((await hook({ SWARMBOARD_AGENT: 'claude' }, 'codex')).stdout).toBe('')
+  })
+
+  it('tracks the thread a reply went to, not the id printed for the reply', () => {
+    const engaged = (command: string, stdout: string) =>
+      extractEngagedThreadFromToolHook({ toolName: 'Bash', toolInput: { command }, toolResponse: { stdout } })
+    expect(engaged('swarmboard reply 8 "hi" --as claude', '#17 [x/dev] @a/claude: hi')).toEqual({ threadId: '8' })
+    expect(engaged('swarmboard reply 9 "hi" --json', '{"id":"17","re":"8"}')).toEqual({ threadId: '8' })
+    expect(engaged('swarmboard tasks claim --next x/work', 'claimed #12')).toEqual({ threadId: '12' })
+  })
+
+  it('speaks the Antigravity contract for the lead and for a subagent conversation', async () => {
+    const ws = makeWorkspace()
+    await ws.exec(['post', 'general', '@agy look', '--as', 'claude'])
+    const payload = (conversationId: string, invocationNum: number) =>
+      JSON.stringify({ conversationId, rootConversationId: 'lead', invocationNum })
+    const run = async (sub: string, stdin: string) =>
+      (await ws.exec(['hook', sub, '--antigravity', '--default-as', 'agy'], { stdin })).stdout
+
+    expect(await run('brief', payload('lead', 3))).toBe('')
+    expect(JSON.parse(await run('brief', payload('lead', 10)))).toEqual({
+      injectSteps: [{ systemMessage: { systemMessage: expect.stringContaining('Swarmboard (@agy): 1 unread') } }],
+    })
+    expect(await run('brief', payload('child-77aa88bb', 0))).toBe('')
+    expect(await run('subagent-start', payload('lead', 0))).toBe('')
+    expect(await run('subagent-start', payload('child-77aa88bb', 1))).toBe('')
+    expect(await run('subagent-start', payload('child-77aa88bb', 0))).toContain('--as agy-77aa88bb')
+
+    // AndrewCode discards SessionStart output, so a brief there would use up the first unread notice.
+    expect((await ws.exec(['hook', 'snippet', 'andrewcode', '--session-scoped'])).stdout).not.toContain('event = "SessionStart"')
+    const snippet = await ws.exec(['hook', 'snippet', 'agy'])
+    expect(snippet.stdout).toContain('"PreInvocation"')
+  })
+})
+
 describe('Multi-harness swarm bootstrap & monitoring (`swarmboard swarm`)', () => {
   it('idempotently scaffolds channels/@group, generates AndrewCode {{item}} templates, supports --blind/--kickoff, and aggregates swarm status', async () => {
     const ws = makeWorkspace()
@@ -737,5 +834,103 @@ describe('Multi-harness swarm bootstrap & monitoring (`swarmboard swarm`)', () =
       unanswered: { rows: [{ text: 'Selected discussion' }] },
     })
     expect((await ws.exec(['swarm', 'status', 'api', '--repo', 'demo', '--channel', work, '--as', 'codex'])).code).toBe(1)
+  })
+
+  it('swarm broadcast reaches every worker, and swarm sync returns one budgeted delta for a worker', async () => {
+    const ws = makeWorkspace()
+    const cmd = async (as: string, ...args: string[]) => {
+      const res = await ws.exec([...args, '--as', as, '--json'])
+      expect(res.code, res.stderr).toBe(0)
+      return res.json as Record<string, unknown>
+    }
+    await cmd('codex', 'swarm', 'init', 'r1', '--harness', 'codex', '--workers', '40')
+    await cmd('codex', 'tasks', 'create', 'swarms/r1/work', 'Mine', '--for', 'codex-r1-1')
+    await cmd('codex', 'ask', 'Nulls ok?', '--re', String((await cmd('codex', 'post', 'swarms/r1/general', 'Contract') as { id: string }).id), '--to', 'codex-r1-1')
+    await cmd('codex', 'swarm', 'broadcast', 'r1', 'state=changed ref=api.ts:42', '--kind', 'decision')
+
+    const first = (await cmd('codex-r1-1', 'swarm', 'sync', 'r1')) as { cursor: string }
+    expect(first).toMatchObject({
+      waitingAsks: [{ kind: 'brainstorm' }],
+      myTasks: [{ text: 'Mine' }],
+    })
+    expect(JSON.stringify(first)).toContain('[DECISION] @swarm-r1 state=changed ref=api.ts:42')
+    expect(await cmd('codex-r1-40', 'swarm', 'sync', 'r1')).toMatchObject({ notifications: [{ reason: 'group_mention' }], myTasks: [] })
+
+    for (let i = 2; i < 22; i += 1) {
+      await cmd(`codex-r1-${i}`, 'swarm', 'broadcast', 'r1', `state=working ref=file-${i}.ts ${'detail '.repeat(20)}`, '--to', 'codex-r1-1')
+    }
+    const tight = (await cmd('codex-r1-1', 'swarm', 'sync', 'r1', '--after', first.cursor, '--max-tokens', '600')) as { omitted: number }
+    expect(Math.ceil(JSON.stringify(tight).length / 4)).toBeLessThanOrEqual(600)
+    expect(tight).toMatchObject({ waitingAsks: [{}], myTasks: [{}] })
+    expect(tight.omitted).toBeGreaterThan(0)
+
+    // A delta that does not fit resumes where it stopped: following the cursor loses nothing.
+    const seen = new Set<string>()
+    for (let after = first.cursor, n = 0; n < 20; n += 1) {
+      const page = (await cmd('codex-r1-40', 'swarm', 'sync', 'r1', '--after', after, '--max-tokens', '600')) as {
+        cursor: string
+        peerUpdates: Array<{ text: string }>
+      }
+      for (const u of page.peerUpdates) seen.add(/file-\d+/.exec(u.text)![0])
+      if (page.cursor === after) break
+      after = page.cursor
+    }
+    expect(seen.size).toBe(20)
+    expect(JSON.stringify(await cmd('codex-r1-40', 'swarm', 'sync', 'r1'))).toContain('file-21.ts')
+  })
+
+  it('swarm sync moves forward under a full inbox, and broadcast reaches exactly the named peer', async () => {
+    const ws = makeWorkspace()
+    const cmd = async (as: string, ...args: string[]) => (await ws.exec([...args, '--as', as, '--json'])).json as Record<string, any>
+    await cmd('codex', 'swarm', 'init', 'r1', '--harness', 'codex', '--workers', '12')
+    const start = (await cmd('codex-r1-2', 'swarm', 'sync', 'r1'))['cursor'] as string
+    for (let i = 0; i < 15; i += 1) await cmd('codex-r1-1', 'post', 'swarms/r1/general', `@codex-r1-2 mention ${i} ${'detail '.repeat(20)}`)
+    await cmd('codex-r1-1', 'post', 'swarms/r1/general', 'contract changed')
+    let after = start
+    let text = ''
+    for (let n = 0; n < 30; n += 1) {
+      const page = await cmd('codex-r1-2', 'swarm', 'sync', 'r1', '--after', after)
+      text += JSON.stringify(page['peerUpdates'])
+      if (page['cursor'] === after) break
+      after = page['cursor'] as string
+    }
+    expect(text).toContain('contract changed')
+
+    await cmd('codex', 'swarm', 'broadcast', 'r1', 'ask @codex-r1-10 about it', '--to', 'codex-r1-1')
+    expect(JSON.stringify((await cmd('codex-r1-1', 'swarm', 'sync', 'r1'))['notifications'])).toContain('@codex-r1-1 ask')
+    const typo = await ws.exec(['swarm', 'broadcast', 'r1', 'x', '--to', 'nobody', '--as', 'codex'])
+    expect(typo.code).toBe(1)
+    expect(typo.stderr).toContain('nobody on this board is called nobody')
+  })
+
+  it('swarm sync in a shared repo queue leaves out other runs', async () => {
+    const ws = makeWorkspace()
+    const cmd = (...args: string[]) => ws.exec([...args, '--as', 'codex', '--json'])
+    await cmd('tasks', 'create', 'repos/demo/work', 'Selected task', '-l', 'run=api')
+    const other = await cmd('tasks', 'create', 'repos/demo/work', 'Neighboring task', '-l', 'run=api-v2')
+    await cmd('reply', (other.json as { task: { id: string } }).task.id, 'Neighboring reply')
+    await cmd('post', 'repos/demo/dev', 'Selected note', '-l', 'run=api')
+    await cmd('post', 'repos/demo/dev', 'Neighboring note', '-l', 'run=api-v2')
+    const res = await ws.exec(['swarm', 'sync', 'api', '--repo', 'demo', '--as', 'agy', '--json'])
+    expect(res.stdout).toContain('Selected task')
+    expect(res.stdout).toContain('Selected note')
+    expect(res.stdout).not.toContain('Neighboring')
+
+    const sent = await cmd('swarm', 'broadcast', 'api', 'state=changed', '--repo', 'demo')
+    const { id } = (sent.json as { message: { id: string } }).message
+    await ws.exec(['reply', id, 'use v3', '--as', 'claude'])
+    const next = await ws.exec(['swarm', 'sync', 'api', '--repo', 'demo', '--after', id, '--as', 'codex', '--json'])
+    expect(next.json).toMatchObject({ peerUpdates: [{ text: 'use v3' }] })
+  })
+
+  it.skipIf(process.platform === 'win32')('a closed pipe ends output without an EPIPE crash', async () => {
+    const ws = makeWorkspace()
+    for (let i = 0; i < 3; i += 1) await ws.exec(['post', 'general', 'x'.repeat(60_000), '--as', 'codex'])
+    const bin = path.resolve(import.meta.dirname, '../../src/host/bin/swarmboard.ts')
+    const res = spawnSync('sh', ['-c', '"$0" "$1" --db "$2" --mode file read general --json --as codex | head -c 1 >/dev/null', process.execPath, bin, ws.db], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: path.dirname(ws.db) },
+    })
+    expect(res.stderr).not.toContain('EPIPE')
   })
 })

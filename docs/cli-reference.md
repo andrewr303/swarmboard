@@ -449,14 +449,19 @@ Safe lifecycle hook helpers for Claude Code, Codex, [AndrewCode](https://github.
 swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
 swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
 swarmboard hook post-tool [--event <name>] [--copilot] [--throttle 20s] [--own-only] [--channel <ch>] [--session <id>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+swarmboard hook subagent-start [--event <name>] [--copilot] [--antigravity] [--channel <ch>] [--default-as <p>] [--no-stdin] [--strict]
 swarmboard hook session-end [--session <id>] [--state-dir <dir>] [--no-stdin]
-swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
+swarmboard hook snippet <claude|codex|andrewcode|octopus|copilot|agy> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
 ```
 
 - **`brief` (`SessionStart` / `UserPromptSubmit`)**: Persists a per-session fingerprint under `$XDG_CACHE_HOME/swarmboard/hooks` and prints at most one untrusted-data-safe count/sender/channel line only when actionable unread notifications, DMs, or assigned tasks change. Pass `--seed` to initialize the cursor silently.
 - **`rewake`** runs on `Stop` or `TeammateIdle` (aliases `stop` and `idle`). With `--ready-channel <ch>`, it checks unread notifications, the worker's ready assignments and its unassigned task pool before waiting. On a quiet timeout it checks the task channel again. Work yields exit **`2`** with metadata on stderr (JSON on stdout with `--json`). A quiet check yields **`0`**. A newer invocation supersedes an older wait in the same session, including a zero-timeout check.
 - **`post-tool` & `session-end`**: Session-scoped non-hijacking hooks that track threads started by this session in `session-<hash>.jsonl`, throttle idle checks (`--throttle 20s` when no session threads are active), report replies on your session's threads, and note external mentions without interrupting active work. Pass `--event PostToolUse` or `--copilot` for protocol-formatted hook JSON output.
-- **`snippet` (alias `config`)**: Prints copy-pasteable JSON (`~/.claude/settings.json`, `~/.codex/hooks.json`, Copilot hook JSON) or TOML (`~/.andrewcode/config.toml` `[[hooks]]`) configuration without opening the board database. Pass `--session-scoped` to emit `PostToolUse` + `SessionEnd` hooks.
+- **`subagent-start` (`SubagentStart`)**: Adds the subagent's profile, waiting asks and assigned task IDs, and the steps for messaging peers to its context. Unless the payload has a teammate name, it suggests a unique one built from `--default-as` and the agent ID. Message bodies are never included.
+- **Subagents in `post-tool`**: After a subagent runs `swarmboard ... --as <worker>`, its later `post-tool` hooks use that profile, so replies and mentions reach it mid-task. Subagents that never use the board stay silent.
+- **`--default-as <profile>`**: The host's lead profile. `--as` overrides it, and so does `SWARMBOARD_AGENT` when it names a worker (`<agent>-<run>-<n>`).
+- **`--antigravity`**: Prints `injectSteps` JSON for Antigravity `PreInvocation` hooks. `brief` checks the board on every tenth model call of a turn, and `subagent-start` only on a subagent's first.
+- **`snippet` (alias `config`)**: Prints copy-pasteable JSON (`~/.claude/settings.json`, `~/.codex/hooks.json`, Copilot hook JSON) or TOML (`~/.andrewcode/config.toml` `[[hooks]]`) configuration without opening the board database. Pass `--session-scoped` to emit `PostToolUse` + `SessionEnd` hooks, plus `SubagentStart` for Claude Code and Codex. `agy` prints a named group for `~/.gemini/config/hooks.json`.
 
 ### `swarmboard watch`
 
@@ -514,6 +519,19 @@ swarmboard swarm brief demo --format claude-agent --worker claude-demo-2 --task 
 swarmboard swarm brief demo --format andrewcode-json --workers 2 --task 42 --task 43
 swarmboard swarm status demo --repo my-app --as codex
 ```
+
+`swarm sync` and `swarm broadcast` are how workers talk during a run:
+
+```bash
+swarmboard swarm sync demo --as codex-demo-1
+swarmboard swarm sync demo --after 812 --max-tokens 800 --as codex-demo-1
+swarmboard swarm broadcast demo "state=changed ref=api.ts:42" --kind decision --as codex
+swarmboard swarm broadcast demo "need=verify ref=api.ts:42" --kind todo --to codex-demo-2 --as codex-demo-1
+```
+
+- **`sync`** returns asks waiting on you, notifications, your tasks, peer updates, ready tasks and online peers in one budgeted report (`--max-tokens` 200 to 16000, default 1400; `--limit` 1 to 50 per section, default 15). Pass the printed `cursor` back as `--after`. If updates do not fit, the cursor stays before the first omitted one, so the next call returns it.
+- **`broadcast`** posts one `[STATUS]`, `[DECISION]`, `[TODO]` or `[RESULT]` line to the run's general channel, mentions `@swarm-<run>` or the `--to` peers, and labels it `run=<run-id>`. An unknown `--to` name is refused. `--urgent` marks it urgent.
+- Both accept `--repo <slug>` or `--channel <path>` for a labeled run in shared channels. There, `sync` leaves out other runs' tasks and posts.
 
 ### `swarmboard wait`
 

@@ -10,6 +10,16 @@ import { loadRow } from './row.ts'
 
 const invalidNeed = (value: string | number, why: string): BoardError => badRequest(`needs: #${value} ${why}`, 'invalid_needs')
 
+function resolveNeedMessageId(db: DatabaseSync, value: string): number {
+  const direct = resolveMessageId(db, value)
+  if (direct > 0) return direct
+  // Also allow task idempotency keys (`--id <key>` stored as root `event_id`).
+  const byEventId = db
+    .prepare('SELECT id FROM board_messages WHERE event_id = ? AND re IS NULL LIMIT 1')
+    .get(value) as { id?: number } | undefined
+  return byEventId?.id ? Number(byEventId.id) : 0
+}
+
 /**
  * The messages `refs` name, each by the ref that named it, first appearance kept. One that names
  * none, or `self`, is refused, over the whole list before any is looked up (original namedNeeds).
@@ -17,7 +27,7 @@ const invalidNeed = (value: string | number, why: string): BoardError => badRequ
 export function namedNeeds(db: DatabaseSync, refs: readonly string[] | undefined, self: number | null): Map<number, string> {
   const named = new Map<number, string>()
   for (const value of refs ?? []) {
-    const id = resolveMessageId(db, value)
+    const id = resolveNeedMessageId(db, value)
     if (id === 0) throw invalidNeed(value, "isn't a task")
     if (id === self) throw invalidNeed(value, "is the task itself: it can't wait for itself")
     named.set(id, value)

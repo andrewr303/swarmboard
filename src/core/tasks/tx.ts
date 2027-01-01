@@ -11,7 +11,13 @@ import { isoOf, loadRow, replaceEdges, toTaskView, upsertRow, type TaskRow } fro
 
 export type WriterHost = Pick<
   TaskHost,
-  'store' | 'now' | 'loadMessage' | 'saveMessageInTx' | 'dispatchWatchersInTx' | 'notifyTaskAssignedInTx'
+  | 'store'
+  | 'now'
+  | 'loadMessage'
+  | 'saveMessageInTx'
+  | 'dispatchWatchersInTx'
+  | 'notifyTaskAssignedInTx'
+  | 'notifyTaskReadyInTx'
 >
 
 const FTS_STATES: ReadonlySet<string> = new Set(['task.created', 'task.completed', 'task.failed', 'task.canceled'])
@@ -115,6 +121,9 @@ export function commitTaskEventsInTx(
     host.dispatchWatchersInTx(ev, msg)
     if ((p.type === 'task.created' || p.type === 'task.assigned') && host.notifyTaskAssignedInTx) {
       host.notifyTaskAssignedInTx(ev, msg, next.for_actor)
+    }
+    if (p.type === 'task.ready' && cur.row?.state === 'waiting' && host.notifyTaskReadyInTx) {
+      host.notifyTaskReadyInTx(ev, msg, next.for_actor)
     }
     cur.row = next
     out.push(ev)

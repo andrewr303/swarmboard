@@ -82,11 +82,12 @@ function getCliClaimCache(ctx: CommandEnv, actor: string): ClaimCache {
 
 function validateNeedsRefs(deps: readonly string[]): void {
   for (const dep of deps) {
-    if (!looksLikeMessageRef(dep)) {
+    const trimmed = dep.trim()
+    if (!trimmed || trimmed.length > 128 || /\s/.test(trimmed)) {
       throw clientError(
         'invalid_request',
-        `--needs expects numeric task IDs (e.g. 42, #42) or thread IDs (thr_... / UUID), got "${dep}"`,
-        { hint: 'Run `swarmboard tasks list <channel>` to get the numeric task ID to pass to --needs.' },
+        `--needs expects a numeric task ID (e.g. 42, #42), thread ID (thr_... / UUID), or task --id key (<=128 chars, no spaces), got "${dep}"`,
+        { hint: 'Pass the prerequisite numeric task ID or the exact --id key used when creating that task.' },
       )
     }
   }

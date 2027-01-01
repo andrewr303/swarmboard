@@ -2648,6 +2648,7 @@ export class BoardService {
       systemAuthor: () => systemAuthor(),
       postRoot: (caller, input, taskRoot) => this.postRootAs(caller, input, taskRoot),
       notifyTaskAssignedInTx: (ev, msg, forActor) => this.notifyTaskAssignedInTx(ev, msg, forActor),
+      notifyTaskReadyInTx: (ev, msg, forActor) => this.notifyTaskReadyInTx(ev, msg, forActor),
       tx: (fn) => this.tx(fn),
     }
   }
@@ -8592,6 +8593,22 @@ export class BoardService {
       messageId: msg.id,
       byActor,
       excerpt: excerptOf(msg.text, 200),
+      createdAt: ev.createdAt,
+    })
+  }
+
+  private notifyTaskReadyInTx(ev: StoredEvent, msg: StoredMessage, forActor: string | null): void {
+    if (!this.hasV2Tables() || !forActor) return
+    const priority: NotificationPriority =
+      msg.labels.priority === 'urgent' || msg.labels.attention === 'required' ? 'urgent' : 'normal'
+    this.insertNotificationsInTx([{ recipient: forActor, reason: 'attention', priority, sourceGroup: null }], {
+      logIndex: ev.index,
+      channel: msg.channel,
+      thread: msg.thread,
+      rootId: msg.id,
+      messageId: msg.id,
+      byActor: msg.by.actor,
+      excerpt: excerptOf(`Unblocked & ready to claim: ${msg.text}`, 200),
       createdAt: ev.createdAt,
     })
   }

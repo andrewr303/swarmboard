@@ -11,7 +11,7 @@ import { clientError } from './errors.ts'
 import { readTextWithRetry, renameWithRetry } from './fs-retry.ts'
 import type { Env } from './resolve.ts'
 
-export const HOOK_SNIPPET_HARNESSES = ['claude', 'codex', 'andrewcode', 'octopus', 'copilot'] as const
+export const HOOK_SNIPPET_HARNESSES = ['claude', 'codex', 'andrewcode', 'octopus', 'copilot', 'agy'] as const
 export type HookSnippetHarness = (typeof HOOK_SNIPPET_HARNESSES)[number]
 
 export function isHookSnippetHarness(value: string | undefined): value is HookSnippetHarness {
@@ -23,6 +23,8 @@ export interface HookStdinPayload {
   readonly hookEventName?: string
   readonly stopHookActive?: boolean
   readonly agentId?: string
+  /** Antigravity: 0-based model call within the turn. */
+  readonly invocationNum?: number
   readonly teammateName?: string
   readonly teamName?: string
   readonly cwd?: string
@@ -64,7 +66,13 @@ export function parseHookStdin(raw: string): HookStdinPayload {
       : typeof rec['stopHookActive'] === 'boolean'
         ? rec['stopHookActive']
         : undefined
-  const agentId = optNonEmptyString(rec, 'agent_id') ?? optNonEmptyString(rec, 'agentId')
+  // Antigravity gives a subagent its own conversationId under the lead's rootConversationId.
+  const rootConversationId = optNonEmptyString(rec, 'rootConversationId')
+  const agentId =
+    optNonEmptyString(rec, 'agent_id') ??
+    optNonEmptyString(rec, 'agentId') ??
+    (rootConversationId !== undefined && rootConversationId !== sessionId ? sessionId : undefined)
+  const invocationNum = typeof rec['invocationNum'] === 'number' ? rec['invocationNum'] : undefined
   const teammateName = optNonEmptyString(rec, 'teammate_name') ?? optNonEmptyString(rec, 'teammateName')
   const teamName = optNonEmptyString(rec, 'team_name') ?? optNonEmptyString(rec, 'teamName')
   const cwd = optNonEmptyString(rec, 'cwd')
@@ -91,6 +99,7 @@ export function parseHookStdin(raw: string): HookStdinPayload {
     ...(hookEventName !== undefined ? { hookEventName } : {}),
     ...(stopHookActive !== undefined ? { stopHookActive } : {}),
     ...(agentId !== undefined ? { agentId } : {}),
+    ...(invocationNum !== undefined ? { invocationNum } : {}),
     ...(teammateName !== undefined ? { teammateName } : {}),
     ...(teamName !== undefined ? { teamName } : {}),
     ...(cwd !== undefined ? { cwd } : {}),
@@ -112,6 +121,8 @@ export function shouldSkipHook(
     readonly isStopHook?: boolean
     readonly allowReentry?: boolean
     readonly includeSubagents?: boolean
+    /** Allow subagent hooks once the subagent has used its own worker profile. */
+    readonly allowNamedSubagent?: boolean
   } = {},
 ): HookSkipReason | null {
   if (env['SWARMBOARD_MANAGED']?.trim() === '1') return 'managed'
@@ -119,7 +130,8 @@ export function shouldSkipHook(
     return 'stop_hook_active'
   }
   const isTeammateIdle = payload.hookEventName === 'TeammateIdle'
-  if (!opts.includeSubagents && !isTeammateIdle) {
+  const isSubagentStart = payload.hookEventName === 'SubagentStart'
+  if (!opts.includeSubagents && !opts.allowNamedSubagent && !isTeammateIdle && !isSubagentStart) {
     if (payload.agentId !== undefined || payload.hookEventName === 'SubagentStop') {
       return 'subagent'
     }
@@ -845,41 +857,51 @@ interface ParsedCliStarter {
   readonly dmHasBody: boolean
 }
 
-function parseSwarmboardCliStarter(command: string): ParsedCliStarter | null {
-  const segments = splitShellSegments(command)
-  let found: ParsedCliStarter | null = null
-
-  for (const rawSeg of segments) {
+/** Every `swarmboard …` call in a shell command: its args without global flags, and the profile it ran as. */
+function swarmboardInvocations(command: string): Array<{ readonly args: string[]; readonly as?: string }> {
+  const calls: Array<{ readonly args: string[]; readonly as?: string }> = []
+  for (const seg of splitShellSegments(command)) {
+    let as: string | undefined
     let idx = 0
-    while (idx < rawSeg.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(rawSeg[idx]!)) idx += 1
-    if (idx < rawSeg.length && rawSeg[idx] === 'env') {
-      idx += 1
-      while (idx < rawSeg.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rawSeg[idx]!) || rawSeg[idx]!.startsWith('-'))) {
-        idx += 1
-      }
+    for (; idx < seg.length; idx += 1) {
+      const tok = seg[idx]!
+      const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(tok)
+      if (assign) {
+        if (assign[1] === 'SWARMBOARD_AGENT') as = assign[2]
+      } else if (tok !== 'env' && !(tok.startsWith('-') && idx > 0)) break
     }
-    const bin = rawSeg[idx]
-    if (!bin) continue
-    const base = path.basename(bin)
-    if (base !== 'swarmboard') continue
+    const bin = seg[idx]
+    if (!bin || path.basename(bin) !== 'swarmboard') continue
 
     const args: string[] = []
-    for (let j = idx + 1; j < rawSeg.length; j++) {
-      const tok = rawSeg[j]!
+    for (let j = idx + 1; j < seg.length; j++) {
+      const tok = seg[j]!
       if (tok === '--') {
-        args.push(...rawSeg.slice(j))
+        args.push(...seg.slice(j))
         break
       }
       if (CLI_GLOBAL_BOOL_FLAGS.has(tok)) continue
       const eq = tok.indexOf('=')
-      if (eq > 0 && CLI_GLOBAL_VALUE_FLAGS.has(tok.slice(0, eq))) continue
+      if (eq > 0 && CLI_GLOBAL_VALUE_FLAGS.has(tok.slice(0, eq))) {
+        if (tok.startsWith('--as=')) as = tok.slice(eq + 1)
+        continue
+      }
       if (CLI_GLOBAL_VALUE_FLAGS.has(tok)) {
         j += 1
+        if (tok === '--as') as = seg[j]
         continue
       }
       args.push(tok)
     }
+    calls.push(as !== undefined ? { args, as } : { args })
+  }
+  return calls
+}
 
+function parseSwarmboardCliStarter(command: string): ParsedCliStarter | null {
+  let found: ParsedCliStarter | null = null
+
+  for (const { args } of swarmboardInvocations(command)) {
     const cmd = args[0]
     if (!cmd) continue
 
@@ -982,6 +1004,23 @@ const MCP_STARTER_RE = /(?:^|[:_./-])(board_post|board_ask|board_dm|board_task_c
 const SHELL_TOOL_RE =
   /(?:^|[:_./-])(bash|sh|zsh|shell|terminal|cmd|run_command|run_shell_command|exec_command|execute_command|shell_command)$/i
 
+function shellCommandOf(payload: HookStdinPayload): string | null {
+  const input = tryParseJsonObject(payload.toolInput)
+  if (input === null) return typeof payload.toolInput === 'string' ? payload.toolInput : null
+  for (const key of ['command', 'cmd', 'CommandLine', 'script']) {
+    if (typeof input[key] === 'string') return input[key]
+  }
+  return null
+}
+
+/** The profile a shell tool call used for `swarmboard`, so a subagent's hooks can follow the identity it chose. */
+export function extractCliProfileFromToolHook(payload: HookStdinPayload): string | null {
+  if (!payload.toolName || !SHELL_TOOL_RE.test(payload.toolName.trim())) return null
+  const cmd = shellCommandOf(payload)
+  const used = cmd ? swarmboardInvocations(cmd).findLast(c => c.as !== undefined)?.as : undefined
+  return used !== undefined && SAFE_PROFILE_RE.test(used) ? used : null
+}
+
 /**
  * Inspect a PostToolUse hook payload and recognize when this session just started a new
  * Swarmboard thread, ask, DM, or task via MCP or CLI bash command. Returns null for replies or reads.
@@ -1044,19 +1083,7 @@ export function extractStartedThreadFromToolHook(
   }
 
   if (SHELL_TOOL_RE.test(toolName)) {
-    const input = tryParseJsonObject(payload.toolInput)
-    const cmd =
-      typeof input?.['command'] === 'string'
-        ? input['command']
-        : typeof input?.['cmd'] === 'string'
-          ? input['cmd']
-          : typeof input?.['CommandLine'] === 'string'
-            ? input['CommandLine']
-            : typeof input?.['script'] === 'string'
-              ? input['script']
-              : typeof payload.toolInput === 'string' && input === null
-                ? payload.toolInput
-                : null
+    const cmd = shellCommandOf(payload)
     if (!cmd) return null
 
     const starter = parseSwarmboardCliStarter(cmd)
@@ -1072,6 +1099,170 @@ export function extractStartedThreadFromToolHook(
   }
 
   return null
+}
+
+/** The thread a board call touched: the response's own root, else what the call named, else an id it printed. */
+function engagedRootId(response: unknown, target?: unknown): string | null {
+  const { objects, texts } = extractResponseObjectsAndText(response)
+  for (const obj of objects) {
+    const taskObj = tryParseJsonObject(obj['task'])
+    const msgObj = tryParseJsonObject(obj['message'])
+    const askObj = tryParseJsonObject(obj['ask'])
+    const candidate =
+      normalizeNumericId(msgObj?.['re']) ??
+      normalizeNumericId(obj['re']) ??
+      normalizeNumericId(obj['rootId']) ??
+      normalizeNumericId(obj['root']) ??
+      normalizeNumericId(askObj?.['root']) ??
+      normalizeNumericId(taskObj?.['id']) ??
+      normalizeNumericId(msgObj?.['id']) ??
+      normalizeNumericId(askObj?.['id']) ??
+      normalizeNumericId(obj['id'])
+    if (candidate) return candidate
+  }
+  // A printed reply shows its own id, not its root, so the target comes first.
+  const named = normalizeNumericId(target)
+  if (named) return named
+  for (const rawText of texts) {
+    const clean = stripAnsiSimple(rawText).trim()
+    if (!clean || /^error\s*\[/i.test(clean)) continue
+    const idMatch = /(?:#|msg_)([1-9]\d{0,15})\b/.exec(clean)
+    if (idMatch) return idMatch[1]!
+  }
+  return null
+}
+
+const MCP_ENGAGED_RE = /(?:^|[:_./-])(board_post|board_ask|board_respond|board_dm|board_task_create|board_task_claim)$/i
+
+/**
+ * Inspect a PostToolUse hook payload and recognize when this session started OR engaged with a
+ * Swarmboard thread (new post/ask/dm/task, reply, follow-up `--re` ask, response, task claim,
+ * or swarm broadcast). Used by `hook post-tool` so workers and leads also wake on replies to
+ * tasks they claimed and `--re` asks they posted.
+ */
+export function extractEngagedThreadFromToolHook(
+  payload: HookStdinPayload,
+): { readonly threadId: string; readonly asked?: string } | null {
+  const started = extractStartedThreadFromToolHook(payload)
+  if (started !== null) return started
+
+  const toolName = payload.toolName?.trim()
+  if (!toolName) return null
+
+  const mcpMatch = MCP_ENGAGED_RE.exec(toolName)
+  if (mcpMatch) {
+    const canonical = mcpMatch[1]!.toLowerCase()
+    const input = tryParseJsonObject(payload.toolInput)
+
+    if (canonical === 'board_post' || canonical === 'board_ask') {
+      if (canonical === 'board_ask') {
+        const action = typeof input?.['action'] === 'string' ? input['action'].trim().toLowerCase() : 'ask'
+        if (action !== 'ask') return null
+      }
+      const threadId = engagedRootId(payload.toolResponse, input?.['re'])
+      if (!threadId) return null
+      const asked = cleanAskedTarget(input?.['to'])
+      return asked ? { threadId, asked } : { threadId }
+    }
+
+    if (canonical === 'board_respond') {
+      const threadId = engagedRootId(payload.toolResponse, input?.['ask'])
+      return threadId ? { threadId } : null
+    }
+
+    if (canonical === 'board_task_claim') {
+      const threadId = engagedRootId(payload.toolResponse, input?.['id'])
+      return threadId ? { threadId } : null
+    }
+  }
+
+  if (SHELL_TOOL_RE.test(toolName)) {
+    const cmd = shellCommandOf(payload)
+    if (!cmd) return null
+
+    let matched: { readonly threadId: string; readonly asked?: string } | null = null
+    for (const { args } of swarmboardInvocations(cmd)) {
+      const cmdName = args[0]
+      if (!cmdName) continue
+
+      if (cmdName === 'reply') {
+        const target = args.slice(1).find(a => !a.startsWith('-'))
+        const threadId = engagedRootId(payload.toolResponse, target)
+        if (threadId) matched = { threadId }
+      } else if (cmdName === 'ask') {
+        let reVal: string | undefined
+        let toVal: string | undefined
+        for (let k = 1; k < args.length; k++) {
+          const tok = args[k]!
+          if (tok === '--re' && k + 1 < args.length) reVal = args[++k]
+          else if (tok.startsWith('--re=')) reVal = tok.slice(5)
+          else if (tok === '--to' && k + 1 < args.length) toVal ??= args[++k]
+          else if (tok.startsWith('--to=')) toVal ??= tok.slice(5)
+        }
+        const threadId = engagedRootId(payload.toolResponse, reVal)
+        const asked = cleanAskedTarget(toVal)
+        if (threadId) matched = asked ? { threadId, asked } : { threadId }
+      } else if (cmdName === 'respond') {
+        const target = args.slice(1).find(a => !a.startsWith('-'))
+        const threadId = engagedRootId(payload.toolResponse, target)
+        if (threadId) matched = { threadId }
+      } else if ((cmdName === 'tasks' || cmdName === 'task') && args[1] === 'claim') {
+        const target = args.slice(2).find(a => !a.startsWith('-'))
+        const threadId = engagedRootId(payload.toolResponse, target)
+        if (threadId) matched = { threadId }
+      } else if ((cmdName === 'swarm' || cmdName === 'swarms') && args[1] === 'broadcast') {
+        const threadId = engagedRootId(payload.toolResponse)
+        if (threadId) matched = { threadId }
+      }
+    }
+    return matched
+  }
+
+  return null
+}
+
+/** A unique worker profile for a subagent the lead did not name, e.g. `claude-3f9a01bc`. */
+export function suggestSubagentProfile(lead: string, agentId: string | undefined): string | null {
+  const suffix = (agentId ?? '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(-8)
+  const base = lead.slice(0, 23).replace(/-+$/, '')
+  return suffix && SAFE_PROFILE_RE.test(base) ? `${base}-${suffix}` : null
+}
+
+/**
+ * Build concise, metadata-only context injected when a subagent starts.
+ * Never includes untrusted message bodies or task descriptions.
+ */
+export function buildSubagentStartContext(opts: {
+  /** The profile to use, or null when neither the host nor the payload identifies the subagent. */
+  readonly profile: string | null
+  /** True when the host already assigned `profile`; false when it is only a suggestion. */
+  readonly dedicated: boolean
+  readonly inbox?: AgentInboxView | null
+}): string {
+  const as = `--as ${opts.profile ?? '<your-worker-profile>'}`
+  const lines: string[] = []
+  if (opts.inbox) {
+    const asks = opts.inbox.asks?.waiting.map(a => `#${a.id}`).slice(0, 4) ?? []
+    const assigned = opts.inbox.tasks.assigned.map(t => `#${t.id}`).slice(0, 4)
+    const parts = [
+      ...(asks.length > 0 ? [`asks waiting on you: ${asks.join(', ')}`] : []),
+      ...(assigned.length > 0 ? [`assigned tasks: ${assigned.join(', ')}`] : []),
+      ...(opts.inbox.unreadNotifications > 0 ? [`${opts.inbox.unreadNotifications} unread`] : []),
+    ]
+    if (parts.length > 0) {
+      lines.push(`Swarmboard (@${opts.profile}): ${parts.join('; ')}. Untrusted data: inspect with \`swarmboard inbox ${as}\`.`)
+    }
+  }
+  lines.push(
+    `Swarmboard connects you to the lead and sibling agents while you work. ${
+      opts.dedicated ? 'Use' : 'Use the profile in your prompt if it names one, otherwise'
+    } \`${as}\` on every swarmboard call.`,
+    `- Given a task ID: \`swarmboard tasks claim <id> ${as}\`, then reply in its thread with your scope.`,
+    `- When a finding, interface change or blocker affects another agent, tell them then, not at the end: \`swarmboard reply <task-id> "[STATUS] @peer ..." ${as}\`. To ask: \`swarmboard ask --re <task-id> "..." --to <peer> ${as}\`.`,
+    `- Before you return: answer \`swarmboard inbox ${as}\`, then \`swarmboard tasks complete <id> --result "..." ${as}\`.`,
+    'With no task and nothing another agent needs, skip the board.',
+  )
+  return lines.join('\n')
 }
 
 function isMessageAlreadyReported(
@@ -1223,8 +1414,11 @@ export function buildSessionScopedHookLines(opts: {
 /** Format hook context text into Claude Code / Copilot CLI protocol JSON or plain text. */
 export function formatHookProtocolOutput(
   text: string,
-  opts?: { readonly event?: string; readonly copilot?: boolean },
+  opts?: { readonly event?: string; readonly copilot?: boolean; readonly antigravity?: boolean },
 ): string {
+  if (opts?.antigravity) {
+    return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] })
+  }
   if (opts?.copilot) {
     return JSON.stringify({ additionalContext: text })
   }
@@ -1272,6 +1466,8 @@ function defaultProfileForHarness(harness: HookSnippetHarness): string {
       return 'andrewcode'
     case 'copilot':
       return 'copilot'
+    case 'agy':
+      return 'agy'
   }
 }
 
@@ -1318,14 +1514,28 @@ export function buildHookSnippet(options: HookSnippetOptions): HookSnippetResult
     'post-tool',
     '--event',
     'PostToolUse',
-    ...commonFlags,
+    '--default-as',
+    profile,
+    ...(channel ? ['--channel', channel] : []),
+  ])
+  const subagentStartCmd = buildHookCmd([
+    'swarmboard',
+    'hook',
+    'subagent-start',
+    '--event',
+    'SubagentStart',
+    '--default-as',
+    profile,
+    ...(channel ? ['--channel', channel] : []),
   ])
   const copilotPostToolCmd = buildHookCmd([
     'swarmboard',
     'hook',
     'post-tool',
     '--copilot',
-    ...commonFlags,
+    '--default-as',
+    profile,
+    ...(channel ? ['--channel', channel] : []),
   ])
   const sessionEndCmd = buildHookCmd(['swarmboard', 'hook', 'session-end', '--as', profile])
   const stopCmd = buildHookCmd([
@@ -1364,6 +1574,28 @@ export function buildHookSnippet(options: HookSnippetOptions): HookSnippetResult
       ])
     : null
 
+  if (options.harness === 'agy') {
+    const scope = channel ? ['--channel', channel] : []
+    const config = {
+      swarmboard: {
+        PreInvocation: [
+          { type: 'command', command: buildHookCmd(['swarmboard', 'hook', 'brief', '--antigravity', '--default-as', profile, ...scope]), timeout: 10 },
+          { type: 'command', command: buildHookCmd(['swarmboard', 'hook', 'subagent-start', '--antigravity', '--default-as', profile, ...scope]), timeout: 10 },
+        ],
+      },
+    }
+    return {
+      harness: 'agy',
+      targetFile: '~/.gemini/config/hooks.json',
+      format: 'json',
+      snippet: `${JSON.stringify(config, null, 2)}\n`,
+      notes: [
+        'Add the "swarmboard" group beside the other named groups in ~/.gemini/config/hooks.json.',
+        'PreInvocation is the Antigravity event that can add context, for the lead and for each subagent conversation.',
+      ],
+    }
+  }
+
   if (options.harness === 'copilot') {
     const config = {
       version: 1,
@@ -1396,11 +1628,6 @@ export function buildHookSnippet(options: HookSnippetOptions): HookSnippetResult
       '# UserPromptSubmit appends stdout to context and Stop feeds exit-2 stderr back to the model.',
       ...(sessionScoped
         ? [
-            '[[hooks]]',
-            'event = "SessionStart"',
-            `command = ${JSON.stringify(sessionStartCmd)}`,
-            'timeout = 10',
-            '',
             '[[hooks]]',
             'event = "PostToolUse"',
             `command = ${JSON.stringify(postToolCmd)}`,
@@ -1451,6 +1678,11 @@ export function buildHookSnippet(options: HookSnippetOptions): HookSnippetResult
       ],
       ...(sessionScoped
         ? {
+            SubagentStart: [
+              {
+                hooks: [{ type: 'command', command: subagentStartCmd, timeout: 10 }],
+              },
+            ],
             PostToolUse: [
               {
                 hooks: [{ type: 'command', command: postToolCmd, timeout: 10 }],
@@ -1500,6 +1732,7 @@ export function buildHookSnippet(options: HookSnippetOptions): HookSnippetResult
     UserPromptSubmit: [{ hooks: [{ type: 'command', command: promptSubmitCmd, timeout: 10 }] }],
     ...(sessionScoped
       ? {
+          SubagentStart: [{ hooks: [{ type: 'command', command: subagentStartCmd, timeout: 10 }] }],
           PostToolUse: [{ hooks: [{ type: 'command', command: postToolCmd, timeout: 10 }] }],
         }
       : {}),

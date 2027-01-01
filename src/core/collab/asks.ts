@@ -247,7 +247,43 @@ interface ResolvedRecipient {
   readonly handle: string
 }
 
-function knownActor(db: DatabaseSync, raw: string): ResolvedRecipient | null {
+const ASK_PROFILE_RE = /^[a-z][a-z0-9-]{0,31}$/i
+
+function resolvePreRegisteredMember(
+  caller: CallerContext,
+  raw: string,
+): ResolvedRecipient | null {
+  const bare = (raw.startsWith('@') ? raw.slice(1) : raw).replace(/^handle:/, '').trim()
+  if (bare === '') return null
+  // Only the caller's own workers: a success for someone else's would reveal tasks the caller cannot read.
+  if (bare.includes(':')) {
+    const own = `${caller.principal.id}+`
+    const profile = bare.startsWith(own) ? bare.slice(own.length) : ''
+    return ASK_PROFILE_RE.test(profile) ? { actor: bare, handle: `${caller.principal.handle}/${profile}` } : null
+  }
+  if (ASK_PROFILE_RE.test(bare)) {
+    const lower = bare.toLowerCase()
+    return {
+      actor: `${caller.principal.id}+${lower}`,
+      handle: `${caller.principal.handle}/${lower}`,
+    }
+  }
+  const slash = bare.indexOf('/')
+  if (slash > 0 && slash === bare.lastIndexOf('/')) {
+    const principalPart = bare.slice(0, slash).toLowerCase()
+    const profilePart = bare.slice(slash + 1)
+    if (principalPart === caller.principal.handle.toLowerCase() && ASK_PROFILE_RE.test(profilePart)) {
+      const lower = profilePart.toLowerCase()
+      return {
+        actor: `${caller.principal.id}+${lower}`,
+        handle: `${caller.principal.handle}/${lower}`,
+      }
+    }
+  }
+  return null
+}
+
+function knownActor(db: DatabaseSync, raw: string, caller?: CallerContext): ResolvedRecipient | null {
   const actor = resolveActorRow(db, raw)
   if (actor) return { actor: actor.id, handle: actor.handle }
   const bare = (raw.startsWith('@') ? raw.slice(1) : raw).replace(/^handle:/, '')
@@ -263,7 +299,30 @@ function knownActor(db: DatabaseSync, raw: string): ResolvedRecipient | null {
     )
     .all(bare, lower, lower, lower) as Array<{ agent: string; handle: string }>
   const distinct = [...new Map(rows.map((row) => [row.agent, row])).values()]
-  return distinct.length === 1 ? { actor: distinct[0]!.agent, handle: distinct[0]!.handle } : null
+  if (distinct.length === 1) return { actor: distinct[0]!.agent, handle: distinct[0]!.handle }
+  if (distinct.length > 1) return null
+
+  // An assigned worker or swarm-group member can receive queued asks before its first connection.
+  const candidate = caller ? resolvePreRegisteredMember(caller, raw) : null
+  if (candidate) {
+    const assigned = db
+      .prepare('SELECT for_actor FROM board_tasks WHERE root_deleted = 0 AND for_actor = ? LIMIT 1')
+      .get(candidate.actor) as { for_actor: string } | undefined
+    if (assigned) return candidate
+
+    const shortProfile = candidate.actor.includes('+') ? candidate.actor.slice(candidate.actor.indexOf('+') + 1) : lower
+    const grouped = db
+      .prepare(
+        `SELECT member_id FROM board_group_members
+         WHERE lower(member_id) = ? OR lower(member_id) = ? OR lower(member_id) = ?
+         LIMIT 1`,
+      )
+      .get(candidate.actor.toLowerCase(), shortProfile.toLowerCase(), candidate.handle.toLowerCase()) as
+      | { member_id: string }
+      | undefined
+    if (grouped) return candidate
+  }
+  return null
 }
 
 function onlinePeerHandles(db: DatabaseSync, nowIso: string, selfActor: string): string[] {
@@ -278,8 +337,8 @@ function onlinePeerHandles(db: DatabaseSync, nowIso: string, selfActor: string):
 
 /**
  * Who an ask is addressed to, as actor ids. Every entry must name someone the board knows: an actor that
- * has posted, an agent with a presence row, a group with members, or `human` (the caller's own person).
- * A typo is refused instead of leaving the asker waiting on nobody.
+ * has posted, an agent with a presence row, a worker assigned a task or listed in a group, a group with
+ * members, or `human` (the caller's own person). A typo is refused instead of leaving the asker waiting on nobody.
  */
 function resolveRecipients(db: DatabaseSync, caller: CallerContext, to: readonly string[], nowIso: string): ResolvedRecipient[] {
   const found = new Map<string, ResolvedRecipient>()
@@ -299,7 +358,7 @@ function resolveRecipients(db: DatabaseSync, caller: CallerContext, to: readonly
         .all(group.handle) as Array<{ member_id: string }>
       let added = 0
       for (const member of members) {
-        const resolved = knownActor(db, member.member_id)
+        const resolved = knownActor(db, member.member_id, caller)
         if (!resolved) continue
         found.set(resolved.actor, resolved)
         added += 1
@@ -307,14 +366,14 @@ function resolveRecipients(db: DatabaseSync, caller: CallerContext, to: readonly
       if (added === 0) unknown.push(entry)
       continue
     }
-    const resolved = knownActor(db, entry)
+    const resolved = knownActor(db, entry, caller)
     if (resolved) found.set(resolved.actor, resolved)
     else unknown.push(entry)
   }
   if (unknown.length > 0) {
     throw badRequest(`nobody on this board is called ${unknown.join(', ')}: an ask needs recipients that exist`, 'invalid_request', {
       details: { unknown, peers: onlinePeerHandles(db, nowIso, caller.actor.id) },
-      hint: 'Name an agent that has connected, a group with members, or `human` for your own person.',
+      hint: 'Name an agent that has connected, an assigned task worker, a group with members, or `human` for your own person.',
     })
   }
   found.delete(caller.actor.id)

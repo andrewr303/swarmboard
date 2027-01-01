@@ -144,19 +144,40 @@ export function normalizeError(error: unknown): BoardError {
     // Another writer held the database past busy_timeout: a retry is what fixes it, not a bug report.
     return unavailable('storage is busy: try again', 'unavailable', { retryAfter: 1 })
   }
-  // SQLITE_READONLY and its extended result codes. A backoff cannot make a
-  // read-only connection writable. Never expose a driver message or file path.
-  const sqliteCode = (error as { errcode?: unknown } | null)?.errcode
-  if (errCode === 'ERR_SQLITE_ERROR' && typeof sqliteCode === 'number' && (sqliteCode & 0xff) === 8) {
-    return unavailable('Board storage is read-only for this connection.', 'unavailable', {
-      hint: 'Check the thread and task state before retrying. If writes are restricted, relay your findings and task ID to the lead.',
-      details: { reason: 'storage_read_only' },
+  // Read-only / sandbox-restricted storage failures (SQLite PERM/READONLY/IOERR/CANTOPEN or OS EPERM/EACCES/EROFS).
+  // A backoff cannot make a restricted connection writable. Never expose a driver message or file path.
+  if (isStorageReadOnlyOrDenied(error, errCode, errMsg)) {
+    // An OS error may come from any local file, so do not blame the board's storage for it.
+    const osDenied = errCode !== 'ERR_SQLITE_ERROR'
+    const message = osDenied
+      ? 'A local file this call needs is read-only or access to it was denied.'
+      : 'Board storage is read-only or write-restricted for this connection.'
+    const details = osDenied ? { reason: 'file_access_denied', errno: errCode } : { reason: 'storage_read_only' }
+    return unavailable(message, 'unavailable', {
+      hint: 'Check the thread and task state before retrying. If your sandbox blocks board writes, relay your findings, recipient, and task ID to the lead.',
+      details,
     })
   }
   if (errCode === 'ERR_INVALID_STATE' && /database is not open/i.test(errMsg)) {
     return unavailable('storage is closed', 'unavailable')
   }
   return new BoardError(500, 'internal', 'internal error')
+}
+
+/** SQLite read-only/permission/write-I/O denials and OS EPERM/EACCES/EROFS errors (e.g. workspace-write sandboxes). */
+function isStorageReadOnlyOrDenied(error: unknown, errCode: unknown, errMsg: string): boolean {
+  if (errCode === 'EPERM' || errCode === 'EACCES' || errCode === 'EROFS') return true
+  if (errCode === 'ERR_SQLITE_ERROR') {
+    const e = error as { errcode?: unknown; errstr?: unknown } | null
+    if (typeof e?.errcode === 'number') {
+      const primary = e.errcode & 0xff
+      // 3 = SQLITE_PERM, 8 = SQLITE_READONLY, 10 = SQLITE_IOERR, 14 = SQLITE_CANTOPEN
+      if (primary === 3 || primary === 8 || primary === 10 || primary === 14) return true
+    }
+    const text = `${typeof e?.errstr === 'string' ? e.errstr : ''} ${errMsg}`
+    if (/readonly|read-only|permission denied|unable to open database/i.test(text)) return true
+  }
+  return false
 }
 
 /** SQLITE_BUSY (5) or SQLITE_LOCKED (6), in any of their extended forms, as node:sqlite reports them. */

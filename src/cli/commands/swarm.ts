@@ -3,6 +3,7 @@
 import { clientError } from '../../client/errors.ts'
 import { formatPresenceLine } from '../../client/format.ts'
 import {
+  broadcastSwarmUpdate,
   buildSwarmBriefs,
   buildWorkerProfiles,
   getSwarmStatus,
@@ -10,8 +11,10 @@ import {
   isSwarmHarness,
   SWARM_BRIEF_FORMATS,
   SWARM_HARNESSES,
+  syncSwarmRun,
   type SwarmHarness,
 } from '../../client/swarm.ts'
+import type { HandoffKind } from '../../client/handoff.ts'
 import {
   canonicalTaskKey,
   getBoolFlag,
@@ -67,7 +70,7 @@ function parseHarnessFlag(raw: string | undefined): SwarmHarness {
 export async function cmdSwarm(ctx: SwarmCommandEnv, args: readonly string[]): Promise<number> {
   const sub = args[0]
   if (!sub || sub.startsWith('-')) {
-    throw clientError('invalid_request', 'usage: swarmboard swarm <init|brief|status> <run-id> [options]')
+    throw clientError('invalid_request', 'usage: swarmboard swarm <init|brief|status|sync|broadcast> <run-id> [options]')
   }
   const subArgs = args.slice(1)
 
@@ -78,8 +81,17 @@ export async function cmdSwarm(ctx: SwarmCommandEnv, args: readonly string[]): P
       return cmdSwarmBrief(ctx, subArgs)
     case 'status':
       return cmdSwarmStatus(ctx, subArgs)
+    case 'sync':
+    case 'pulse':
+      return cmdSwarmSync(ctx, subArgs)
+    case 'broadcast':
+    case 'announce':
+      return cmdSwarmBroadcast(ctx, subArgs)
     default:
-      throw clientError('invalid_request', `unknown swarm subcommand "${sub}" (expected init, brief, or status)`)
+      throw clientError(
+        'invalid_request',
+        `unknown swarm subcommand "${sub}" (expected init, brief, status, sync, or broadcast)`,
+      )
   }
 }
 
@@ -104,7 +116,7 @@ async function cmdSwarmInit(ctx: SwarmCommandEnv, args: readonly string[]): Prom
   }
 
   const harness = parseHarnessFlag(getStringFlag(parsed.flags, 'harness'))
-  const workersCount = parseIntFlag(getStringFlag(parsed.flags, 'workers'), 'workers', { min: 1, max: 32 })
+  const workersCount = parseIntFlag(getStringFlag(parsed.flags, 'workers'), 'workers', { min: 1, max: 64 })
   const prefix = getStringFlag(parsed.flags, 'prefix')
   const lead = getStringFlag(parsed.flags, 'lead')
   const repo = getStringFlag(parsed.flags, 'repo')
@@ -192,7 +204,7 @@ async function cmdSwarmBrief(ctx: SwarmCommandEnv, args: readonly string[]): Pro
     format === 'codex-toml' || format === 'claude-agent' || format === 'andrewcode-json' ? nativeHarness[format] : undefined
   ))
   const worker = getStringFlag(parsed.flags, 'worker')?.replace(/^@/, '')
-  const workersCount = parseIntFlag(getStringFlag(parsed.flags, 'workers'), 'workers', { min: 1, max: 32 })
+  const workersCount = parseIntFlag(getStringFlag(parsed.flags, 'workers'), 'workers', { min: 1, max: 64 })
   const prefix = getStringFlag(parsed.flags, 'prefix')
   const lead = getStringFlag(parsed.flags, 'lead') ?? (typeof ctx.bridgeCtx.flags.as === 'string' ? ctx.bridgeCtx.flags.as : undefined)
   if (worker !== undefined && (workersCount !== undefined || prefix !== undefined)) {
@@ -363,6 +375,137 @@ async function cmdSwarmStatus(ctx: SwarmCommandEnv, args: readonly string[]): Pr
         ctx.fmt.line(`  ${formatPresenceLine(p)}`)
       }
     }
+    return EXIT_OK
+  } finally {
+    await client.close()
+  }
+}
+
+const VALID_BROADCAST_KINDS: ReadonlySet<string> = new Set(['status', 'decision', 'todo', 'result'])
+
+async function cmdSwarmSync(ctx: SwarmCommandEnv, args: readonly string[]): Promise<number> {
+  const parsed = parseCommandArgs(args, {
+    repo: { kind: 'string' },
+    channel: { kind: 'string' },
+    after: { kind: 'string' },
+    limit: { kind: 'string', short: 'n' },
+    'max-tokens': { kind: 'string', aliases: ['budget'] },
+  })
+  const runId = parsed.positionals[0]
+  if (!runId) {
+    throw clientError(
+      'invalid_request',
+      'usage: swarmboard swarm sync <run-id> [--repo <slug> | --channel <path>] [--after <cursor>] [--max-tokens N]',
+    )
+  }
+  const limit = parseIntFlag(getStringFlag(parsed.flags, 'limit'), 'limit', { min: 1, max: 50 })
+  const maxTokens = parseIntFlag(getStringFlag(parsed.flags, 'max-tokens'), 'max-tokens', { min: 200, max: 16_000 })
+  const after = getStringFlag(parsed.flags, 'after')
+  const repo = getStringFlag(parsed.flags, 'repo')
+  const channel = getStringFlag(parsed.flags, 'channel')
+
+  const client = await ctx.bridge.connect(ctx.bridgeCtx)
+  try {
+    const report = await syncSwarmRun(
+      client,
+      runId,
+      {
+        ...(repo !== undefined ? { repo } : {}),
+        ...(channel !== undefined ? { channel } : {}),
+        ...(after !== undefined ? { after } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+      },
+      ctx.io.signal ? { signal: ctx.io.signal } : undefined,
+    )
+
+    if (ctx.fmt.mode === 'json') {
+      ctx.fmt.json(report)
+      return EXIT_OK
+    }
+
+    const who = report.profile ? `@${report.profile}` : report.actor
+    ctx.fmt.line(
+      `Swarm sync "${report.runId}" (${who}) asks=${report.waitingAsks.length} unread=${report.notifications.length} myTasks=${report.myTasks.length} ready=${report.readyTasks.length} updates=${report.peerUpdates.length} peers=${report.onlinePeers.length} cursor=${report.cursor}`,
+    )
+    for (const a of report.waitingAsks) {
+      ctx.fmt.line(`  ask #${a.id} [${a.kind}${a.stopped ? ' STOPPED' : ''}] [#${a.channel}] by @${a.by}: ${a.excerpt}`)
+    }
+    for (const n of report.notifications) {
+      ctx.fmt.line(`  n#${n.id} [${n.reason}] [#${n.channel}] #${n.messageId} ${n.by}: ${n.excerpt}`)
+    }
+    for (const t of report.myTasks) {
+      ctx.fmt.line(`  [mine:${t.state}] #${t.id} [#${t.channel}] (${t.replies}r): ${t.text}`)
+    }
+    for (const u of report.peerUpdates) {
+      ctx.fmt.line(`  [${u.kind}] #${u.id} [#${u.channel}] ${u.by}: ${u.text}`)
+    }
+    for (const t of report.readyTasks) {
+      ctx.fmt.line(`  [ready] #${t.id} [#${t.channel}]: ${t.text}`)
+    }
+    if (report.onlinePeers.length > 0) {
+      ctx.fmt.line(
+        `  peers: ${report.onlinePeers.map(p => `@${p.handle}(${p.status}${p.taskId ? ` #${p.taskId}` : ''})`).join(', ')}`,
+      )
+    }
+    if (report.omitted > 0) {
+      ctx.fmt.line(`(${report.omitted} more items omitted to fit token budget)`)
+    }
+    return EXIT_OK
+  } finally {
+    await client.close()
+  }
+}
+
+async function cmdSwarmBroadcast(ctx: SwarmCommandEnv, args: readonly string[]): Promise<number> {
+  const parsed = parseCommandArgs(args, {
+    to: { kind: 'string[]' },
+    kind: { kind: 'string' },
+    urgent: { kind: 'boolean' },
+    repo: { kind: 'string' },
+    channel: { kind: 'string' },
+    id: { kind: 'string', aliases: ['idempotency-key'] },
+  })
+  const runId = parsed.positionals[0]
+  const text = parsed.positionals.slice(1).join(' ').trim()
+  if (!runId || !text) {
+    throw clientError(
+      'invalid_request',
+      'usage: swarmboard swarm broadcast <run-id> "<text>" [--to <peer,...>] [--kind status|decision|todo|result] [--urgent] [--repo <slug>]',
+    )
+  }
+  const rawKind = getStringFlag(parsed.flags, 'kind')
+  if (rawKind !== undefined && !VALID_BROADCAST_KINDS.has(rawKind)) {
+    throw clientError('invalid_request', `--kind must be one of status, decision, todo, result (got "${rawKind}")`)
+  }
+  const to = splitCsvValues(getStringListFlag(parsed.flags, 'to'))
+  const urgent = getBoolFlag(parsed.flags, 'urgent') === true
+  const repo = getStringFlag(parsed.flags, 'repo')
+  const channel = getStringFlag(parsed.flags, 'channel')
+  const id = getStringFlag(parsed.flags, 'id')
+
+  const client = await ctx.bridge.connect(ctx.bridgeCtx)
+  try {
+    const res = await broadcastSwarmUpdate(
+      client,
+      runId,
+      {
+        text,
+        ...(rawKind !== undefined ? { kind: rawKind as HandoffKind } : {}),
+        ...(to.length > 0 ? { to } : {}),
+        urgent,
+        ...(repo !== undefined ? { repo } : {}),
+        ...(channel !== undefined ? { channel } : {}),
+        ...(id !== undefined ? { id } : {}),
+      },
+      ctx.io.signal ? { signal: ctx.io.signal } : undefined,
+    )
+
+    if (ctx.fmt.mode === 'json') {
+      ctx.fmt.json(res)
+      return EXIT_OK
+    }
+    ctx.fmt.line(`broadcast #${res.message.id} [${res.channel}] -> ${res.target}: ${res.message.text}`)
     return EXIT_OK
   } finally {
     await client.close()

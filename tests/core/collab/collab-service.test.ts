@@ -284,6 +284,18 @@ describe('asks and responses between agents', () => {
     expectError(() => board.respondToAsk(codex, askId, { resolve: [annotations[0]!.id] }), 403, 'forbidden')
   })
 
+  it('queues an ask for an assigned worker that has not connected yet', () => {
+    const { board } = setup()
+    const worker = `${claude.principal.id}+late-1`
+    board.tasks.createTask(claude, { channel: 'repos/demo/work', text: 'Later', for: worker })
+    const asked = board.postAsk(claude, { channel: 'repos/demo/dev', text: 'Nulls ok?', to: ['@late-1'], kind: 'brainstorm' })
+    expect(asked.recipients.map((r) => r.actor)).toEqual([worker])
+    // The same lookup must not confirm that another person's unseen worker has a task.
+    const foreign = `${claude.principal.id}-other+late-1`
+    board.tasks.createTask(claude, { channel: 'repos/demo/work', text: 'Mine', for: worker })
+    expectError(() => board.postAsk(claude, { channel: 'repos/demo/dev', text: 'q', to: [foreign], kind: 'brainstorm' }), 400, 'invalid_request')
+  })
+
   it('refuses recipients the board does not know, and limits quorum and stopped asks', () => {
     const { board } = setup()
     const err = expectError(() => board.postAsk(claude, { channel: 'repos/demo/dev', text: 'q', to: ['@codex-review'], questions: [{ prompt: 'ok?' }] }), 400, 'invalid_request')

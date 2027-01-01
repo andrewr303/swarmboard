@@ -75,12 +75,40 @@ export interface RunCliOptions {
 }
 
 export function createProcessIo(signal?: AbortSignal, platform: NodeJS.Platform = process.platform): CliIo {
+  let stdoutBroken = false
+  const onStdoutError = (err: NodeJS.ErrnoException): void => {
+    if (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED') {
+      stdoutBroken = true
+      return
+    }
+    throw err
+  }
+  if (process.stdout.listenerCount('error') === 0) {
+    process.stdout.on('error', onStdoutError)
+  }
   return {
     stdout(text: string): void {
-      process.stdout.write(text)
+      if (stdoutBroken || process.stdout.destroyed || process.stdout.writableEnded) return
+      try {
+        process.stdout.write(text)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code
+        if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') {
+          stdoutBroken = true
+          return
+        }
+        throw err
+      }
     },
     stderr(text: string): void {
-      process.stderr.write(text)
+      if (process.stderr.destroyed || process.stderr.writableEnded) return
+      try {
+        process.stderr.write(text)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code
+        if (code === 'EPIPE' || code === 'ERR_STREAM_DESTROYED') return
+        throw err
+      }
     },
     async readStdin(): Promise<string> {
       const chunks: Buffer[] = []

@@ -523,18 +523,71 @@ function withExactBudget<T extends object>(
   return { ...payload, tokenBudget: { budget, used, omitted } }
 }
 
-/** Keep routing metadata intact even when the full excerpt would crowd out the item. */
-function fitInboxItem<T extends object>(item: T, available: number): { item: T; cost: number } | undefined {
+/** Smallest share worth giving one addressed inbox item: its routing metadata (about 160) plus a few words. */
+const FAIR_ITEM_TOKENS = 200
+
+/** Keep routing metadata intact even when the full excerpt or task body would crowd out the item. */
+function fitInboxItem<T extends object>(
+  item: T,
+  available: number,
+  opts: { readonly allowEmptyExcerpt?: boolean } = {},
+): { item: T; cost: number } | undefined {
   const cost = tokenWeight(JSON.stringify(item))
   if (cost <= available) return { item, cost }
-  if (!('excerpt' in item) || typeof item.excerpt !== 'string') return undefined
 
-  // The empty excerpt accounts for the surrounding quotes. Charge escapes at their serialized size.
-  const overhead = tokenWeight(JSON.stringify({ ...item, excerpt: '' }))
-  const excerpt = truncateToTokens(item.excerpt, available - overhead, text => tokenWeight(JSON.stringify(text).slice(1, -1)))
-  if (!excerpt || excerpt === ELLIPSIS) return undefined
-  const shortened = { ...item, excerpt }
-  return { item: shortened, cost: tokenWeight(JSON.stringify(shortened)) }
+  // Trim `excerpt` (notifications, asks).
+  if ('excerpt' in item && typeof item.excerpt === 'string') {
+    const empty = { ...item, excerpt: '' }
+    const overhead = tokenWeight(JSON.stringify(empty))
+    if (overhead > available) return undefined
+    const excerpt = truncateToTokens(item.excerpt, available - overhead, text => tokenWeight(JSON.stringify(text).slice(1, -1)))
+    if (excerpt && excerpt !== ELLIPSIS) {
+      const shortened = { ...item, excerpt }
+      return { item: shortened, cost: tokenWeight(JSON.stringify(shortened)) }
+    }
+    if (opts.allowEmptyExcerpt) {
+      return { item: empty, cost: overhead }
+    }
+    return undefined
+  }
+
+  // Trim task digests (`tasks.assigned` / `tasks.ready`): drop optional `latestReply` first, then shorten `text`.
+  if ('state' in item && 'text' in item && typeof item.text === 'string') {
+    let base: Record<string, unknown> = { ...(item as Record<string, unknown>) }
+    if ('latestReply' in base) {
+      const { latestReply: _drop, ...withoutReply } = base
+      const withoutCost = tokenWeight(JSON.stringify(withoutReply))
+      if (withoutCost <= available) {
+        return { item: withoutReply as T, cost: withoutCost }
+      }
+      base = withoutReply
+    }
+    const empty = { ...base, text: '' }
+    const overhead = tokenWeight(JSON.stringify(empty))
+    if (overhead > available) return undefined
+    const trimmed = truncateToTokens(item.text, available - overhead, text => tokenWeight(JSON.stringify(text).slice(1, -1)))
+    if (trimmed && trimmed !== ELLIPSIS) {
+      const shortened = { ...base, text: trimmed } as T
+      return { item: shortened, cost: tokenWeight(JSON.stringify(shortened)) }
+    }
+    if (opts.allowEmptyExcerpt) {
+      return { item: empty as T, cost: overhead }
+    }
+    return undefined
+  }
+
+  // Trim `lastExcerpt` on unread DMs and channels.
+  if ('lastExcerpt' in item && typeof item.lastExcerpt === 'string') {
+    const empty = { ...item, lastExcerpt: '' }
+    const overhead = tokenWeight(JSON.stringify(empty))
+    if (overhead > available) return undefined
+    const lastExcerpt = truncateToTokens(item.lastExcerpt, available - overhead, text => tokenWeight(JSON.stringify(text).slice(1, -1)))
+    if (!lastExcerpt || lastExcerpt === ELLIPSIS) return undefined
+    const shortened = { ...item, lastExcerpt }
+    return { item: shortened, cost: tokenWeight(JSON.stringify(shortened)) }
+  }
+
+  return undefined
 }
 
 /** Pack individual inbox rows in priority order. Explicit requests outrank background work. */
@@ -572,6 +625,7 @@ export function fitInboxToTokenBudget(
   function pack<T extends object>(
     rows: readonly T[] | undefined,
     section: (kept: T[]) => Partial<CompactAgentInbox>,
+    opts: { readonly allowEmptyExcerpt?: boolean } = {},
   ): void {
     if (!rows?.length) return
     const kept: T[] = []
@@ -579,10 +633,15 @@ export function fitInboxToTokenBudget(
     // Measure the envelope once per section. Reserve the maximum digit widths for the counters.
     const envelope = { ...fitted, ...addition, tokenBudget: { budget, used: budget, omitted } }
     let remaining = budget - tokenWeight(JSON.stringify(envelope))
-    for (const row of rows) {
+    // Addressed items that do not all fit share the space, so one long excerpt cannot hide the next item.
+    const share = opts.allowEmptyExcerpt === true && tokenWeight(JSON.stringify(rows)) > remaining
+    for (const [i, row] of rows.entries()) {
       if (remaining <= 0) break
       const comma = kept.length ? tokenWeight(',') : 0
-      const candidate = fitInboxItem(row, remaining - comma)
+      const available = remaining - comma
+      const fair = Math.max(FAIR_ITEM_TOKENS, Math.floor(available / (rows.length - i)))
+      const candidate =
+        (share && fair < available ? fitInboxItem(row, fair, opts) : undefined) ?? fitInboxItem(row, available, opts)
       if (!candidate) continue
       kept.push(candidate.item)
       remaining -= candidate.cost + comma
@@ -591,11 +650,11 @@ export function fitInboxToTokenBudget(
     if (kept.length) Object.assign(fitted, addition)
   }
 
-  pack(asks?.waiting, waiting => ({ asks: { waiting, mine: [] } }))
-  pack(notifications, notifications => ({ notifications }))
+  pack(asks?.waiting, waiting => ({ asks: { waiting, mine: [] } }), { allowEmptyExcerpt: true })
+  pack(notifications, notifications => ({ notifications }), { allowEmptyExcerpt: true })
   pack(expiredClaims, expiredClaims => ({ expiredClaims }))
   pack(nudges, nudges => ({ nudges }))
-  pack(tasks?.assigned, assigned => ({ tasks: { assigned } }))
+  pack(tasks?.assigned, assigned => ({ tasks: { assigned } }), { allowEmptyExcerpt: true })
   pack(unreadDms, unreadDms => ({ unreadDms }))
   pack(asks?.mine, mine => ({ asks: { waiting: fitted.asks?.waiting ?? [], mine } }))
   pack(tasks?.ready, ready => ({ tasks: { ...fitted.tasks, ready } }))

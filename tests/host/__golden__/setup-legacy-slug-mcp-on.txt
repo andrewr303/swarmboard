@@ -246,30 +246,30 @@ tree:
   home/.agents/skills/swarmboard/JOIN.md  file  sha256:4d7666daddb05f03f85de3a8a20e6f3dfec2c1fdd8e36c6ab7f4aa23aa854e84  bytes=34  bom=0  eol=lf
   home/.agents/skills/swarmboard/SKILL.md  file  sha256:7fbe2ab0357fc2a65320eb4fe652b9e3a15a13b3374406ecd9f73f2f9dab72e1  bytes=36  bom=0  eol=lf
   home/.andrewcode/  dir
-  home/.andrewcode/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  home/.andrewcode/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   home/.andrewcode/mcp.json  file  sha256:1d69256db0f9e39ebf3f7758114c5a9f5156f787638b35cda8a2edbacbb3ce65  bytes=306  bom=0  eol=lf
   home/.andrewcode/skills/  dir
   home/.andrewcode/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.claude/  dir
-  home/.claude/CLAUDE.md  file  sha256:b0af6d618ed386c1703e9a2d653b9b4b589390fea943c70c5a092b9258e54361  bytes=5294  bom=0  eol=lf
+  home/.claude/CLAUDE.md  file  sha256:80cc33e71fc7129f869804cdd9949584a953ef1c46d57f829c5e69eeb2579a1c  bytes=6017  bom=0  eol=lf
   home/.claude/CLAUDE.md.bak.swarmboard  file  sha256:2cd9631784d3212d8d8c01babd916b9e8ca8fca12cc43066fdf69dfe7328da36  bytes=46  bom=1  eol=lf
   home/.claude/skills/  dir
   home/.claude/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.claude.json  file  sha256:bac3176e5ceab0fcde41a7c50be4de861e843487db3db8c4752894437a593f9b  bytes=368  bom=0  eol=lf
   home/.claude.json.bak.swarmboard  file  sha256:852f5150a9dcc08e65f739b130354d1f0f6e2bd43c881424012be34161e62d6e  bytes=130  bom=0  eol=lf
   home/.codex/  dir
-  home/.codex/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  home/.codex/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   home/.codex/config.toml  file  sha256:a7a67ce4c2adc1b3ed1c3a51f00e3b7802c32db42702cd070e2a256c5fdf89b8  bytes=314  bom=0  eol=lf
   home/.codex/config.toml.bak.swarmboard  file  sha256:3ab6c2720b0871e214dc1d4b8d345710e166d22bfd4567a97dcea18bcb96ab38  bytes=168  bom=0  eol=lf
   home/.codex/skills/  dir
   home/.codex/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.commandcode/  dir
-  home/.commandcode/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  home/.commandcode/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   home/.commandcode/skills/  dir
   home/.commandcode/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.config/  dir
   home/.config/opencode/  dir
-  home/.config/opencode/AGENTS.md  file  sha256:ef6a6b28bcd82b9072c1a1c81548387ed08991322642062416765612337eec7f  bytes=5289  bom=0  eol=lf
+  home/.config/opencode/AGENTS.md  file  sha256:e8073fd390c6c6bbe8eb53d058724e7f56e0aae53985ddf6e57d693f022a400b  bytes=6012  bom=0  eol=lf
   home/.config/opencode/AGENTS.md.bak.swarmboard  file  sha256:0166836a42e0e21160716ebb804953d4d2d198712cb4c0554477b9d98f7fa28b  bytes=41  bom=0  eol=none
   home/.config/opencode/opencode.json  file  sha256:0faf3348b2c6c74b83462ba6baa045b8229bb1b94ada19513a2453ee1ec33868  bytes=397  bom=0  eol=lf
   home/.config/opencode/opencode.json.bak.swarmboard  file  sha256:371823345bb8ce56f1c03be5bce78fc2d8d2b5637057b47fc54e75999ccda054  bytes=133  bom=0  eol=lf
@@ -286,7 +286,7 @@ tree:
   home/.cursor/skills/  dir
   home/.cursor/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.gemini/  dir
-  home/.gemini/GEMINI.md  file  sha256:eb78d7d0097cde04a80d9eb449452bd14bf72221506d77936454deb57fa926c2  bytes=5263  bom=0  eol=lf
+  home/.gemini/GEMINI.md  file  sha256:da39c5e61ea4e0b9b3f154924955aa5fbcd9cc7a03172815046ed58cbb9d4970  bytes=5986  bom=0  eol=lf
   home/.gemini/GEMINI.md.bak.swarmboard  file  sha256:ad36d5a958765d6e9191e3bb766c5d9b12a0b41794932e17427f2312a7d61227  bytes=147  bom=0  eol=lf
   home/.gemini/antigravity/  dir
   home/.gemini/antigravity-ide/  dir
@@ -308,13 +308,13 @@ tree:
   home/.local/state/swarmboard/global/  dir
   home/.pi/  dir
   home/.pi/agent/  dir
-  home/.pi/agent/AGENTS.md  file  sha256:bc08a2c73f780964d6f8333e08b12ec023c2231dfa0fc6972bb475ad66375a45  bytes=5322  bom=0  eol=crlf
+  home/.pi/agent/AGENTS.md  file  sha256:01cfea92bff71475b6bc90f031df2c24ef0220f37eaeb1e43f99bc556aa8108b  bytes=6047  bom=0  eol=crlf
   home/.pi/agent/AGENTS.md.bak.swarmboard  file  sha256:b4e0dd0d743f9a12980fab90bc4c1ad5c60c22ab212e91bf2911e382b3475057  bytes=41  bom=1  eol=crlf
   home/.pi/agent/skills/  dir
   home/.pi/agent/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   home/.zshenv  file  sha256:2ed11f15861bac1fde9ceb9c1c89768aad799954bbe136348fffdea63f7c9d72  bytes=128  bom=0  eol=lf
   home/.zshenv.bak.swarmboard  file  sha256:b576af7c7ea045b9d09e82a6d4934cdb18d3a2b7413da28336a584ddfc14e777  bytes=91  bom=0  eol=lf
-  home/AGENTS.md  file  sha256:b527c5ecaa7365851288efb319be3b27df9155a2edce5b8ba857a58e84ee7036  bytes=5255  bom=0  eol=lf
+  home/AGENTS.md  file  sha256:fe3c2b028156141f397f568f83545086b1dfc47cb6d9ad6cdd6c789ac2937ed7  bytes=5978  bom=0  eol=lf
   home/AGENTS.md.bak.swarmboard  file  sha256:a8e3731702f59fada95c72bfb65e9a1a86ffec468a26c09cd58711f819e94d04  bytes=91  bom=0  eol=lf
   home/CLAUDE.md  file  sha256:c27f6648891e868f4606215da5664180607a374592193a804aa58f46bbc273d5  bytes=47  bom=0  eol=crlf
   xdg/  dir
@@ -749,24 +749,24 @@ tree changes since previous stage: -32 +16
   - home/.agents/skills/swarmboard/  dir
   - home/.agents/skills/swarmboard/JOIN.md  file  sha256:4d7666daddb05f03f85de3a8a20e6f3dfec2c1fdd8e36c6ab7f4aa23aa854e84  bytes=34  bom=0  eol=lf
   - home/.agents/skills/swarmboard/SKILL.md  file  sha256:7fbe2ab0357fc2a65320eb4fe652b9e3a15a13b3374406ecd9f73f2f9dab72e1  bytes=36  bom=0  eol=lf
-  - home/.andrewcode/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  - home/.andrewcode/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   - home/.andrewcode/mcp.json  file  sha256:1d69256db0f9e39ebf3f7758114c5a9f5156f787638b35cda8a2edbacbb3ce65  bytes=306  bom=0  eol=lf
   - home/.andrewcode/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
-  - home/.claude/CLAUDE.md  file  sha256:b0af6d618ed386c1703e9a2d653b9b4b589390fea943c70c5a092b9258e54361  bytes=5294  bom=0  eol=lf
+  - home/.claude/CLAUDE.md  file  sha256:80cc33e71fc7129f869804cdd9949584a953ef1c46d57f829c5e69eeb2579a1c  bytes=6017  bom=0  eol=lf
   - home/.claude/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   - home/.claude.json  file  sha256:bac3176e5ceab0fcde41a7c50be4de861e843487db3db8c4752894437a593f9b  bytes=368  bom=0  eol=lf
-  - home/.codex/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  - home/.codex/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   - home/.codex/config.toml  file  sha256:a7a67ce4c2adc1b3ed1c3a51f00e3b7802c32db42702cd070e2a256c5fdf89b8  bytes=314  bom=0  eol=lf
   - home/.codex/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
-  - home/.commandcode/AGENTS.md  file  sha256:b106f7dcd47731a59e0cfe85ab0d2b445403e018c605abde6816443041a954d9  bytes=5247  bom=0  eol=lf
+  - home/.commandcode/AGENTS.md  file  sha256:0f6fd6a476e87616216ae26e8f47670ffd3690bc73c3b36a8b1abdc0a82a2c1c  bytes=5970  bom=0  eol=lf
   - home/.commandcode/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
-  - home/.config/opencode/AGENTS.md  file  sha256:ef6a6b28bcd82b9072c1a1c81548387ed08991322642062416765612337eec7f  bytes=5289  bom=0  eol=lf
+  - home/.config/opencode/AGENTS.md  file  sha256:e8073fd390c6c6bbe8eb53d058724e7f56e0aae53985ddf6e57d693f022a400b  bytes=6012  bom=0  eol=lf
   - home/.config/opencode/opencode.json  file  sha256:0faf3348b2c6c74b83462ba6baa045b8229bb1b94ada19513a2453ee1ec33868  bytes=397  bom=0  eol=lf
   - home/.config/opencode/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   - home/.copilot/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   - home/.cursor/mcp.json  file  sha256:271774d4b487f1a1f5420e6af2726251b301503620259a006201f0fbddc63914  bytes=352  bom=0  eol=lf
   - home/.cursor/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
-  - home/.gemini/GEMINI.md  file  sha256:eb78d7d0097cde04a80d9eb449452bd14bf72221506d77936454deb57fa926c2  bytes=5263  bom=0  eol=lf
+  - home/.gemini/GEMINI.md  file  sha256:da39c5e61ea4e0b9b3f154924955aa5fbcd9cc7a03172815046ed58cbb9d4970  bytes=5986  bom=0  eol=lf
   - home/.gemini/config/mcp_config.json  file  sha256:740e559b140dcf29c59dd2dbd197b7bc8dff96f7140bc0f27341ce99412f99ae  bytes=292  bom=0  eol=lf
   - home/.gemini/config/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   - home/.gemini/settings.json  file  sha256:740e559b140dcf29c59dd2dbd197b7bc8dff96f7140bc0f27341ce99412f99ae  bytes=292  bom=0  eol=lf
@@ -774,10 +774,10 @@ tree changes since previous stage: -32 +16
   - home/.local/bin/swarmboard  symlink -> <PKG>/dist/bin/swarmboard.mjs
   - home/.local/bin/swarmboard-daemon  symlink -> <PKG>/dist/bin/swarmboard-daemon.mjs
   - home/.local/bin/swarmboard-mcp  symlink -> <PKG>/dist/bin/swarmboard-mcp.mjs
-  - home/.pi/agent/AGENTS.md  file  sha256:bc08a2c73f780964d6f8333e08b12ec023c2231dfa0fc6972bb475ad66375a45  bytes=5322  bom=0  eol=crlf
+  - home/.pi/agent/AGENTS.md  file  sha256:01cfea92bff71475b6bc90f031df2c24ef0220f37eaeb1e43f99bc556aa8108b  bytes=6047  bom=0  eol=crlf
   - home/.pi/agent/skills/swarmboard  symlink -> <HOME>/.agents/skills/swarmboard
   - home/.zshenv  file  sha256:2ed11f15861bac1fde9ceb9c1c89768aad799954bbe136348fffdea63f7c9d72  bytes=128  bom=0  eol=lf
-  - home/AGENTS.md  file  sha256:b527c5ecaa7365851288efb319be3b27df9155a2edce5b8ba857a58e84ee7036  bytes=5255  bom=0  eol=lf
+  - home/AGENTS.md  file  sha256:fe3c2b028156141f397f568f83545086b1dfc47cb6d9ad6cdd6c789ac2937ed7  bytes=5978  bom=0  eol=lf
   + home/.andrewcode/AGENTS.md  file  sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  bytes=0  bom=0  eol=none
   + home/.andrewcode/mcp.json  file  sha256:d8e397af03b5b032f21d0aa967086f0c78b33c87b76f2e9898ae0a144df7de02  bytes=23  bom=0  eol=lf
   + home/.claude/CLAUDE.md  file  sha256:2cd9631784d3212d8d8c01babd916b9e8ca8fca12cc43066fdf69dfe7328da36  bytes=46  bom=1  eol=lf

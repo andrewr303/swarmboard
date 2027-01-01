@@ -1149,11 +1149,23 @@ const isEntry = (() => {
 })()
 
 if (isEntry) {
+  // Handle early pipe closure (e.g. `swarmboard read ... | head`) gracefully instead of crashing with EPIPE.
+  process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED') {
+      process.exit(0)
+    }
+    throw err
+  })
   main()
     .then((code) => {
       process.exitCode = code
     })
     .catch((err) => {
+      const errCode = (err as NodeJS.ErrnoException | null)?.code
+      if (errCode === 'EPIPE' || errCode === 'ERR_STREAM_DESTROYED') {
+        process.exitCode = 0
+        return
+      }
       const msg = isBoardError(err) ? err.message : err instanceof Error ? err.message : String(err)
       process.stderr.write(`error: ${redactSecrets(msg)}\n`)
       process.exitCode = 1
