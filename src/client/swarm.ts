@@ -1,11 +1,14 @@
 // Multi-harness swarm run bootstrap, prompt-brief generation, and status aggregation.
 // Boundary: thin client helper — uses `./client.ts`, `./errors.ts`, `./insights.ts`, type-only `../core/public.ts`.
 import type { BoardClient } from './client.ts'
+import { estimateTokens } from './context-budget.ts'
 import { clientError, isBoardError } from './errors.ts'
+import { excerptLine } from './format.ts'
+import { extractInlineHandoffMarkers, type HandoffKind } from './handoff.ts'
 import type { getBoardInsights } from './insights.ts'
 import { formatOwnershipSection, normalizeOwnershipPath } from './teamwork.ts'
 import type { CallOptions } from './types.ts'
-import type { GroupView, PresenceView } from '../core/public.ts'
+import type { GroupView, MessagesPage, MessageView, PresenceView } from '../core/public.ts'
 
 export const SWARM_HARNESSES = [
   'mixed',
@@ -233,8 +236,8 @@ export function buildWorkerProfiles(
   explicitPrefix?: string,
 ): string[] {
   const validRun = validateRunId(runId)
-  if (!Number.isInteger(count) || count < 1 || count > 32) {
-    throw clientError('invalid_request', '--workers must be an integer between 1 and 32')
+  if (!Number.isInteger(count) || count < 1 || count > 64) {
+    throw clientError('invalid_request', '--workers must be an integer between 1 and 64')
   }
   const prefix = (explicitPrefix ?? HARNESS_META[harness].defaultPrefix).trim()
   if (!PREFIX_RE.test(prefix)) {
@@ -328,16 +331,16 @@ function renderSingleWorkerBrief(params: {
     `- **Skill:** \`${params.skillPath}\``,
     '',
     '### Operating Rules',
-    `1. Start by checking your inbox: \`board_inbox()\` or \`swarmboard inbox --as ${params.profile}\`. Acknowledge handled items with \`board_ack\` / \`swarmboard ack\`.`,
+    `1. Start by syncing on Swarmboard: \`swarmboard swarm sync ${params.runId} --as ${params.profile}\` (or \`swarmboard inbox --as ${params.profile}\`). Acknowledge handled items with \`swarmboard ack\`.`,
     params.taskId
-      ? `2. Claim task \`#${params.taskId}\` (\`swarmboard tasks claim ${params.taskId} --as ${params.profile}\`), reply in-thread with your scope, and renew longer leases.`
-      : `2. Claim your assigned task in \`#${params.channels.work}\` (\`swarmboard tasks claim --next ${params.channels.work} --as ${params.profile}\`) and reply in-thread with your scope.`,
+      ? `2. Claim task \`#${params.taskId}\` (\`swarmboard tasks claim ${params.taskId} --as ${params.profile}\`), reply in-thread with your scope and interface assumptions, and renew longer leases.`
+      : `2. Claim your assigned task in \`#${params.channels.work}\` (\`swarmboard tasks claim --next ${params.channels.work} --as ${params.profile}\`) and reply in-thread with your scope and interface assumptions.`,
     ...(params.blind
       ? [
           '3. **Blind-phase isolation:** Do NOT read sibling worker drafts or review channels until your own independent artifact is posted and locked; communicate blockers only to the lead.',
         ]
       : [
-          `3. Tell the affected peer what changed and why it matters. Reply to their message ID so they hear back. Recheck with swarmboard inbox --channel swarms/${params.runId}/ --as ${params.profile} before handoff.`,
+          `3. **Communicate with sibling subagents mid-flight (do not wait until completion):** As soon as you hit a verified finding, interface change, contract assumption, or blocker, tag the affected peer directly on their task thread or post via \`swarmboard swarm broadcast ${params.runId} "..." --to <peer> --as ${params.profile}\`. Recheck with \`swarmboard swarm sync ${params.runId} --after <cursor> --as ${params.profile}\` (or \`swarmboard inbox --channel swarms/${params.runId}/ --as ${params.profile}\`) before handoff.`,
           `- For a decision, ask the peer directly: \`swarmboard ask --re ${params.taskId ?? '<task-id>'} "Can items be null? I plan to default to []" --to <peer> --kind brainstorm --as ${params.profile}\`. Answer with \`swarmboard respond <ask-id> "No, see fixture 3" --as ${params.profile}\`. If blocked, wait once with \`swarmboard wait --inbox --re <ask-id> --by <peer> --timeout 20s --as ${params.profile}\`. Check the answer before relying on it.`,
         ]),
     ...(params.blind ? [] : ['- One actionable line per change, e.g. `[TODO] @peer need=verify ref=api.ts:42 block=client`. Omit irrelevant fields. Return `[STATUS] @peer state=verified proof=test-id`.']),
@@ -420,7 +423,7 @@ export function buildSwarmBriefs(options: SwarmBriefOptions): SwarmBriefBundle {
     '',
     '### Lead Checklist',
     ...meta.leadGuidance.map((line, i) => `${i + 1}. ${line.replaceAll('<runId>', runId)}`),
-    `${meta.leadGuidance.length + 1}. Monitor progress & blockers in one command: \`swarmboard swarm status ${runId}\`.`,
+    `${meta.leadGuidance.length + 1}. Monitor progress & blockers in one command: \`swarmboard swarm status ${runId}\`. Broadcast scope or contract changes to all subagents with \`swarmboard swarm broadcast ${runId} "..." --as ${lead}\`, or queue asks directly with \`swarmboard ask --re <task-id> "..." --to <worker> --as ${lead}\` (works even before workers first connect).`,
     `${meta.leadGuidance.length + 2}. Export any finished task thread as a redacted Markdown handoff via \`swarmboard read <task-id> --handoff --markdown\`.`,
     '- Read changes with `swarmboard read <task-id> --handoff --after <last-reply-id> --json`. Route open needs directly to their owners, confirm shared decisions, and verify native worker results against task state.',
     '- **Worker write failures:** verify task state first. Relay under your own profile with attribution, then return any answer to the worker. Use `env -u SWARMBOARD_AGENT` only for an inherited profile conflict.',
@@ -713,5 +716,430 @@ export async function getSwarmStatus(
     blockers,
     unanswered,
     onlinePeers,
+  }
+}
+
+export interface SwarmPeerUpdate {
+  readonly id: string
+  readonly rootId: string
+  readonly channel: string
+  readonly by: string
+  readonly kind: HandoffKind | 'message'
+  readonly text: string
+  readonly createdAt: string
+}
+
+export interface SwarmSyncReport {
+  readonly runId: string
+  readonly actor: string
+  readonly profile: string | null
+  readonly cursor: string
+  readonly channels: {
+    readonly general: string
+    readonly work: string
+  }
+  readonly waitingAsks: ReadonlyArray<{
+    readonly id: string
+    readonly kind: string
+    readonly channel: string
+    readonly by: string
+    readonly stopped: boolean
+    readonly excerpt: string
+  }>
+  readonly notifications: ReadonlyArray<{
+    readonly id: string
+    readonly reason: string
+    readonly channel: string
+    readonly messageId: string
+    readonly rootId: string
+    readonly by: string
+    readonly excerpt: string
+  }>
+  readonly myTasks: ReadonlyArray<{
+    readonly id: string
+    readonly state: string
+    readonly channel: string
+    readonly text: string
+    readonly replies: number
+  }>
+  readonly readyTasks: ReadonlyArray<{
+    readonly id: string
+    readonly channel: string
+    readonly text: string
+  }>
+  readonly peerUpdates: readonly SwarmPeerUpdate[]
+  readonly onlinePeers: ReadonlyArray<{
+    readonly handle: string
+    readonly status: string
+    readonly channel?: string
+    readonly taskId?: string
+  }>
+  readonly omitted: number
+}
+
+function resolveSwarmScope(
+  rawRunId: string,
+  opts: { readonly repo?: string; readonly channel?: string },
+): {
+  readonly runId: string
+  readonly ch: ReturnType<typeof swarmChannelsFor>
+  readonly work: string
+  readonly general: string
+  readonly inboxScope: string
+  readonly shared: boolean
+} {
+  const runId = validateRunId(rawRunId)
+  const ch = swarmChannelsFor(runId)
+  const { channel, repo } = opts
+  if (repo !== undefined && channel !== undefined) {
+    throw clientError('invalid_request', 'choose --repo or --channel to scope the run')
+  }
+  if (repo !== undefined && !/^[a-z0-9][a-z0-9_-]*$/.test(repo)) {
+    throw clientError('invalid_request', '--repo requires a repository slug (one channel path segment)')
+  }
+  const shared = channel !== undefined || repo !== undefined
+  const work = channel ?? (repo === undefined ? ch.work : `repos/${repo}/work`)
+  const general = channel ?? (repo === undefined ? ch.general : `repos/${repo}/dev`)
+  const inboxScope = channel ?? (repo === undefined ? `${ch.root}/` : `repos/${repo}/`)
+  return { runId, ch, work, general, inboxScope, shared }
+}
+
+function extractPeerUpdateFromMessage(msg: MessageView): SwarmPeerUpdate {
+  const by = msg.author?.handle ? `@${msg.author.handle}` : msg.by.actor
+  const labelKind = msg.labels['handoff']
+  if (labelKind === 'decision' || labelKind === 'todo' || labelKind === 'status' || labelKind === 'result') {
+    return {
+      id: msg.id,
+      rootId: msg.re ?? msg.id,
+      channel: msg.channel,
+      by,
+      kind: labelKind,
+      text: excerptLine(msg.text, 160),
+      createdAt: msg.createdAt,
+    }
+  }
+  const markers = extractInlineHandoffMarkers(msg.text)
+  if (markers.length > 0) {
+    return {
+      id: msg.id,
+      rootId: msg.re ?? msg.id,
+      channel: msg.channel,
+      by,
+      kind: markers[0]!.kind,
+      text: excerptLine(markers[0]!.text, 160),
+      createdAt: msg.createdAt,
+    }
+  }
+  return {
+    id: msg.id,
+    rootId: msg.re ?? msg.id,
+    channel: msg.channel,
+    by,
+    kind: 'message',
+    text: excerptLine(msg.text, 140),
+    createdAt: msg.createdAt,
+  }
+}
+
+/**
+ * Single-roundtrip delta swarm sync for large multi-agent runs.
+ * Combines waiting asks, direct notifications, owned/ready tasks, structured peer updates since
+ * `after`, and active peer presence inside a configurable token budget.
+ */
+export async function syncSwarmRun(
+  client: BoardClient,
+  rawRunId: string,
+  opts: {
+    readonly repo?: string
+    readonly channel?: string
+    readonly after?: string
+    readonly limit?: number
+    readonly maxTokens?: number
+  } = {},
+  callOpts?: CallOptions,
+): Promise<SwarmSyncReport> {
+  const { runId, ch, work, general, inboxScope, shared } = resolveSwarmScope(rawRunId, opts)
+  const limit = Math.max(1, Math.min(50, opts.limit ?? 15))
+  const maxTokens = Math.max(200, Math.min(16_000, opts.maxTokens ?? 1400))
+
+  // Any other read error must surface: treating it as empty would move the cursor past unread posts.
+  const ifMissing = (err: unknown): null => {
+    if (isBoardError(err) && err.code === 'channel_not_found') return null
+    throw err
+  }
+  const [inbox, generalMsgs, workMsgs, allPresence, groupView, runRoots] = await Promise.all([
+    client.agentInbox(
+      {
+        channel: inboxScope,
+        notificationsLimit: limit,
+        tasksLimit: limit,
+        includeReadyPool: true,
+      },
+      callOpts,
+    ),
+    client
+      .channel(general)
+      .messages({ ...(opts.after !== undefined ? { after: opts.after } : {}), limit }, callOpts)
+      .catch(ifMissing),
+    work !== general
+      ? client
+          .channel(work)
+          .messages({ ...(opts.after !== undefined ? { after: opts.after } : {}), limit }, callOpts)
+          .catch(ifMissing)
+      : Promise.resolve(null),
+    client.presence.list({ limit: 200 }, callOpts).catch(() => [] as PresenceView[]),
+    client.groups.get(ch.groupHandle, callOpts).catch(() => null as GroupView | null),
+    shared
+      ? Promise.all([...new Set([work, general])].map(c => client.threads({ channel: c, limit: 200, label: { run: runId } }, callOpts).catch(ifMissing)))
+      : Promise.resolve(null),
+  ])
+
+  const memberSet = new Set(groupView?.members.map(m => m.memberId) ?? [])
+  const runPrefix = `${ch.root}/`
+  const onlinePeersAll = allPresence
+    .filter(p => {
+      if (p.agent === inbox.actor) return false
+      if (p.channel && (p.channel.startsWith(runPrefix) || p.channel === work || p.channel === general)) return true
+      if (p.profile && memberSet.has(p.profile)) return true
+      if (p.handle && memberSet.has(p.handle)) return true
+      if (memberSet.has(p.agent)) return true
+      return false
+    })
+    .map(p => ({
+      handle: p.handle,
+      status: p.status,
+      ...(p.channel ? { channel: p.channel } : {}),
+      ...(p.taskId ? { taskId: p.taskId } : {}),
+    }))
+
+  const waitingAsksAll = (inbox.asks?.waiting ?? []).map(a => ({
+    id: a.id,
+    kind: a.kind,
+    channel: a.channel,
+    by: a.by,
+    stopped: a.stopped,
+    excerpt: excerptLine(a.excerpt, 140),
+  }))
+
+  const notificationsAll = inbox.notifications.map(n => ({
+    id: n.id,
+    reason: n.reason,
+    channel: n.channel,
+    messageId: n.messageId,
+    rootId: n.rootId,
+    by: n.byHandle ? `@${n.byHandle}` : n.byActor,
+    excerpt: excerptLine(n.excerpt, 140),
+  }))
+
+  // A shared repo queue carries other runs too: keep threads whose root is labeled for this run.
+  const runRootIds = runRoots === null ? null : new Set(runRoots.flatMap(page => page?.threads.map(t => t.message.id) ?? []))
+  const inRun = (rootId: string, label?: string): boolean => runRootIds === null || label === runId || runRootIds.has(rootId)
+
+  const myTasksAll = inbox.tasks.assigned.filter(t => inRun(t.id)).map(t => ({
+    id: t.id,
+    state: t.state,
+    channel: t.channel,
+    text: excerptLine(t.text, 140),
+    replies: t.replies,
+  }))
+
+  const readyTasksAll = inbox.tasks.ready.filter(t => inRun(t.id)).map(t => ({
+    id: t.id,
+    channel: t.channel,
+    text: excerptLine(t.text, 140),
+  }))
+
+  const rawUpdates = [...(generalMsgs?.messages ?? []), ...(workMsgs?.messages ?? [])]
+    .filter(m => inRun(m.re ?? m.id, m.labels['run']))
+    .filter(m => !m.deleted && m.by.actor !== inbox.actor)
+    .sort((a, b) => Number(a.id) - Number(b.id))
+  const seenMsgIds = new Set<string>()
+  const peerUpdatesAll: SwarmPeerUpdate[] = []
+  for (const m of rawUpdates) {
+    if (seenMsgIds.has(m.id)) continue
+    seenMsgIds.add(m.id)
+    peerUpdatesAll.push(extractPeerUpdateFromMessage(m))
+  }
+
+  // A page cut short by `limit` returns its last id as cursor, an uncut one returns the head. The
+  // smallest fetched cursor is the only one that skips nothing on either channel (re-reads dedupe).
+  const pageCursors = [generalMsgs, workMsgs]
+    .filter((p): p is MessagesPage => p !== null)
+    .map(p => Number(p.cursor))
+    .filter(n => Number.isFinite(n))
+  let cursor =
+    pageCursors.length > 0 ? String(Math.min(...pageCursors)) : (opts.after ?? String(Number(inbox.cursor) || 0))
+
+  // Priority-pack sections inside maxTokens so asks/notifications/owned tasks are never crowded out in large swarms.
+  const waitingAsks: typeof waitingAsksAll = []
+  const notifications: typeof notificationsAll = []
+  const myTasks: typeof myTasksAll = []
+  const readyTasks: typeof readyTasksAll = []
+  const peerUpdates: SwarmPeerUpdate[] = []
+  const onlinePeers: typeof onlinePeersAll = []
+  let omitted = 0
+
+  const baseEnvelope = {
+    runId,
+    actor: inbox.actor,
+    profile: inbox.profile,
+    cursor,
+    channels: { general, work },
+    waitingAsks: [],
+    notifications: [],
+    myTasks: [],
+    readyTasks: [],
+    peerUpdates: [],
+    onlinePeers: [],
+    omitted: 999,
+  }
+  let remaining = Math.max(0, maxTokens - estimateTokens(JSON.stringify(baseEnvelope)))
+
+  const costOf = (item: unknown): number => estimateTokens(JSON.stringify(item)) + 1
+  const packList = <T>(src: readonly T[], dst: T[]): void => {
+    for (const item of src) {
+      const cost = costOf(item)
+      if (cost <= remaining) {
+        dst.push(item)
+        remaining -= cost
+      } else {
+        omitted += 1
+      }
+    }
+  }
+
+  // Hold a third for peer updates, and at least one: a full inbox must not stop a delta from moving forward.
+  const nextUpdate = opts.after === undefined ? peerUpdatesAll.at(-1) : peerUpdatesAll[0]
+  const updatesCost = peerUpdatesAll.reduce((sum, u) => sum + costOf(u), 0)
+  const held = nextUpdate === undefined ? 0 : Math.min(updatesCost, Math.max(costOf(nextUpdate), Math.floor(remaining / 3)))
+  remaining -= held
+  packList(waitingAsksAll, waitingAsks)
+  packList(notificationsAll, notifications)
+  packList(myTasksAll, myTasks)
+  remaining += held
+  if (opts.after === undefined) {
+    // First sync: an overview, so the newest updates win the remaining budget.
+    packList(peerUpdatesAll.toReversed(), peerUpdates)
+    peerUpdates.reverse()
+  } else {
+    // Delta: stop at the first update that does not fit and leave the cursor before it, so the next sync returns it.
+    const cut = peerUpdatesAll.findIndex(u => {
+      const cost = costOf(u)
+      if (cost > remaining && peerUpdates.length > 0) return true
+      peerUpdates.push(u)
+      remaining -= cost
+      return false
+    })
+    if (cut !== -1) {
+      omitted += peerUpdatesAll.length - cut
+      cursor = peerUpdates.at(-1)?.id ?? opts.after
+    }
+  }
+  packList(readyTasksAll, readyTasks)
+  packList(onlinePeersAll, onlinePeers)
+
+  return {
+    runId,
+    actor: inbox.actor,
+    profile: inbox.profile,
+    cursor,
+    channels: { general, work },
+    waitingAsks,
+    notifications,
+    myTasks,
+    readyTasks,
+    peerUpdates,
+    onlinePeers,
+    omitted,
+  }
+}
+
+export interface SwarmBroadcastResult {
+  readonly runId: string
+  readonly channel: string
+  readonly target: string
+  readonly kind: HandoffKind
+  readonly message: MessageView
+}
+
+/** Refuse a typo in `--to`: a mention of nobody posts fine and reaches no one. */
+async function requireKnownTargets(client: BoardClient, groupHandle: string, targets: readonly string[], callOpts?: CallOptions): Promise<void> {
+  const group = await client.groups.get(groupHandle, callOpts).catch(() => null as GroupView | null)
+  const members = new Set(group?.members.map(m => m.memberId.toLowerCase()) ?? [])
+  const unmatched = targets.map(t => t.slice(1).toLowerCase()).filter(t => !members.has(t))
+  if (unmatched.length === 0) return
+  const handles = (await client.actors({}, callOpts)).map(a => a.handle.toLowerCase())
+  for (const name of unmatched) {
+    if (handles.some(h => h === name || h.endsWith(`/${name}`))) continue
+    if (await client.groups.get(name, callOpts).catch(() => null)) continue
+    throw clientError('invalid_request', `--to: nobody on this board is called ${name}`, {
+      hint: `Name a worker of this run, an agent that has connected, or a group. Omit --to to reach @${groupHandle}.`,
+    })
+  }
+}
+
+/**
+ * Post one structured, machine-parseable broadcast to the swarm group or named peers.
+ * Automatically prefixes `[STATUS]`/`[DECISION]`/`[TODO]`/`[RESULT]`, tags `@swarm-<run>` (or `--to`),
+ * and labels `run=<runId>` + `handoff=<kind>` so it shows up in `swarm sync`, `swarm status`, and the UI.
+ */
+export async function broadcastSwarmUpdate(
+  client: BoardClient,
+  rawRunId: string,
+  opts: {
+    readonly text: string
+    readonly kind?: HandoffKind
+    readonly to?: readonly string[]
+    readonly urgent?: boolean
+    readonly repo?: string
+    readonly channel?: string
+    readonly id?: string
+  },
+  callOpts?: CallOptions,
+): Promise<SwarmBroadcastResult> {
+  const { runId, ch, general } = resolveSwarmScope(rawRunId, opts)
+  const body = opts.text.trim()
+  if (!body) throw clientError('invalid_request', 'swarm broadcast requires non-empty message text')
+  const kind: HandoffKind = opts.kind ?? 'status'
+  const targets =
+    opts.to && opts.to.length > 0
+      ? opts.to
+          .map(t => t.trim().replace(/^@+/, ''))
+          .filter(Boolean)
+          .map(t => `@${t}`)
+      : [`@${ch.groupHandle}`]
+  if (opts.to?.length) await requireKnownTargets(client, ch.groupHandle, targets, callOpts)
+  const targetStr = targets.join(' ')
+  const tag = `[${kind.toUpperCase()}]`
+  const hasMarker = /^\s*\[(?:DECISION|TODO|STATUS|RESULT)\]/i.test(body)
+  const mentioned = new Set(body.toLowerCase().match(/@[a-z0-9][a-z0-9_/-]*/g) ?? [])
+  const missingTargets = targets.filter(t => !mentioned.has(t.toLowerCase()))
+  const prefixParts: string[] = []
+  if (!hasMarker) prefixParts.push(tag)
+  if (missingTargets.length > 0) prefixParts.push(missingTargets.join(' '))
+  const fullText = prefixParts.length > 0 ? `${prefixParts.join(' ')} ${body}` : body
+
+  const labels: Record<string, string> = {
+    run: runId,
+    handoff: kind,
+    ...(opts.urgent ? { priority: 'urgent' } : {}),
+  }
+
+  const message = await client.post(
+    general,
+    {
+      text: fullText,
+      labels,
+      ...(opts.id !== undefined ? { id: opts.id } : {}),
+    },
+    callOpts,
+  )
+
+  return {
+    runId,
+    channel: general,
+    target: targetStr,
+    kind,
+    message,
   }
 }

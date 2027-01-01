@@ -209,8 +209,11 @@ describe('the error code registry (V4: canonical HTTP error mapping)', () => {
 
 describe('storage and validation failures as the original answers them (V2, N1)', () => {
   it('explains read-only writes without retrying or disclosing storage paths', () => {
-    for (const errcode of [8, 264, 1032]) {
-      const failure = Object.assign(new Error('/private/local.db'), { code: 'ERR_SQLITE_ERROR', errcode })
+    // READONLY and its extended codes, then PERM, IOERR and CANTOPEN, which write sandboxes also raise.
+    const sqlite = [8, 264, 1032, 3, 10, 14].map(errcode => ({ code: 'ERR_SQLITE_ERROR', errcode }))
+    for (const fields of [...sqlite, { code: 'EPERM' }, { code: 'EROFS' }]) {
+      const reason = fields.code === 'ERR_SQLITE_ERROR' ? 'storage_read_only' : 'file_access_denied'
+      const failure = Object.assign(new Error('/private/local.db'), fields)
       const out = toErrorPayload(failure)
       expect(out.status).toBe(503)
       expect(out.retryAfter).toBeUndefined()
@@ -218,7 +221,7 @@ describe('storage and validation failures as the original answers them (V2, N1)'
         code: 'unavailable',
         message: expect.stringContaining('read-only'),
         hint: expect.stringContaining('relay'),
-        details: { reason: 'storage_read_only' },
+        details: { reason },
       })
       expect(JSON.stringify(out)).not.toContain('/private/local.db')
     }

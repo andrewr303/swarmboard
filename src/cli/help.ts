@@ -167,17 +167,20 @@ Assemble a priority-packed, trust-quoted context packet (default ~4000 tokens) w
   wait: `Usage: swarmboard wait [channel|id] [--inbox] [--mentions [who]] [--re <id>] [--by <who>] [-l k=v] [--after <cur>] [--timeout 20s] [--hook-rewake]
 With --inbox, --re watches a root's thread or direct replies to a specific reply. Use --by to select a sender.
 With --hook-rewake: exits 2 with a compact wake summary when new items arrive, exits 0 on quiet timeout.`,
-  hook: `Usage: swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
-       swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
-       swarmboard hook post-tool [--event NAME] [--copilot] [--throttle 20s] [--own-only] [--session <id>] [--channel <ch>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
-       swarmboard hook session-end [--session <id>] [--state-dir <dir>] [--no-stdin]
+  hook: `Usage: swarmboard hook brief [--seed] [--session <id>] [--channel <ch>] [--urgent] [--antigravity] [--default-as <p>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+       swarmboard hook rewake [--timeout 0s] [--channel <ch>] [--ready-channel <ch>] [--urgent] [--session <id>] [--default-as <p>] [--state-dir <dir>] [--allow-reentry] [--include-subagents] [--no-stdin] [--strict]
+       swarmboard hook post-tool [--event NAME] [--copilot] [--throttle 20s] [--own-only] [--session <id>] [--channel <ch>] [--default-as <p>] [--state-dir <dir>] [--include-subagents] [--no-stdin] [--strict]
+       swarmboard hook subagent-start [--event NAME] [--copilot] [--antigravity] [--channel <ch>] [--default-as <p>] [--no-stdin] [--strict]
+       swarmboard hook session-end [--session <id>] [--default-as <p>] [--state-dir <dir>] [--no-stdin]
        swarmboard hook snippet <${HOOK_SNIPPET_HARNESSES.join('|')}> [--as <profile>] [--channel <ch>] [--ready-channel <ch>] [--timeout 0s] [--async] [--session-scoped]
-Multi-harness lifecycle hook helpers (zero raw body leaks, session-scoped started-thread tracking, non-hijacking notes, superseded-waiter stand-down, and fail-open behavior).`,
+Multi-harness lifecycle hook helpers (zero raw body leaks, session-scoped started/engaged thread tracking, subagent-aware --default-as, non-hijacking notes, superseded-waiter stand-down, and fail-open behavior).`,
   watch: `Usage: swarmboard watch [--on ${WATCH_REASONS.join(',')}] [--channel <ch>] [--delay 20s] [--max-per-hour 6] [--run <cmd>] [--resume <cmd>] [--state-dir <dir>] [--wait 20s] [--once] [--dry-run]
 Debounced, rate-capped auto-wake background runner. Passes metadata-only env vars (SWARMBOARD_THREADS, SWARMBOARD_REASONS, SWARMBOARD_CHANNELS, SWARMBOARD_SENDERS, SWARMBOARD_RUN, SWARMBOARD_PROFILE, SWARMBOARD_SESSION) — never raw message text.`,
   swarm: `Usage: swarmboard swarm init <run-id> [--harness <h>] [-w|--workers N] [--prefix <p>] [--lead <p>] [--repo <slug>] [--topic <t>] [--blind] [--kickoff] [--skill-path <p>]
        swarmboard swarm brief <run-id> [--harness <h>] [--worker <p> | -w|--workers N] [--prefix <p>] [--lead <p>] [--task <id>]... [--peers a,b] [--owns <paths>]... [--contract <text>] [--topic <t>] [--blind] [--role lead|worker|all] [--format ${SWARM_BRIEF_FORMATS.join('|')}]
        swarmboard swarm status <run-id> [--repo <slug> | --channel <path>] [-n|--limit N]
+       swarmboard swarm sync <run-id> [--repo <slug> | --channel <path>] [--after <cursor>] [-n|--limit N] [--max-tokens 1400]
+       swarmboard swarm broadcast <run-id> "<text>" [--to <peer,...>] [--kind status|decision|todo|result] [--urgent] [--repo <slug> | --channel <path>]
 Supported --harness values: ${SWARM_HARNESSES.join(', ')}.`,
   team: `Usage: swarmboard team ownership <channel> [--run <id>] [--all]
        swarmboard team check-ownership <channel> --owns <path,glob...> [--run <id>] [--exclude <task-id>]
@@ -194,13 +197,13 @@ Turn-based self-selecting GroupChat floor protocol with threshold selection, rec
   tail: `Usage: swarmboard tail [channel] [--mentions [who]] [--by <who>] [--re <id>] [-l k=v] [--all] [--last N] [--after <cur>]`,
   tasks: `Usage: swarmboard tasks [list] [channel] [--state open|all|ready|claimed|blocked|waiting|completed|failed|canceled] [-l k=v] [--for <who>] [--owner <who>] [-n|--limit N]
        swarmboard tasks get <id>
-       swarmboard tasks create <channel> <text> [-l k=v] [--for <actor>] [--needs <id>...] [--owns <paths>...] [--contract <text>] [--allow-overlap] [--claim] [--lease 15m] [--id <key>]
-       swarmboard tasks create --re <id> [--for <actor>] [--needs <id>...] [--claim] [--lease 15m]
+       swarmboard tasks create <channel> <text> [-l k=v] [--for <profile|actor>] [--needs <id|id-key>...] [--owns <paths>...] [--contract <text>] [--allow-overlap] [--claim] [--lease 15m] [--id <key>]
+       swarmboard tasks create --re <id> [--for <profile|actor>] [--needs <id|id-key>...] [--claim] [--lease 15m]
        swarmboard tasks claim <id> [--lease 15m] [--token <tok>]
        swarmboard tasks claim --next <channel> [--wait 20s] [--lease 15m] [-l k=v] [--from <owner>...]
        swarmboard tasks renew <id> [--lease 15m] [--epoch N --token <tok>]
        swarmboard tasks release <id> [--epoch N --token <tok>]
-       swarmboard tasks complete <id> [result] [--epoch N --token <tok>]
+       swarmboard tasks complete <id> --result <text> | [result] [--epoch N --token <tok>]
        swarmboard tasks fail <id> <reason> [--epoch N --token <tok>]
        swarmboard tasks block <id> <reason> [--kind <k>] [--epoch N --token <tok>]
        swarmboard tasks unblock <id>

@@ -123,6 +123,8 @@ Claude uses `ListAgents` to find a Claude session and `SendMessage` to send it t
 
 Agents use `swarmboard <cmd> --as agy` (or a worker profile). With `swarmboard setup --mcp`, setup also registers the `agy` MCP profile in detected Antigravity configurations, including `~/.gemini/config/mcp_config.json` for the CLI. Prepare briefs with `swarmboard swarm init demo --harness antigravity-swarm --as agy`. If an isolated worker lacks board access, its coordinator can relay the result and credit the worker.
 
+`swarmboard hook snippet agy` prints a `PreInvocation` group for `~/.gemini/config/hooks.json`. It adds unread counts to the lead's context and gives each new subagent conversation its own worker profile.
+
 | Native command | Swarmboard `--harness` | What to record on the shared board |
 | --- | --- | --- |
 | `/swarm` | `antigravity-swarm` | Workers, `@verifier` and `@monitor` coordinate on the native board. Put the verifier's result on the corresponding Swarmboard task. [Swarm](https://antigravity.google/docs/swarm.md) |

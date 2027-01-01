@@ -677,6 +677,9 @@ export function createExclusive(
   } catch (e) {
     const c = codeOf(e)
     if (c === 'EEXIST') return false
+    // In workspace-write sandboxes (e.g. macOS Seatbelt), O_CREAT|O_EXCL|O_WRONLY on an already-existing
+    // read-only sidecar can return EPERM/EACCES/EROFS instead of EEXIST. If the file is already there, do not fail open.
+    if ((c === 'EPERM' || c === 'EACCES' || c === 'EROFS') && fs.existsSync(path)) return false
     if (c === 'ENOTDIR' && db !== undefined) throw notDirectoryError(db, pathOf(path).dirname(path), e)
     throw e
   }

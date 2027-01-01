@@ -306,6 +306,18 @@ describe('budgeted payload trimmers (inbox, thread, search)', () => {
     expect(result.tokenBudget!.used).toBeLessThanOrEqual(650)
   })
 
+  it('shortens addressed items at a tight budget instead of letting the first hide the rest', () => {
+    const inbox: CompactAgentInbox = {
+      actor: 'worker', cursor: '50', unreadNotifications: 3, urgentCount: 0, onlinePeers: 0,
+      notifications: ['43', '44', '45'].map(id => makeCompactNotification(id, 'Please confirm the interface. '.repeat(20))),
+    }
+    for (const [budget, ids] of [[550, ['43', '44']], [800, ['43', '44', '45']]] as const) {
+      const result = fitInboxToTokenBudget(inbox, budget)
+      expect(result.notifications?.map(n => n.id)).toEqual(ids)
+      expect(result.tokenBudget!.used).toBeLessThanOrEqual(budget)
+    }
+  })
+
   it('skips oversized metadata, shortens escaped excerpts and leaves the full digest untouched', () => {
     const excerpt = 'Check this ' + '😀"\\'.repeat(100)
     const inbox: CompactAgentInbox = {

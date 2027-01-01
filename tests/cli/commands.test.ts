@@ -817,7 +817,7 @@ describe('HOST-5 CLI: tasks lifecycle, idempotent claim, and latestReply preview
     expect(batchCreated.code, batchCreated.stderr).toBe(0)
     expect((batchCreated.json as { tasks: { task: { for: string } }[] }).tasks[0]!.task.for).toMatch(/\+codex-worker-1$/)
 
-    // 4. Non-numeric --needs produces a clear actionable error
+    // 4. --needs accepts a task's --id key, and names a key that is not a task
     const badNeeds = await ws.exec([
       'tasks',
       'create',
@@ -830,7 +830,11 @@ describe('HOST-5 CLI: tasks lifecycle, idempotent claim, and latestReply preview
       '--json',
     ])
     expect(badNeeds.code).toBe(1)
-    expect((badNeeds.errorJson as { error: { message: string } }).error.message).toContain('numeric task IDs')
+    expect((badNeeds.errorJson as { error: { message: string } }).error.message).toContain("#hs-audit-finish/job-1 isn't a task")
+    const keyed = await ws.exec(['tasks', 'create', 'work/swarmboard', 'First', '--id', 'hs-audit-finish/job-1', '--as', 'agy', '--json'])
+    const waits = await ws.exec(['tasks', 'create', 'work/swarmboard', 'Second', '--needs', 'hs-audit-finish/job-1', '--as', 'agy', '--json'])
+    expect(keyed.code, keyed.stderr).toBe(0)
+    expect(waits.json).toMatchObject({ task: { labels: { 'board.task': 'waiting' } } })
 
     // 5. --reason works on fail, block, and cancel
     const tReason = await ws.exec(['tasks', 'create', 'work/swarmboard', 'Reason flag task', '--claim', '--as', 'codex', '--json'])

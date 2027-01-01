@@ -108,6 +108,8 @@ export interface TaskHost {
   postRoot(caller: CallerContext, input: TaskRootInput, taskRoot: TaskRootOption): PostedRoot
   /** Optional notification hook called inside commitTaskEventsInTx on task.created / task.assigned. */
   notifyTaskAssignedInTx?(ev: StoredEvent, msg: StoredMessage, forActor: string | null): void
+  /** Optional notification hook called inside commitTaskEventsInTx when a waiting assigned task becomes ready. */
+  notifyTaskReadyInTx?(ev: StoredEvent, msg: StoredMessage, forActor: string | null): void
   /**
    * Runs `fn` in the service's transaction (BoardService.tx): the outermost one re-checks, holding
    * the write lock, the grants the last admit judged by.

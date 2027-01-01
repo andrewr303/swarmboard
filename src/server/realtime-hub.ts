@@ -638,6 +638,20 @@ export class RealtimeHub {
     const category = classifySseEvent(ev.type)
     const notifications = this.#loadNotificationsAt(ev.index, actors)
 
+    // Group notifications by recipient once so fan-out across large swarms is O(S + N) instead of O(S * N).
+    let notifsByRecipient: Map<string, Array<{ readonly channel: string; readonly view: NotificationView; frame?: Uint8Array }>> | null = null
+    if (notifications.length > 0) {
+      notifsByRecipient = new Map()
+      for (const n of notifications) {
+        let bucket = notifsByRecipient.get(n.recipient)
+        if (!bucket) {
+          bucket = []
+          notifsByRecipient.set(n.recipient, bucket)
+        }
+        bucket.push({ channel: n.channel, view: n.view })
+      }
+    }
+
     const byActorId = (ev.payload.by as { actor?: string } | undefined)?.actor
     const actorInfo = byActorId ? actors.get(byActorId) : undefined
 
@@ -662,6 +676,9 @@ export class RealtimeHub {
           }
         : {}),
     }
+
+    // Encode the shared event frame lazily at most once across all matching subscribers.
+    let encodedEventFrame: Uint8Array | null = null
 
     // Optional thread root / author metadata for filtering
     const evRe =
@@ -708,14 +725,13 @@ export class RealtimeHub {
         (sub.filters.by === undefined || evBy === sub.filters.by)
 
       if (shouldEmitEvent) {
+        encodedEventFrame ??= formatSseFrame({
+          id: String(ev.index),
+          event: category,
+          data: baseEventView,
+        })
         try {
-          sub.controller.enqueue(
-            formatSseFrame({
-              id: String(ev.index),
-              event: category,
-              data: baseEventView,
-            }),
-          )
+          sub.controller.enqueue(encodedEventFrame)
           sub.lastIndex = ev.index
         } catch {
           this.#closeSubscriber(sub)
@@ -723,25 +739,30 @@ export class RealtimeHub {
         }
       }
 
-      // 2. Fan out targeted notifications created at this log_index.
-      if (sub.filters.includeNotifications !== false && notifications.length > 0) {
-        for (const notif of notifications) {
-          if (!sub.recipientKeys.has(notif.recipient)) continue
-          if (!sub.access.readable(notif.channel)) continue
-          if (!channelMatches(sub.filters.channel, notif.channel)) continue
-          try {
-            sub.controller.enqueue(
-              formatSseFrame({
-                id: String(ev.index),
-                event: 'notification',
-                data: notif.view,
-              }),
-            )
-            if (ev.index > sub.lastIndex) sub.lastIndex = ev.index
-          } catch {
-            this.#closeSubscriber(sub)
-            break
+      // 2. Fan out targeted notifications created at this log_index in O(recipientKeys) per subscriber.
+      if (sub.filters.includeNotifications !== false && notifsByRecipient !== null) {
+        let closedSub = false
+        for (const key of sub.recipientKeys) {
+          const matched = notifsByRecipient.get(key)
+          if (!matched) continue
+          for (const notif of matched) {
+            if (!sub.access.readable(notif.channel)) continue
+            if (!channelMatches(sub.filters.channel, notif.channel)) continue
+            notif.frame ??= formatSseFrame({
+              id: String(ev.index),
+              event: 'notification',
+              data: notif.view,
+            })
+            try {
+              sub.controller.enqueue(notif.frame)
+              if (ev.index > sub.lastIndex) sub.lastIndex = ev.index
+            } catch {
+              this.#closeSubscriber(sub)
+              closedSub = true
+              break
+            }
           }
+          if (closedSub) break
         }
       }
     }
